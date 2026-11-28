@@ -69,9 +69,15 @@ public final class DisplayService implements org.bukkit.event.Listener {
 
     /** 刷新一个玩家的 Tab 名字和头顶铭牌。 */
     public void refresh(Player player) {
-        Component display = displayName(player);
-        player.playerListName(display);
-        updateTeam(player, prefix(player), suffix(player));
+        player.playerListName(displayName(player));
+        // 头顶的前缀/后缀来自「玩家当前使用的那块记分板」上的队伍。
+        // 侧边栏给每个玩家分配了独立记分板（ScoreboardService#create），
+        // 所以队伍必须写在他自己那块板上，而且要把他能看到的每个在线玩家都建一遍，
+        // 否则别人的 [Lv.n] 和 [称号] 在他眼里不会显示。
+        Scoreboard board = player.getScoreboard();
+        for (Player target : Bukkit.getOnlinePlayers()) {
+            updateTeam(board, target);
+        }
     }
 
     /** 完整名字：[Lv.n] + 已购买名字样式 + [称号]。 */
@@ -131,26 +137,27 @@ public final class DisplayService implements org.bukkit.event.Listener {
         return Msg.mini(plugin.settings().healthSeparator() + rendered);
     }
 
-    private void updateTeam(Player player, Component prefix, Component suffix) {
-        var manager = Bukkit.getScoreboardManager();
-        if (manager == null) {
-            return;
-        }
-        Scoreboard scoreboard = manager.getMainScoreboard();
+    /** 在指定记分板上维护某个玩家的队伍（前缀/后缀/颜色）。 */
+    private void updateTeam(Scoreboard scoreboard, Player player) {
         String name = TEAM_PREFIX + player.getUniqueId().toString().substring(0, 8);
         Team team = scoreboard.getTeam(name);
         if (team == null) {
             try {
                 team = scoreboard.registerNewTeam(name);
             } catch (IllegalArgumentException ex) {
+                // 同名队伍已存在（多线程刷新撞车），下一轮刷新会复用
                 return;
             }
         }
         if (!team.hasEntry(player.getName())) {
+            // 改名或换了玩家时清掉旧 entry，避免残留
+            for (String entry : new java.util.ArrayList<>(team.getEntries())) {
+                team.removeEntry(entry);
+            }
             team.addEntry(player.getName());
         }
-        team.prefix(prefix);
-        team.suffix(suffix);
+        team.prefix(prefix(player));
+        team.suffix(suffix(player));
 
         Cosmetic style = plugin.cosmetics().equipped(player, com.litebrawl.cosmetic.CosmeticType.NAME_STYLE);
         // 头顶名字只能用队伍颜色，渐变做不到；没有样式时用默认白色
