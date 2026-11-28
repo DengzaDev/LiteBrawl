@@ -69,8 +69,8 @@ permissions:
     description: 管理地图、排行榜、经济
     default: op
   litebrawl.bypass.build:
-    description: 允许绕过方块保护（能破坏/放置方块）
-    default: op
+    description: 永久允许绕过方块保护（平时用 /lb build 临时代替）
+    default: false
   litebrawl.bypass.lethal:
     description: 免疫即死方块（站上去不会死）
     default: false

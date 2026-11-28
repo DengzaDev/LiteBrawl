@@ -15,6 +15,7 @@ import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerInteractAtEntityEvent;
+import org.bukkit.event.player.PlayerInteractEntityEvent;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.SkullMeta;
 
@@ -270,6 +271,7 @@ public final class NpcService implements Listener {
     // ---------------- 实体 ----------------
 
     private org.bukkit.scheduler.BukkitTask guard;
+    private org.bukkit.scheduler.BukkitTask nameGuard;
 
     /**
      * 定时检查 NPC 是否还在。
@@ -285,12 +287,18 @@ public final class NpcService implements Listener {
                 }
             }
         }, 200L, 200L);
+        // 每 2 秒把被改坏的名字恢复回来（命名牌等外部手段的兜底）
+        nameGuard = plugin.getServer().getScheduler().runTaskTimer(plugin, this::enforceNames, 40L, 40L);
     }
 
     public void stop() {
         if (guard != null) {
             guard.cancel();
             guard = null;
+        }
+        if (nameGuard != null) {
+            nameGuard.cancel();
+            nameGuard = null;
         }
     }
 
@@ -374,15 +382,71 @@ public final class NpcService implements Listener {
             return;
         }
         event.setCancelled(true);
+        Player player = event.getPlayer();
+        // 命名牌对盔甲架能用，玩家会拿它把 NPC 改成任意名字，这里直接挡掉
+        if (holdingNameTag(player)) {
+            tellNameTagRefused(player);
+            return;
+        }
         Npc npc = npcs.get(tag.substring(TAG_PREFIX.length()));
         if (npc == null) {
             return;
         }
-        Player player = event.getPlayer();
         switch (npc.type) {
             case SHOP -> plugin.shop().open(player);
             case COSMETIC -> plugin.cosmeticGui().open(player);
             case BOARD -> plugin.boardPanel().open(player);
+        }
+    }
+
+    /** 兜底：某些点击路径只触发父类事件，这里同样拦命名牌。 */
+    @EventHandler
+    public void onInteractEntity(PlayerInteractEntityEvent event) {
+        String tag = event.getRightClicked().getScoreboardTags().stream()
+                .filter(t -> t.startsWith(TAG_PREFIX))
+                .findFirst().orElse(null);
+        if (tag == null || !holdingNameTag(event.getPlayer())) {
+            return;
+        }
+        event.setCancelled(true);
+        tellNameTagRefused(event.getPlayer());
+    }
+
+    private static boolean holdingNameTag(Player player) {
+        return player.getInventory().getItemInMainHand().getType() == Material.NAME_TAG
+                || player.getInventory().getItemInOffHand().getType() == Material.NAME_TAG;
+    }
+
+    private void tellNameTagRefused(Player player) {
+        Msg.info(player, plugin.settings().prefix(),
+                "<red>NPC 的名字不能用命名牌改</red> <dark_gray>·</dark_gray> "
+                        + "<gray>请用</gray> <white>/lb npc name <名字></white>");
+    }
+
+    /**
+     * 定时校正：扫一遍已加载的 NPC，名字被外部改动就恢复。
+     *
+     * <p>事件拦截覆盖不到的路径（其他插件、客户端差异）用这里兜底，
+     * 最坏情况只会短暂显示错误名字，不会被永久改掉。</p>
+     */
+    private void enforceNames() {
+        for (Npc npc : npcs.values()) {
+            World world = npc.location.getWorld();
+            if (world == null) {
+                continue;
+            }
+            for (Entity entity : world.getNearbyEntities(npc.location, 1.5, 1.5, 1.5)) {
+                if (!(entity instanceof ArmorStand stand)
+                        || !stand.getScoreboardTags().contains(TAG_PREFIX + npc.id)) {
+                    continue;
+                }
+                String expected = Msg.plain(Msg.mini("<gold>" + npc.name + "</gold>"));
+                String actual = stand.getCustomName() == null ? "" : stand.getCustomName();
+                if (!expected.equals(actual)) {
+                    stand.customName(Msg.mini("<gold>" + npc.name + "</gold>"));
+                    stand.setCustomNameVisible(true);
+                }
+            }
         }
     }
 

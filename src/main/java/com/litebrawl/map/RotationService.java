@@ -94,6 +94,8 @@ public final class RotationService {
         }
 
         plugin.maps().setActive(next.id());
+        // 新地图的世界也要按配置设置昼夜/天气规则
+        plugin.applyWorldRules();
         plugin.votes().reset();
         broadcast(plugin.settings().rotationSwitched()
                 .replace("%map%", next.displayName())

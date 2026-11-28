@@ -28,7 +28,10 @@ public final class ProtectionListener implements Listener {
     }
 
     private boolean canBuild(Player player) {
-        return plugin.settings().allowBuild() || player.hasPermission("litebrawl.bypass.build");
+        // 三种放行方式：配置全开 / 永久 bypass 权限 / 管理员临时开的 /lb build 建造模式
+        return plugin.settings().allowBuild()
+                || player.hasPermission("litebrawl.bypass.build")
+                || plugin.buildMode().isActive(player);
     }
 
     @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)

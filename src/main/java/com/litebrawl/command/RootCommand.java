@@ -76,6 +76,7 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
             case "link" -> linkAdmin(sender, args);
             case "bot" -> bot(sender, args);
             case "backup" -> backup(sender, args);
+            case "build" -> build(sender);
             default -> help(sender);
         }
     }
@@ -93,6 +94,7 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
                 + "<newline><white>/litebrawl reload</white> <dark_gray>重载配置</dark_gray>"
                 + "<newline><white>/litebrawl link <玩家名></white> <dark_gray>替玩家发网页面板绑定码</dark_gray>"
                 + "<newline><white>/litebrawl backup <now|list></white> <dark_gray>完整备份（配置 + 数据库）</dark_gray>"
+                + "<newline><white>/litebrawl build</white> <dark_gray>开关建造模式（默认关闭，重启重置）</dark_gray>"
                 + "<newline><white>/shop</white> <white>/stats</white> <white>/top</white> <white>/sb</white>");
     }
 
@@ -1048,6 +1050,21 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
                 msg(sender, builder.toString());
             }
             default -> msg(sender, "<red>未知子命令。</red>");
+        }
+    }
+
+    /** /litebrawl build：切换自己的建造模式（默认关闭，重启后回到关闭）。 */
+    private void build(CommandSender sender) {
+        Player player = asPlayer(sender);
+        if (player == null) {
+            return;
+        }
+        boolean on = plugin.buildMode().toggle(player);
+        if (on) {
+            msg(sender, "<green>建造模式已开启</green> <dark_gray>·</dark_gray> "
+                    + "<gray>现在可以破坏/放置方块，改完记得再输一次</gray> <white>/lb build</white> <gray>关掉</gray>");
+        } else {
+            msg(sender, "<gray>建造模式已关闭</gray> <dark_gray>·</dark_gray> <gray>地图重新锁定</gray>");
         }
     }
 

@@ -218,6 +218,9 @@ public final class Settings {
     private int backupIntervalHours = 24;
     private int backupKeep = 10;
     private boolean backupIncludeDatabase = true;
+    /** 世界规则：昼夜更替与天气轮换，默认都关闭（地图保持静态）。 */
+    private boolean dayNightCycle = false;
+    private boolean weatherCycle = false;
 
     private boolean antiFarmEnabled = true;
     private int antiFarmWindowSeconds = 600;
@@ -439,6 +442,8 @@ public final class Settings {
         backupIntervalHours = Math.max(0, c.getInt("backup.interval-hours", 24));
         backupKeep = Math.max(0, c.getInt("backup.keep", 10));
         backupIncludeDatabase = c.getBoolean("backup.include-database", true);
+        dayNightCycle = c.getBoolean("world.day-night-cycle", false);
+        weatherCycle = c.getBoolean("world.weather-cycle", false);
         mysqlHost = c.getString("storage.mysql.host", mysqlHost);
         mysqlPort = c.getInt("storage.mysql.port", 3306);
         mysqlDatabase = c.getString("storage.mysql.database", mysqlDatabase);
@@ -1310,6 +1315,14 @@ public final class Settings {
 
     public boolean backupIncludeDatabase() {
         return backupIncludeDatabase;
+    }
+
+    public boolean dayNightCycle() {
+        return dayNightCycle;
+    }
+
+    public boolean weatherCycle() {
+        return weatherCycle;
     }
 
     public String proxyMode() {

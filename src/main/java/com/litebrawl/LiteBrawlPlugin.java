@@ -66,6 +66,7 @@ public final class LiteBrawlPlugin extends JavaPlugin {
     private QuiverService quivers;
     private CombatService combat;
     private GameService game;
+    private com.litebrawl.game.BuildModeService buildMode;
     private LethalBlockService lethalBlocks;
     private BountyService bounty;
     private RotationService rotation;
@@ -122,6 +123,7 @@ public final class LiteBrawlPlugin extends JavaPlugin {
         this.quivers = new QuiverService(this);
         this.combat = new CombatService(this);
         this.game = new GameService(this);
+        this.buildMode = new com.litebrawl.game.BuildModeService(this);
         this.lethalBlocks = new LethalBlockService(this);
         this.bounty = new BountyService(this);
         this.rotation = new RotationService(this);
@@ -181,6 +183,7 @@ public final class LiteBrawlPlugin extends JavaPlugin {
         mobCleanup.start();
         bots.start();
         hotfixes.autoLoad();
+        applyWorldRules();
 
         getLogger().info("LiteBrawl 已启用 · 存储=" + storage.describe());
         if (maps.active().isEmpty()) {
@@ -390,6 +393,22 @@ public final class LiteBrawlPlugin extends JavaPlugin {
         bottles.restart();
         mobCleanup.restart();
         bots.restart();
+        applyWorldRules();
+    }
+
+    /**
+     * 把 {@code world.*} 配置应用到所有已加载世界。
+     *
+     * <p>昼夜更替 = {@code doDaylightCycle}，天气轮换 = {@code doWeatherCycle}；
+     * 两个都默认关闭，让地图保持静态（时间不走、天气不变），保证每局环境一致。</p>
+     */
+    public void applyWorldRules() {
+        boolean dayNight = settings.dayNightCycle();
+        boolean weather = settings.weatherCycle();
+        for (org.bukkit.World world : getServer().getWorlds()) {
+            world.setGameRule(org.bukkit.GameRule.DO_DAYLIGHT_CYCLE, dayNight);
+            world.setGameRule(org.bukkit.GameRule.DO_WEATHER_CYCLE, weather);
+        }
     }
 
     /** 热更新用：把规则写进内存 config，然后立刻生效。 */
@@ -464,6 +483,10 @@ public final class LiteBrawlPlugin extends JavaPlugin {
 
     public GameService game() {
         return game;
+    }
+
+    public com.litebrawl.game.BuildModeService buildMode() {
+        return buildMode;
     }
 
     public ShopService shop() {

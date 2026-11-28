@@ -12,6 +12,10 @@ test-server/
 server/
 run/
 
+# 测试服打包（几百 MB，含服务端/世界/数据库）
+test-server*.zip
+LiteBrawl-TestServer-*.zip
+
 # ---------- 数据库 ----------
 *.db
 *.db-journal
