@@ -36,12 +36,24 @@ public final class CombatListener implements Listener {
         if (!(event.getEntity() instanceof Player victim)) {
             return;
         }
-        if (!plugin.game().isPlaying(victim)) {
-            return;
-        }
         Player attacker = resolveAttacker(event.getDamager());
         if (attacker == null || attacker.getUniqueId().equals(victim.getUniqueId())) {
             return;
+        }
+        // 大厅 / 非战场：只要有一方不在战场，就不允许互殴。
+        // 原来这里只判断受害者，大厅玩家被打了会直接放行。
+        if (!plugin.game().isPlaying(victim) || !plugin.game().isPlaying(attacker)) {
+            event.setCancelled(true);
+            return;
+        }
+        // 横扫之刃：禁止一次攻击打到旁边的人
+        if (event.getCause() == org.bukkit.event.entity.EntityDamageEvent.DamageCause.ENTITY_SWEEP_ATTACK) {
+            event.setCancelled(true);
+            return;
+        }
+        // 暴击：Bukkit 没有暴击修饰符，只能按条件识别后把 1.5 倍加成还原掉
+        if (isCritical(attacker)) {
+            event.setDamage(event.getDamage() / 1.5D);
         }
         if (plugin.teams().sameTeam(attacker.getUniqueId(), victim.getUniqueId())) {
             event.setCancelled(true);
@@ -54,6 +66,21 @@ public final class CombatListener implements Listener {
         plugin.combat().recordDamage(victim, attacker, event.getFinalDamage());
         plugin.combatTag().tag(victim);
         plugin.combatTag().tag(attacker);
+    }
+
+    /**
+     * 是否满足原版暴击条件。
+     *
+     * <p>原版判定：下落中、不在载具、不在疾跑（疾跑是击退攻击）、未失明、攻击冷却已满。
+     * 少一个条件就会把普通攻击误判成暴击、白扣三分之一伤害。</p>
+     */
+    private boolean isCritical(Player player) {
+        return player.getFallDistance() > 0.0F
+                && !player.isOnGround()
+                && !player.isInsideVehicle()
+                && !player.isSprinting()
+                && player.getAttackCooldown() > 0.9F
+                && !player.hasPotionEffect(org.bukkit.potion.PotionEffectType.BLINDNESS);
     }
 
     private Player resolveAttacker(Entity damager) {
