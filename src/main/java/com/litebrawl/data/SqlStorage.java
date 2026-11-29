@@ -313,26 +313,30 @@ public final class SqlStorage implements Storage {
                 + " ON CONFLICT(uuid) DO UPDATE SET name=excluded.name,coins=excluded.coins,"
                 + "experience=excluded.experience,kills=excluded.kills,deaths=excluded.deaths,"
                 + "assists=excluded.assists,cosmetics=excluded.cosmetics,settings=excluded.settings,updated_at=excluded.updated_at";
+        // 先取一致快照：保存线程不再触碰可变的 Profile 本体，
+        // 避免保存途中主线程改钱/换外观读到撕裂的数据或抛 ConcurrentModificationException
+        Profile.Snapshot snap = profile.snapshot();
         try {
             ensureOpen();
             try (PreparedStatement ps = connection.prepareStatement(sql)) {
                 int i = 1;
-                ps.setString(i++, profile.getUuid().toString());
-                ps.setString(i++, profile.getName());
-                ps.setLong(i++, profile.getCoins());
-                ps.setLong(i++, profile.getExperience());
-                ps.setInt(i++, profile.getKills());
-                ps.setInt(i++, profile.getDeaths());
-                ps.setInt(i++, profile.getAssists());
+                ps.setString(i++, snap.uuid.toString());
+                ps.setString(i++, snap.name);
+                ps.setLong(i++, snap.coins);
+                ps.setLong(i++, snap.experience);
+                ps.setInt(i++, snap.kills);
+                ps.setInt(i++, snap.deaths);
+                ps.setInt(i++, snap.assists);
                 // 顺序必须和 COLUMNS 完全一致：assists -> updated_at -> cosmetics -> settings
                 ps.setLong(i++, System.currentTimeMillis());
-                ps.setString(i++, profile.serializeCosmetics());
-                ps.setString(i, profile.serializeSettings());
+                ps.setString(i++, snap.cosmetics);
+                ps.setString(i, snap.settings);
                 ps.executeUpdate();
-                profile.setDirty(false);
+                // 只在快照之后没人改过时才清脏标记，否则那次修改会丢
+                profile.markSaved(snap.revision);
             }
         } catch (SQLException e) {
-            plugin.getLogger().warning("保存玩家数据失败 (" + profile.getUuid() + "): " + e.getMessage());
+            plugin.getLogger().warning("保存玩家数据失败 (" + snap.uuid + "): " + e.getMessage());
         }
     }
 

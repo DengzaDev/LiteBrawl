@@ -268,6 +268,30 @@ public final class WebConfigServer {
         send(exchange, 200, "application/json; charset=utf-8", json == null ? "{}" : json);
     }
 
+    /** 请求体上限：配置/表单都不该超过 1 MB，超了直接 413，避免被超大请求撑爆内存。 */
+    private static final int MAX_BODY_BYTES = 1024 * 1024;
+
+    /**
+     * 读取请求体（UTF-8）。
+     *
+     * @return 正文；超过 {@link #MAX_BODY_BYTES} 时返回 null，由调用方回 413
+     */
+    private String readBody(HttpExchange exchange) throws IOException {
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        byte[] buffer = new byte[8192];
+        int total = 0;
+        int read;
+        InputStream in = exchange.getRequestBody();
+        while ((read = in.read(buffer)) != -1) {
+            total += read;
+            if (total > MAX_BODY_BYTES) {
+                return null;
+            }
+            out.write(buffer, 0, read);
+        }
+        return new String(out.toByteArray(), StandardCharsets.UTF_8);
+    }
+
     /** 表单提交：path=value&path2=value2，类型按原配置值推断。 */
     private void handleSet(HttpExchange exchange) throws IOException {
         if (!authorized(exchange)) {
@@ -278,7 +302,11 @@ public final class WebConfigServer {
             send(exchange, 405, "text/plain; charset=utf-8", "只接受 POST");
             return;
         }
-        String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+        String body = readBody(exchange);
+        if (body == null) {
+            send(exchange, 413, "text/plain; charset=utf-8", "请求体过大（上限 1 MB）");
+            return;
+        }
         Map<String, String> values = parseForm(body);
         String result = callSync(() -> {
             int applied = 0;
@@ -349,7 +377,11 @@ public final class WebConfigServer {
             send(exchange, 405, "text/plain; charset=utf-8", "只接受 POST");
             return;
         }
-        String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+        String body = readBody(exchange);
+        if (body == null) {
+            send(exchange, 413, "text/plain; charset=utf-8", "请求体过大（上限 1 MB）");
+            return;
+        }
         try {
             YamlConfiguration yaml = new YamlConfiguration();
             yaml.loadFromString(body);
@@ -485,7 +517,11 @@ public final class WebConfigServer {
         File file = new File(plugin.getDataFolder(), name);
 
         if ("POST".equalsIgnoreCase(exchange.getRequestMethod())) {
-            String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            String body = readBody(exchange);
+        if (body == null) {
+            send(exchange, 413, "text/plain; charset=utf-8", "请求体过大（上限 1 MB）");
+            return;
+        }
             if (name.endsWith(".yml")) {
                 try {
                     YamlConfiguration yaml = new YamlConfiguration();

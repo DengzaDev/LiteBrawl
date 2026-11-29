@@ -54,6 +54,10 @@ public final class HotfixLoader {
     /** 当前支持的最高格式版本。 */
     public static final int API_VERSION = 2;
 
+    /** 解压上限：class 文件数量与总字节数，防 zip 炸弹把磁盘写满。 */
+    private static final int MAX_CLASS_FILES = 2000;
+    private static final long MAX_CLASS_BYTES = 32L * 1024L * 1024L;
+
     private final LiteBrawlPlugin plugin;
     private final File folder;
     private final Map<String, Loaded> loaded = new LinkedHashMap<>();
@@ -134,6 +138,8 @@ public final class HotfixLoader {
         }
 
         String id = null;
+        // 放在 try 外：异常时要用它回滚已应用的配置
+        Map<String, Object> previous = new LinkedHashMap<>();
         try (ZipFile zip = new ZipFile(file)) {
             ZipEntry manifestEntry = zip.getEntry("hotfix.yml");
             if (manifestEntry == null) {
@@ -168,9 +174,29 @@ public final class HotfixLoader {
                 }
             }
 
+            // 0) 先把模块准备好（解压 + 类校验 + 实例化）。
+            //    放在动配置之前，这样"模块根本加载不了"这类失败不会留下改过的配置。
+            HotfixModule module = null;
+            URLClassLoader loader = null;
+            String moduleName = manifest.getString("module");
+            if (moduleName != null && !moduleName.isBlank()) {
+                File cacheDir = new File(folder, ".cache/" + sanitize(id));
+                int extracted = extractClasses(zip, cacheDir);
+                if (extracted == 0) {
+                    return "manifest 声明了 module，但压缩包里没有任何 .class 文件";
+                }
+                loader = new URLClassLoader(new URL[]{cacheDir.toURI().toURL()},
+                        plugin.getClass().getClassLoader());
+                Class<?> raw = Class.forName(moduleName, true, loader);
+                if (!HotfixModule.class.isAssignableFrom(raw)) {
+                    loader.close();
+                    return moduleName + " 没有实现 " + HotfixModule.class.getName();
+                }
+                module = (HotfixModule) raw.getDeclaredConstructor().newInstance();
+            }
+
             // 1) 规则：直接覆盖 / +N -N 增量 / remove 删除 / 键名带 + 或 - 表示列表追加与移除
             Map<String, Object> rules = new LinkedHashMap<>();
-            Map<String, Object> previous = new LinkedHashMap<>();
             ConfigurationSection ruleSection = manifest.getConfigurationSection("rules");
             if (ruleSection != null) {
                 for (String key : ruleSection.getKeys(true)) {
@@ -204,25 +230,23 @@ public final class HotfixLoader {
                 runAction(action);
             }
 
-            // 3) 可选模块
-            HotfixModule module = null;
-            URLClassLoader loader = null;
-            String moduleName = manifest.getString("module");
-            if (moduleName != null && !moduleName.isBlank()) {
-                File cacheDir = new File(folder, ".cache/" + sanitize(id));
-                int extracted = extractClasses(zip, cacheDir);
-                if (extracted == 0) {
-                    return "manifest 声明了 module，但压缩包里没有任何 .class 文件";
+            // 3) 启用模块。这一步可能当场抛异常（模块自己的初始化代码），
+            //    此时配置已经改了，必须回滚，否则会留下"配置生效但模块没起来"的半成品状态。
+            if (module != null) {
+                try {
+                    module.enable(plugin, manifest);
+                } catch (Exception ex) {
+                    plugin.getLogger().warning("热更新 " + id + " 的模块初始化失败，回滚配置: " + ex);
+                    rollbackConfig(previous);
+                    if (loader != null) {
+                        try {
+                            loader.close();
+                        } catch (IOException ignored) {
+                            // 关不掉也没别的办法
+                        }
+                    }
+                    return "模块初始化失败，已回滚配置: " + ex.getMessage();
                 }
-                loader = new URLClassLoader(new URL[]{cacheDir.toURI().toURL()},
-                        plugin.getClass().getClassLoader());
-                Class<?> raw = Class.forName(moduleName, true, loader);
-                if (!HotfixModule.class.isAssignableFrom(raw)) {
-                    loader.close();
-                    return moduleName + " 没有实现 " + HotfixModule.class.getName();
-                }
-                module = (HotfixModule) raw.getDeclaredConstructor().newInstance();
-                module.enable(plugin, manifest);
             }
 
             String description = manifest.getString("description", "");
@@ -251,7 +275,36 @@ public final class HotfixLoader {
             if (id != null) {
                 loaded.remove(id);
             }
+            // 中途失败：把已经改掉的配置还原，别留半成品
+            rollbackConfig(previous);
             return ex.getClass().getSimpleName() + ": " + ex.getMessage();
+        }
+    }
+
+    /**
+     * 把 zip 条目名解析成缓存目录下的安全路径。
+     *
+     * @return 合法路径；越界（{@code ../} 穿越、绝对路径）返回 null
+     */
+    static Path resolveSafe(Path root, String relative) {
+        if (root == null || relative == null || relative.isBlank()) {
+            return null;
+        }
+        Path normalizedRoot = root.normalize();
+        Path target = normalizedRoot.resolve(relative).normalize();
+        return target.startsWith(normalizedRoot) ? target : null;
+    }
+
+    /** 把 previous 里记录的原始值写回内存配置（null 表示这个键原本不存在，会被删掉）。 */
+    private void rollbackConfig(Map<String, Object> previous) {
+        if (previous == null || previous.isEmpty()) {
+            return;
+        }
+        try {
+            plugin.applyRuntimeOverrides(previous);
+            plugin.getLogger().info("已回滚 " + previous.size() + " 项被热更新改动过的配置");
+        } catch (RuntimeException ex) {
+            plugin.getLogger().warning("回滚配置失败: " + ex.getMessage());
         }
     }
 
@@ -699,9 +752,10 @@ public final class HotfixLoader {
     }
 
     private int extractClasses(ZipFile zip, File cacheDir) throws IOException {
-        Path root = cacheDir.toPath();
+        Path root = cacheDir.toPath().normalize();
         Files.createDirectories(root);
         int count = 0;
+        long total = 0L;
         Enumeration<? extends ZipEntry> entries = zip.entries();
         while (entries.hasMoreElements()) {
             ZipEntry entry = entries.nextElement();
@@ -709,9 +763,23 @@ public final class HotfixLoader {
             if (!name.endsWith(".class") || entry.isDirectory()) {
                 continue;
             }
+            if (count >= MAX_CLASS_FILES || total >= MAX_CLASS_BYTES) {
+                plugin.getLogger().warning("热更新里的 class 文件过多/过大，已停止解压");
+                break;
+            }
             String relative = name.startsWith("classes/") ? name.substring("classes/".length()) : name;
-            Path target = root.resolve(relative);
-            Files.createDirectories(target.getParent());
+            // ZIP Slip 防护：条目名可能包含 ../，规范化后必须仍在缓存目录内
+            Path target = resolveSafe(root, relative);
+            if (target == null) {
+                plugin.getLogger().warning("拒绝解压可疑路径（可能越界）: " + name);
+                continue;
+            }
+            Path parent = target.getParent();
+            if (parent != null) {
+                Files.createDirectories(parent);
+            }
+            long size = Math.min(entry.getSize() < 0 ? 0L : entry.getSize(), MAX_CLASS_BYTES);
+            total += size;
             try (InputStream in = zip.getInputStream(entry)) {
                 Files.copy(in, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
             }

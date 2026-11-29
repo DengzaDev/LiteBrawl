@@ -6,7 +6,17 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
-/** 单个玩家的持久化数据。 */
+/**
+ * 单个玩家的持久化数据。
+ *
+ * <p><b>线程模型</b>：这个对象会被主线程（游戏逻辑）和异步保存线程同时访问。
+ * 所有状态读写都加了锁，保存时走 {@link #snapshot()} 取一份**不可变快照**，
+ * 避免出现「coins 读到新值、经验读到旧值」这种撕裂，也避免保存线程遍历集合时
+ * 撞上主线程改装外观抛出 {@code ConcurrentModificationException}。</p>
+ *
+ * <p>另外用 {@link #revision} 记录修改次数：保存完成后只有在版本没变时才清 dirty，
+ * 否则「保存期间又改了一次」的修改会被误判为已落库而丢掉。</p>
+ */
 public final class Profile {
 
     private final UUID uuid;
@@ -17,6 +27,8 @@ public final class Profile {
     private int deaths;
     private int assists;
     private volatile boolean dirty;
+    /** 每次修改自增，用于判断异步保存期间是否又被改过。 */
+    private long revision;
 
     /** 已购买的外观 id 与「类别 -> 已装备 id」 */
     private final Set<String> ownedCosmetics = new LinkedHashSet<>();
@@ -29,130 +41,189 @@ public final class Profile {
         this.name = name == null ? "unknown" : name;
     }
 
+    /**
+     * 不可变快照：保存线程只读它，绝不再碰 Profile 本体。
+     */
+    public static final class Snapshot {
+
+        public final UUID uuid;
+        public final String name;
+        public final long coins;
+        public final long experience;
+        public final int kills;
+        public final int deaths;
+        public final int assists;
+        public final String cosmetics;
+        public final String settings;
+        /** 生成快照时的版本号，保存完成后用它判断要不要清 dirty。 */
+        public final long revision;
+
+        private Snapshot(Profile profile) {
+            this.uuid = profile.uuid;
+            this.name = profile.name;
+            this.coins = profile.coins;
+            this.experience = profile.experience;
+            this.kills = profile.kills;
+            this.deaths = profile.deaths;
+            this.assists = profile.assists;
+            this.cosmetics = profile.serializeCosmeticsLocked();
+            this.settings = profile.serializeSettingsLocked();
+            this.revision = profile.revision;
+        }
+    }
+
+    /** 取一份一致快照（序列化也在锁内完成）。 */
+    public synchronized Snapshot snapshot() {
+        return new Snapshot(this);
+    }
+
+    /**
+     * 保存成功后调用：只有当保存期间没有再改动，才清掉脏标记。
+     *
+     * @param savedRevision 快照里的版本号
+     */
+    public synchronized void markSaved(long savedRevision) {
+        if (this.revision == savedRevision) {
+            this.dirty = false;
+        }
+    }
+
+    private void touch() {
+        this.revision++;
+        this.dirty = true;
+    }
+
     public UUID getUuid() {
         return uuid;
     }
 
-    public String getName() {
+    public synchronized String getName() {
         return name;
     }
 
-    public void setName(String name) {
+    public synchronized void setName(String name) {
         if (name != null && !name.equals(this.name)) {
             this.name = name;
-            this.dirty = true;
+            touch();
         }
     }
 
-    public long getCoins() {
+    public synchronized long getCoins() {
         return coins;
     }
 
-    public void setCoins(long coins) {
+    public synchronized void setCoins(long coins) {
         this.coins = Math.max(0L, coins);
-        this.dirty = true;
+        touch();
     }
 
-    public void addCoins(long amount) {
-        setCoins(this.coins + amount);
+    public synchronized void addCoins(long amount) {
+        this.coins = Math.max(0L, this.coins + amount);
+        touch();
     }
 
-    public boolean takeCoins(long amount) {
+    public synchronized boolean takeCoins(long amount) {
         if (amount <= 0) {
             return true;
         }
         if (this.coins < amount) {
             return false;
         }
-        setCoins(this.coins - amount);
+        this.coins -= amount;
+        touch();
         return true;
     }
 
-    public long getExperience() {
+    public synchronized long getExperience() {
         return experience;
     }
 
-    public void setExperience(long experience) {
+    public synchronized void setExperience(long experience) {
         this.experience = Math.max(0L, experience);
-        this.dirty = true;
+        touch();
     }
 
-    public void addExperience(long amount) {
-        setExperience(this.experience + amount);
+    public synchronized void addExperience(long amount) {
+        this.experience = Math.max(0L, this.experience + amount);
+        touch();
     }
 
-    public int getKills() {
+    public synchronized int getKills() {
         return kills;
     }
 
-    public void setKills(int kills) {
+    public synchronized void setKills(int kills) {
         this.kills = Math.max(0, kills);
-        this.dirty = true;
+        touch();
     }
 
-    public void addKills(int amount) {
-        setKills(this.kills + amount);
+    public synchronized void addKills(int amount) {
+        this.kills = Math.max(0, this.kills + amount);
+        touch();
     }
 
-    public int getDeaths() {
+    public synchronized int getDeaths() {
         return deaths;
     }
 
-    public void setDeaths(int deaths) {
+    public synchronized void setDeaths(int deaths) {
         this.deaths = Math.max(0, deaths);
-        this.dirty = true;
+        touch();
     }
 
-    public void addDeaths(int amount) {
-        setDeaths(this.deaths + amount);
+    public synchronized void addDeaths(int amount) {
+        this.deaths = Math.max(0, this.deaths + amount);
+        touch();
     }
 
-    public int getAssists() {
+    public synchronized int getAssists() {
         return assists;
     }
 
-    public void setAssists(int assists) {
+    public synchronized void setAssists(int assists) {
         this.assists = Math.max(0, assists);
-        this.dirty = true;
+        touch();
     }
 
-    public void addAssists(int amount) {
-        setAssists(this.assists + amount);
+    public synchronized void addAssists(int amount) {
+        this.assists = Math.max(0, this.assists + amount);
+        touch();
     }
 
     public boolean isDirty() {
         return dirty;
     }
 
-    public void setDirty(boolean dirty) {
+    public synchronized void setDirty(boolean dirty) {
         this.dirty = dirty;
     }
 
-    public double kd() {
+    public synchronized double kd() {
         return deaths <= 0 ? kills : (double) kills / (double) deaths;
     }
 
     // ---------------- 外观 ----------------
 
-    public Set<String> ownedCosmetics() {
-        return ownedCosmetics;
+    /** 返回副本：调用方遍历时不会和异步保存撞车。 */
+    public synchronized Set<String> ownedCosmetics() {
+        return new LinkedHashSet<>(ownedCosmetics);
     }
 
-    public boolean ownsCosmetic(String id) {
+    public synchronized boolean ownsCosmetic(String id) {
         return id != null && ownedCosmetics.contains(id);
     }
 
-    public void addCosmetic(String id) {
+    public synchronized void addCosmetic(String id) {
         if (id != null && ownedCosmetics.add(id)) {
-            dirty = true;
+            touch();
         }
     }
 
-    public String equippedCosmetic(String category) {
+    public synchronized String equippedCosmetic(String category) {
         return equippedCosmetics.get(category);
     }
 
-    public void equipCosmetic(String category, String id) {
+    public synchronized void equipCosmetic(String category, String id) {
         if (category == null) {
             return;
         }
@@ -161,11 +232,15 @@ public final class Profile {
         } else {
             equippedCosmetics.put(category, id);
         }
-        dirty = true;
+        touch();
     }
 
     /** 序列化成 "id1,id2|KILL_MESSAGE=a;CHAT_EFFECT=b" 存一列。 */
-    public String serializeCosmetics() {
+    public synchronized String serializeCosmetics() {
+        return serializeCosmeticsLocked();
+    }
+
+    private String serializeCosmeticsLocked() {
         StringBuilder sb = new StringBuilder(String.join(",", ownedCosmetics));
         sb.append('|');
         boolean first = true;
@@ -181,17 +256,17 @@ public final class Profile {
 
     // ---------------- 个人设置 ----------------
 
-    public String setting(String key, String fallback) {
+    public synchronized String setting(String key, String fallback) {
         String value = settings.get(key);
         return value == null || value.isBlank() ? fallback : value;
     }
 
-    public boolean settingBool(String key, boolean fallback) {
+    public synchronized boolean settingBool(String key, boolean fallback) {
         String value = settings.get(key);
         return value == null ? fallback : Boolean.parseBoolean(value);
     }
 
-    public void setSetting(String key, String value) {
+    public synchronized void setSetting(String key, String value) {
         if (key == null) {
             return;
         }
@@ -200,14 +275,18 @@ public final class Profile {
         } else {
             settings.put(key, value);
         }
-        dirty = true;
+        touch();
     }
 
     public void setSetting(String key, boolean value) {
         setSetting(key, String.valueOf(value));
     }
 
-    public String serializeSettings() {
+    public synchronized String serializeSettings() {
+        return serializeSettingsLocked();
+    }
+
+    private String serializeSettingsLocked() {
         StringBuilder sb = new StringBuilder();
         boolean first = true;
         for (Map.Entry<String, String> entry : settings.entrySet()) {
@@ -220,39 +299,37 @@ public final class Profile {
         return sb.toString();
     }
 
-    public void loadSettings(String raw) {
+    public synchronized void loadSettings(String raw) {
         settings.clear();
-        if (raw == null || raw.isBlank()) {
-            return;
-        }
-        for (String pair : raw.split(";")) {
-            int eq = pair.indexOf('=');
-            if (eq > 0) {
-                settings.put(pair.substring(0, eq).trim(), pair.substring(eq + 1).trim());
+        if (raw != null && !raw.isBlank()) {
+            for (String pair : raw.split(";")) {
+                int eq = pair.indexOf('=');
+                if (eq > 0) {
+                    settings.put(pair.substring(0, eq).trim(), pair.substring(eq + 1).trim());
+                }
             }
         }
         dirty = false;
     }
 
-    public void loadCosmetics(String raw) {
+    public synchronized void loadCosmetics(String raw) {
         ownedCosmetics.clear();
         equippedCosmetics.clear();
-        if (raw == null || raw.isBlank()) {
-            return;
-        }
-        String[] parts = raw.split("\\|", -1);
-        if (parts.length > 0 && !parts[0].isBlank()) {
-            for (String id : parts[0].split(",")) {
-                if (!id.isBlank()) {
-                    ownedCosmetics.add(id.trim());
+        if (raw != null && !raw.isBlank()) {
+            String[] parts = raw.split("\\|", -1);
+            if (parts.length > 0 && !parts[0].isBlank()) {
+                for (String id : parts[0].split(",")) {
+                    if (!id.isBlank()) {
+                        ownedCosmetics.add(id.trim());
+                    }
                 }
             }
-        }
-        if (parts.length > 1 && !parts[1].isBlank()) {
-            for (String pair : parts[1].split(";")) {
-                int eq = pair.indexOf('=');
-                if (eq > 0) {
-                    equippedCosmetics.put(pair.substring(0, eq).trim(), pair.substring(eq + 1).trim());
+            if (parts.length > 1 && !parts[1].isBlank()) {
+                for (String pair : parts[1].split(";")) {
+                    int eq = pair.indexOf('=');
+                    if (eq > 0) {
+                        equippedCosmetics.put(pair.substring(0, eq).trim(), pair.substring(eq + 1).trim());
+                    }
                 }
             }
         }
