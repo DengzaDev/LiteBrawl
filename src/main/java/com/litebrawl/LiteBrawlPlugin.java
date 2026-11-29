@@ -397,6 +397,19 @@ public final class LiteBrawlPlugin extends JavaPlugin {
     }
 
     /**
+     * 切换当前地图后的收尾：应用世界规则，并把所有在线玩家送回新地图的大厅。
+     *
+     * <p>手动 {@code /maps select} 原来只改了 activeId、不传送任何人，
+     * 玩家会留在旧世界，看起来就像"切图没生效"。这条统一由这里处理。</p>
+     */
+    public void afterMapSwitch() {
+        applyWorldRules();
+        for (org.bukkit.entity.Player player : getServer().getOnlinePlayers()) {
+            game.prepareLobby(player);
+        }
+    }
+
+    /**
      * 把 {@code world.*} 配置应用到所有已加载世界。
      *
      * <p>昼夜更替 = {@code doDaylightCycle}，天气轮换 = {@code doWeatherCycle}；

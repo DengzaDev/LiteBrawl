@@ -94,16 +94,13 @@ public final class RotationService {
         }
 
         plugin.maps().setActive(next.id());
-        // 新地图的世界也要按配置设置昼夜/天气规则
-        plugin.applyWorldRules();
         plugin.votes().reset();
         broadcast(plugin.settings().rotationSwitched()
                 .replace("%map%", next.displayName())
                 .replace("%world%", next.worldName()));
 
-        for (Player player : Bukkit.getOnlinePlayers()) {
-            plugin.game().prepareLobby(player);
-        }
+        // 应用世界规则 + 把所有人送回新地图大厅（与 /maps select 走同一条收尾逻辑）
+        plugin.afterMapSwitch();
     }
 
     private int indexOf(List<LiteMap> maps, String id) {

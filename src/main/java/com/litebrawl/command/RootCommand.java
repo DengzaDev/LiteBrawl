@@ -180,6 +180,12 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
                                 + "<newline><gray>下一步：站到出生点执行 </gray><white>/map setspawn</white>"
                                 + "<newline><gray>然后执行 </gray><white>/map scan</white><gray> 扫描绿宝石出生点</gray>",
                         "id", args[1]);
+                // 顺带说明它不是当前地图时怎么切过去（否则玩家会以为"创建了却没生效"）
+                var createdMap = plugin.maps().byId(args[1]).orElse(null);
+                if (createdMap != null && !createdMap.id().equals(plugin.maps().activeId())) {
+                    msg(sender, "<gray>它还不是当前地图，切换过去用</gray> <white>/maps select "
+                            + createdMap.id() + "</white> <gray>（会把所有人送到那张图）</gray>");
+                }
             }
             case "list" -> {
                 if (plugin.maps().all().isEmpty()) {
@@ -209,7 +215,14 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
                     msg(sender, "<red>%error%</red>", "error", error);
                     return;
                 }
+                // 切图后把所有人送回新地图大厅，否则玩家会留在旧世界
+                plugin.afterMapSwitch();
                 msg(sender, "<green>已切换到地图 <white>%id%</white></green>", "id", args[1]);
+                var switched = plugin.maps().active().orElse(null);
+                if (switched != null && !switched.hasSpawn()) {
+                    msg(sender, "<yellow>这张图还没设出生点，玩家不会被传送</yellow>"
+                            + "<newline><gray>站到出生点执行</gray> <white>/map setspawn</white>");
+                }
             }
             case "delete" -> {
                 if (args.length < 2) {
