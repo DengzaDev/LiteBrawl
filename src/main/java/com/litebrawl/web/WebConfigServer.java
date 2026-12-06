@@ -17,8 +17,13 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -552,13 +557,66 @@ public final class WebConfigServer {
         return result;
     }
 
-    /** 读磁盘上的原文；读不到返回 null（此时不做还原，宁可用用户提交的内容）。 */
+    /** 单个可编辑文件读入内存的上限（2 MB）：配置/文案文件都远小于这个量。 */
+    private static final long MAX_READ_FILE_BYTES = 2L * 1024 * 1024;
+
+    /** 读磁盘上的原文；读不到或超过上限返回 null（此时不做还原，宁可用用户提交的内容）。 */
     private static String readFileQuietly(File file) {
+        return readCapped(file, MAX_READ_FILE_BYTES);
+    }
+
+    /**
+     * 有上限地读整个文件。
+     *
+     * @return 文件内容；文件不存在 / 读失败 / 超过 {@code maxBytes} 返回 null
+     */
+    static String readCapped(File file, long maxBytes) {
+        if (file == null) {
+            return null;
+        }
         try {
+            if (file.length() > maxBytes) {
+                return null;
+            }
             return Files.readString(file.toPath(), StandardCharsets.UTF_8);
         } catch (IOException ex) {
             return null;
         }
+    }
+
+    /**
+     * 原子落盘：写同目录的 {@code <名字>.tmp}，fsync 之后再 {@code ATOMIC_MOVE} 替换目标。
+     *
+     * <p>原来是 {@code Files.writeString(target)}（默认 CREATE + TRUNCATE）：写到一半断电/磁盘满，
+     * {@code config.yml} 就是半份 YAML —— 通常仍能被解析，于是被当成有效配置加载，
+     * 重启后地图/商店/外观集体回落默认值（N9）。</p>
+     *
+     * <p>失败时**保留**临时文件（里面是这次要写的完整内容，可人工抢救），
+     * 由调用方回 500 并且**不** reload。</p>
+     *
+     * @throws IOException 写临时文件或替换失败；目标文件保持原样
+     */
+    static void writeAtomically(File file, String body) throws IOException {
+        Path target = file.toPath();
+        Path tmp = target.resolveSibling(target.getFileName().toString() + ".tmp");
+        Files.writeString(tmp, body, StandardCharsets.UTF_8,
+                StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE);
+        // 先把内容刷到盘上再改名，否则断电后可能出现"名字换了、内容还是空的"
+        try (FileChannel channel = FileChannel.open(tmp, StandardOpenOption.WRITE)) {
+            channel.force(true);
+        }
+        try {
+            Files.move(tmp, target,
+                    StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        } catch (AtomicMoveNotSupportedException ex) {
+            // 少数文件系统（部分网络盘/容器卷）不支持原子改名，只能退化成"先删后改名"
+            Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+
+    /** 临时文件路径（日志里要告诉管理员半成品在哪）。 */
+    static File tempSibling(File file) {
+        return new File(file.getParentFile(), file.getName() + ".tmp");
     }
 
     /** 一行 YAML 的解析结果：缩进、键、值、值的起点、行内注释的起点。 */
@@ -641,8 +699,12 @@ public final class WebConfigServer {
             send(exchange, 404, "text/plain; charset=utf-8", "config.yml 不存在");
             return;
         }
-        send(exchange, 200, "text/plain; charset=utf-8",
-                maskSecrets(Files.readString(file.toPath(), StandardCharsets.UTF_8)));
+        String raw = readCapped(file, MAX_READ_FILE_BYTES);
+        if (raw == null) {
+            send(exchange, 413, "text/plain; charset=utf-8", "文件不存在、读不出来或超过 2 MB，请用 SSH 查看");
+            return;
+        }
+        send(exchange, 200, "text/plain; charset=utf-8", maskSecrets(raw));
     }
 
     private void handleSave(HttpExchange exchange) throws IOException {
@@ -666,7 +728,16 @@ public final class WebConfigServer {
             return;
         }
         File file = new File(plugin.getDataFolder(), "config.yml");
-        Files.writeString(file.toPath(), body, StandardCharsets.UTF_8);
+        try {
+            writeAtomically(file, body);
+        } catch (IOException ex) {
+            // 失败时目标文件还是旧内容：绝不 reload，否则等于用旧配置重载还告诉用户"已保存"
+            plugin.getLogger().warning("保存 config.yml 失败，未重载（临时文件 " + tempSibling(file).getName()
+                    + " 已保留）: " + ex.getMessage());
+            send(exchange, 500, "text/plain; charset=utf-8",
+                    "写入失败，config.yml 未改动、未重载（临时文件 " + tempSibling(file).getName() + " 保留）");
+            return;
+        }
         plugin.getServer().getScheduler().runTask(plugin, () -> {
             try {
                 plugin.reload();
@@ -814,7 +885,16 @@ public final class WebConfigServer {
                     return;
                 }
             }
-            Files.writeString(file.toPath(), body, StandardCharsets.UTF_8);
+            try {
+                writeAtomically(file, body);
+            } catch (IOException ex) {
+                plugin.getLogger().warning("保存 " + name + " 失败，未重载（临时文件 "
+                        + tempSibling(file).getName() + " 已保留）: " + ex.getMessage());
+                send(exchange, 500, "text/plain; charset=utf-8",
+                        "写入失败，" + name + " 未改动、未重载（临时文件 "
+                                + tempSibling(file).getName() + " 保留）");
+                return;
+            }
             plugin.getServer().getScheduler().runTask(plugin, () -> {
                 plugin.reload();
                 if (name.equals("maps.yml")) {
@@ -835,8 +915,14 @@ public final class WebConfigServer {
             send(exchange, 404, "text/plain; charset=utf-8", "文件不存在: " + name);
             return;
         }
-        send(exchange, 200, "text/plain; charset=utf-8",
-                maskSecrets(Files.readString(file.toPath(), StandardCharsets.UTF_8)));
+        String raw = readCapped(file, MAX_READ_FILE_BYTES);
+        if (raw == null) {
+            // 原来这里把整份文件读进内存再无上限返回，一个被写坏的大文件就能撑爆堆
+            send(exchange, 413, "text/plain; charset=utf-8",
+                    "文件读不出来或超过 2 MB：" + name + "，请用 SSH 查看");
+            return;
+        }
+        send(exchange, 200, "text/plain; charset=utf-8", maskSecrets(raw));
     }
 
     // ---------------- 数据库阅读 ----------------
@@ -1036,7 +1122,10 @@ public final class WebConfigServer {
             return;
         }
         profile.equipCosmetic(cosmetic.type().name(), cosmetic.id());
-        saveProfile(uuid, profile);
+        if (!saveProfile(uuid, profile)) {
+            send(exchange, 503, "text/plain; charset=utf-8", "玩家数据未载入，已拒绝保存，请稍后重试");
+            return;
+        }
         send(exchange, 200, "text/plain; charset=utf-8", "已装备 " + cosmetic.id());
     }
 
@@ -1061,7 +1150,10 @@ public final class WebConfigServer {
             return;
         }
         profile.equipCosmetic(type.name(), null);
-        saveProfile(uuid, profile);
+        if (!saveProfile(uuid, profile)) {
+            send(exchange, 503, "text/plain; charset=utf-8", "玩家数据未载入，已拒绝保存，请稍后重试");
+            return;
+        }
         send(exchange, 200, "text/plain; charset=utf-8", "已卸下 " + type.label());
     }
 
@@ -1081,16 +1173,44 @@ public final class WebConfigServer {
         if (cached != null && cached.isHydrated()) {
             return cached;
         }
-        return plugin.storage().find(uuid).orElse(null);
+        var result = plugin.storage().find(uuid);
+        if (result instanceof com.litebrawl.data.FindResult.Found found) {
+            return found.profile();
+        }
+        if (result instanceof com.litebrawl.data.FindResult.Failed failed) {
+            // 读库失败 ≠ 没有这个玩家：不能返回一个"全 0 的档案"让上层去保存（N1）
+            plugin.getLogger().warning("网页读取玩家数据失败 (" + uuid + "): " + failed.reason());
+            return null;
+        }
+        return null;
     }
 
-    private void saveProfile(UUID uuid, com.litebrawl.data.Profile profile) {
+    /**
+     * 网页侧保存玩家档案。
+     *
+     * <p>在线玩家改的是内存里那份（{@code saveAsync} 会走 {@link com.litebrawl.data.ProfileService#save}
+     * 的 hydrated 守卫）；离线玩家原来直接调 {@code storage().save(profile)}，**完全绕过**
+     * 那道守卫——只要上面任何一个地方给出过占位档案，网页保存就会把真实余额写成 0（N1 旁路）。</p>
+     *
+     * @return true 表示请求已进入保存流程；false 表示档案未载入、已拒绝
+     */
+    private boolean saveProfile(UUID uuid, com.litebrawl.data.Profile profile) {
+        if (!saveableProfile(profile)) {
+            plugin.getLogger().warning("拒绝网页保存未载入完成的玩家档案: " + uuid);
+            return false;
+        }
         Player online = Bukkit.getPlayer(uuid);
         if (online != null) {
             plugin.profiles().saveAsync(profile);
         } else {
             plugin.storage().save(profile);
         }
+        return true;
+    }
+
+    /** 只有真的从库里读到过的档案才允许写（与 ProfileService / SqlStorage 的守卫同一条判据）。 */
+    static boolean saveableProfile(com.litebrawl.data.Profile profile) {
+        return profile != null && profile.isHydrated();
     }
 
     // ---------------- 工具 ----------------
@@ -1246,6 +1366,13 @@ public final class WebConfigServer {
      *
      * <p>没有这两道校验时，任意网页只要一个 {@code <img src="http://127.0.0.1:8787/api/action?name=map_next">}
      * 就能切图、停加成、触发备份。</p>
+     *
+     * <p><b>Origin 改成"与本次请求同源"</b>（N6）：原来只认
+     * {@code http://127.0.0.1|localhost|[::1]|0.0.0.0}，于是按 V2 的说明配好
+     * {@code bind: 0.0.0.0} + {@code web.allowed-hosts} 之后，GET 能打开面板、所有写操作却一律 403。
+     * 现在因为 {@code Host} 已经在 {@link #guard(HttpExchange)} 里过了 {@code hostAllowed}，
+     * Origin 只要与「本次请求的协议 + Host」一致即可；{@code web.allowed-hosts} 里显式列出的
+     * 主机（含端口）作为兜底，覆盖反向代理换端口/换协议的情况。</p>
      */
     private boolean requirePost(HttpExchange exchange) throws IOException {
         if (!"POST".equalsIgnoreCase(exchange.getRequestMethod())) {
@@ -1260,15 +1387,201 @@ public final class WebConfigServer {
         }
         String origin = exchange.getRequestHeaders().getFirst("Origin");
         if (origin != null && !origin.isBlank()) {
-            String o = origin.toLowerCase(Locale.ROOT);
-            boolean local = o.startsWith("http://127.0.0.1") || o.startsWith("http://localhost")
-                    || o.startsWith("http://[::1]") || o.startsWith("http://0.0.0.0");
-            if (!local) {
-                send(exchange, 403, "text/plain; charset=utf-8", "Origin 不受信任");
+            String host = exchange.getRequestHeaders().getFirst("Host");
+            if (!originAllowed(origin, host, requestScheme(exchange),
+                    plugin.settings().webAllowedHosts())) {
+                plugin.getLogger().warning("拒绝跨源写操作: Origin=" + origin + " Host=" + host
+                        + "（远程访问请把实际访问用的域名/端口写进 web.allowed-hosts）");
+                send(exchange, 403, "text/plain; charset=utf-8", "Origin 与本次请求不同源");
                 return false;
             }
         }
         return true;
+    }
+
+    /**
+     * Origin 是否与本次请求同源。
+     *
+     * <p>判据（任一成立即放行）：</p>
+     * <ol>
+     *   <li>Origin 的 scheme 等于本次请求 scheme，且 host 与端口都与 {@code Host} 头相同；</li>
+     *   <li>Origin 的 {@code host:port} 出现在 {@code web.allowed-hosts} 里（精确到端口）；</li>
+     *   <li>{@code allowed-hosts} 写的是不带端口的主机名，且 Origin 的主机名相同（端口不参与比较）。</li>
+     * </ol>
+     *
+     * <p>{@code Origin: null}（沙箱 iframe / file://）一律拒绝：它不是同源，也不该带凭据来写配置。
+     * 主机名与端口都用严格解析（{@link #parseHostPort} 与 {@link java.net.URI#getHost()}），
+     * 所以 {@code panel.example.com:8787.evil.com} 这种畸形 authority 会直接判负，
+     * 不会被"去掉端口后主机名相同"这条兜底规则放过。</p>
+     */
+    static boolean originAllowed(String origin, String hostHeader, String requestScheme,
+                                 List<String> allowedHosts) {
+        if (origin == null || origin.isBlank()) {
+            // 非浏览器客户端（curl、脚本）不带 Origin；CSRF 场景下浏览器一定会带
+            return true;
+        }
+        String raw = origin.trim();
+        if (raw.equalsIgnoreCase("null")) {
+            return false;
+        }
+        java.net.URI uri;
+        try {
+            uri = java.net.URI.create(raw);
+        } catch (IllegalArgumentException ex) {
+            return false;
+        }
+        String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.ROOT);
+        if (!scheme.equals("http") && !scheme.equals("https")) {
+            return false;
+        }
+        String path = uri.getRawPath();
+        // Origin 头不允许带路径、不允许带 userinfo；带了的不是浏览器发的
+        if (uri.getRawUserInfo() != null || (path != null && !path.isEmpty() && !"/".equals(path))) {
+            return false;
+        }
+        String originHost = normalizeHost(uri.getHost());
+        if (originHost == null) {
+            // 主机名/端口非法（例如 "panel.example.com:8787.evil.com"）在这里就是 null
+            return false;
+        }
+        int originPort = uri.getPort();
+
+        HostPort host = parseHostPort(hostHeader);
+        if (host == null) {
+            return false;
+        }
+        if (scheme.equalsIgnoreCase(requestScheme) && host.host.equals(originHost) && host.port == originPort) {
+            return true;
+        }
+        if (allowedHosts != null) {
+            for (String allowed : allowedHosts) {
+                HostPort entry = parseHostPort(allowed);
+                if (entry == null || !entry.host.equals(originHost)) {
+                    continue;
+                }
+                if (entry.port < 0 || entry.port == originPort) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** host 与端口；{@code port < 0} 表示没写端口。 */
+    record HostPort(String host, int port) {
+    }
+
+    /**
+     * 统一主机名写法：小写、去掉 IPv6 的方括号。
+     *
+     * <p>{@code URI.getHost()} 对 {@code http://[::1]:8787} 返回的是带方括号的 {@code [::1]}，
+     * 而 Host 头解析（{@link #parseHostPort}）给出的是 {@code ::1}，不归一化就永远比不上。</p>
+     */
+    static String normalizeHost(String host) {
+        if (host == null) {
+            return null;
+        }
+        String value = host.trim().toLowerCase(Locale.ROOT);
+        if (value.length() > 1 && value.startsWith("[") && value.endsWith("]")) {
+            value = value.substring(1, value.length() - 1);
+        }
+        return value.isEmpty() ? null : value;
+    }
+
+    /**
+     * 严格解析 {@code host[:port]}（IPv6 走 {@code [::1]:8787} 形式）。
+     *
+     * <p>只接受"一个主机名 + 一个数字端口"：多余冒号、路径、userinfo、非数字端口一律返回 null。
+     * 宽松解析会让 {@code a.com:8787.evil.com} 被当成"主机 a.com"，从而骗过
+     * allowed-hosts 的兜底比较。</p>
+     *
+     * @return 解析结果；非法返回 null
+     */
+    static HostPort parseHostPort(String value) {
+        if (value == null) {
+            return null;
+        }
+        String v = value.trim();
+        if (v.isEmpty() || v.indexOf('/') >= 0 || v.indexOf('@') >= 0
+                || v.indexOf(' ') >= 0 || v.indexOf('\\') >= 0) {
+            return null;
+        }
+        String host;
+        String portText = "";
+        if (v.startsWith("[")) {
+            int close = v.indexOf(']');
+            if (close < 0) {
+                return null;
+            }
+            host = v.substring(1, close);
+            String rest = v.substring(close + 1);
+            if (!rest.isEmpty()) {
+                if (!rest.startsWith(":")) {
+                    return null;
+                }
+                portText = rest.substring(1);
+            }
+        } else {
+            int colon = v.lastIndexOf(':');
+            if (colon >= 0) {
+                if (v.indexOf(':') != colon) {
+                    // 多个冒号又不是 [..] 形式：不是合法的 host:port
+                    return null;
+                }
+                host = v.substring(0, colon);
+                portText = v.substring(colon + 1);
+            } else {
+                host = v;
+            }
+        }
+        if (host.isEmpty()) {
+            return null;
+        }
+        int port = -1;
+        if (!portText.isEmpty()) {
+            if (!portText.matches("\\d{1,5}")) {
+                return null;
+            }
+            port = Integer.parseInt(portText);
+            if (port > 65535) {
+                return null;
+            }
+        }
+        return new HostPort(normalizeHost(host), port);
+    }
+
+    /**
+     * 本次请求对外暴露的协议。
+     *
+     * <p>只有在 {@code web.trusted-proxies} 里登记过的来源（反代自己）发来的
+     * {@code X-Forwarded-Proto} 才被采信 —— 这个头是可以伪造的，无条件信任等于把
+     * "同源校验"降级成"随便写"。默认列表为空 = 永不采信，此时一律按 http 判断。</p>
+     */
+    private String requestScheme(HttpExchange exchange) {
+        if (!trustedProxy(exchange)) {
+            return "http";
+        }
+        String forwarded = exchange.getRequestHeaders().getFirst("X-Forwarded-Proto");
+        if (forwarded == null || forwarded.isBlank()) {
+            return "http";
+        }
+        // 反代链可能给出 "https,http"，只认第一跳（离客户端最近的那个）
+        String first = forwarded.split(",")[0].trim().toLowerCase(Locale.ROOT);
+        return ("https".equals(first) || "http".equals(first)) ? first : "http";
+    }
+
+    /** 请求来源是否在可信反代白名单里（按字面 IP 比较）。 */
+    private boolean trustedProxy(HttpExchange exchange) {
+        if (exchange.getRemoteAddress() == null || exchange.getRemoteAddress().getAddress() == null) {
+            return false;
+        }
+        String remote = exchange.getRemoteAddress().getAddress().getHostAddress();
+        for (String trusted : plugin.settings().webTrustedProxies()) {
+            if (trusted != null && !trusted.isBlank() && remote.equalsIgnoreCase(trusted.trim())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void unauthorized(HttpExchange exchange) throws IOException {

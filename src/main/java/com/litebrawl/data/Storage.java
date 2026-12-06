@@ -1,7 +1,6 @@
 package com.litebrawl.data;
 
 import java.util.List;
-import java.util.Optional;
 import java.util.UUID;
 
 /** 存储后端抽象：SQLite 与 MySQL 都实现这一层。 */
@@ -9,9 +8,22 @@ public interface Storage extends AutoCloseable {
 
     void init() throws Exception;
 
-    Optional<Profile> find(UUID uuid);
+    /**
+     * 按 UUID 查档案，结果三态（见 {@link FindResult}）。
+     *
+     * <p>返回 {@link FindResult#missing()} 只代表「这行不存在」；读库失败必须是
+     * {@link FindResult#failed(String, Throwable)}，否则调用方会把失败当成新玩家，
+     * 用全 0 的占位档案覆盖掉真实数据（N1）。</p>
+     */
+    FindResult find(UUID uuid);
 
-    void save(Profile profile);
+    /**
+     * 写整份档案。
+     *
+     * @return true 仅当**所有列**（含 pending_items / cosmetics / settings）都写进去了；
+     *         降级写（只写数值列）或彻底失败返回 false，调用方据此决定"能不能认为已落库"
+     */
+    boolean save(Profile profile);
 
     /**
      * 取排行榜。

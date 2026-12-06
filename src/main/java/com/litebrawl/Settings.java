@@ -1398,6 +1398,18 @@ public final class Settings {
         return configured == null ? List.of() : configured;
     }
 
+    /**
+     * 可信反向代理的源 IP（字面量）。
+     *
+     * <p>只有来自这些地址的请求，{@code X-Forwarded-Proto} 才会被采信，用于判断
+     * "浏览器看到的是 https、反代到插件的是 http" 这种同源场景。默认空 = 永不采信，
+     * 因为这个头可以被任何客户端伪造。</p>
+     */
+    public List<String> webTrustedProxies() {
+        List<String> configured = plugin.getConfig().getStringList("web.trusted-proxies");
+        return configured == null ? List.of() : configured;
+    }
+
     public boolean webOpenBrowser() {
         return plugin.getConfig().getBoolean("web.open-browser", true);
     }

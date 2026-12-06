@@ -187,18 +187,32 @@ public final class ShopService {
     /**
      * 取走待发放物品（进战场时调用）。
      *
-     * <p>队列存在玩家数据里（重启不丢），这里取出来的同时就清空并异步落库：
-     * 即使发完立刻崩服，也不会重复发第二遍。</p>
+     * <p><b>先落库、再发放</b>（N13）：队列清空后的那一版数据必须落库成功，才把物品交给调用方。
+     * 原来是 {@code saveAsync} 排队 + 立刻 decode 发放，异步落库前进程被杀就会重复发放。</p>
+     *
+     * <p>落库失败（库不可用 / 只能降级写数值列）时把队列放回内存并返回空列表：
+     * 玩家这一局少拿几件、日志里有一条 warning，比"每局都重复发"安全得多。</p>
      */
     public List<ItemStack> consumePending(Player player) {
         Profile profile = plugin.profiles().get(player);
-        List<String> encoded = profile.drainPendingItems();
-        if (encoded.isEmpty()) {
+        if (!profile.isHydrated()) {
+            // 数据还没载入：这时候既不能发（可能发的是别人的存档）也不能清队列
+            plugin.getLogger().warning("玩家数据未载入，跳过待发放物品: " + player.getName());
             return List.of();
         }
-        plugin.profiles().saveAsync(profile);
-        List<ItemStack> items = new ArrayList<>(encoded.size());
-        for (String raw : encoded) {
+        PendingDelivery.Outcome outcome =
+                PendingDelivery.take(profile, this::persistBeforeDelivery);
+        if (outcome.saveFailed()) {
+            plugin.getLogger().warning("待发放物品落库失败，已放回队列稍后重试: " + player.getName());
+            Msg.info(player, plugin.settings().prefix(),
+                    "<red>商店购买的道具暂时无法发放</red> <gray>· 数据保存失败，已保留，请稍后再进一次战场。</gray>");
+            return List.of();
+        }
+        if (outcome.items().isEmpty()) {
+            return List.of();
+        }
+        List<ItemStack> items = new ArrayList<>(outcome.items().size());
+        for (String raw : outcome.items()) {
             ItemStack stack = decodePending(raw);
             if (stack == null) {
                 plugin.getLogger().warning("待发放物品无法还原，已跳过: " + raw);
@@ -207,6 +221,44 @@ public final class ShopService {
             items.add(stack);
         }
         return items;
+    }
+
+    /** 进战场时等待落库的上限：库挂掉时宁可这一局少发几件，也不能把主线程卡到 TCP 超时。 */
+    private static final long DELIVERY_SAVE_TIMEOUT_MS = 5_000L;
+
+    /**
+     * 在交付前把档案写进库，并等它真的写完（带超时）。
+     *
+     * <p>写法是"丢到异步线程 + 主线程等一下"而不是直接在主线程 JDBC：远端 MySQL
+     * 建连失败时 JDBC 会一直阻塞到操作系统的 TCP 超时（可能几十秒），
+     * 那份卡顿会落在所有玩家身上。这里把等待封顶在 5 秒，超时按失败处理（不发件、队列放回）。</p>
+     */
+    private boolean persistBeforeDelivery(Profile profile) {
+        java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicBoolean ok = new java.util.concurrent.atomic.AtomicBoolean(false);
+        try {
+            Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
+                try {
+                    ok.set(plugin.storage().save(profile));
+                } finally {
+                    done.countDown();
+                }
+            });
+        } catch (RuntimeException ex) {
+            // 调度器已关闭（关服/卸载）：退回直接写，至少不把队列丢了
+            return plugin.storage().save(profile);
+        }
+        try {
+            if (!done.await(DELIVERY_SAVE_TIMEOUT_MS, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                plugin.getLogger().warning("待发放物品落库超时（" + DELIVERY_SAVE_TIMEOUT_MS
+                        + " ms），本次不发放: " + profile.getUuid());
+                return false;
+            }
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+        return ok.get();
     }
 
     public int pendingCount(Player player) {
@@ -325,6 +377,17 @@ public final class ShopService {
             }
         }
 
+        // 待发放队列有硬上限（N2）：必须在扣款前拦住，否则扣了钱入库失败等于吞币。
+        // 队列是一列文本，攒太多会让整行保存失败，连硬币经验一起不落库。
+        boolean queuesForBattle = item.special() == ShopItem.Special.NONE;
+        if (queuesForBattle && profile.pendingItemsFull()) {
+            Msg.info(player, plugin.settings().prefix(),
+                    "<red>背包里的待发放道具太多了（%max% 件）</red> <gray>· 先进战场消耗一下再来买。</gray>",
+                    "max", String.valueOf(Profile.MAX_PENDING_ITEMS));
+            player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 0.6F, 1.0F);
+            return false;
+        }
+
         // 扣款结果直接决定后续：takeCoins 在余额不足时返回 false 且不扣钱。
         // 原来是「先 getCoins() 预检 + 再 takeCoins() 丢掉返回值」，两次加锁之间有空窗，
         // 任何把经济挪到异步线程的改动都会立刻变成免费购买（D7）。
@@ -364,7 +427,15 @@ public final class ShopService {
                     "price", String.valueOf(item.price()));
         } else {
             // 不立刻发放：进玩家数据里的待发放队列（重启不丢），下一次进战场时由 giveKit 一起给
-            profile.addPendingItem(encodePending(item));
+            if (!profile.addPendingItem(encodePending(item))) {
+                // 预检之后又被塞满（理论上只在并发/回滚后出现）：退钱，绝不让玩家付了钱没货
+                profile.addCoins(item.price());
+                plugin.settlement().recordCoins(player, item.price());
+                plugin.profiles().saveAsync(profile);
+                Msg.info(player, plugin.settings().prefix(),
+                        "<red>待发放队列已满，硬币已退回。</red>");
+                return false;
+            }
             plugin.profiles().saveAsync(profile);
             Msg.info(player, plugin.settings().prefix(),
                     "<green>已购买</green> <white>%name%</white> <dark_gray>·</dark_gray> <gold>-%price%</gold> <gray>硬币</gray>",

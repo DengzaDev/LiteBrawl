@@ -12,6 +12,7 @@ import java.sql.Statement;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -169,5 +170,108 @@ class SqlStorageMigrationTest {
         String values = sql.substring(start, sql.indexOf(')', start));
         assertEquals(12, values.split("\\?", -1).length - 1,
                 "COLUMNS 加了列但占位符没跟上会直接写库失败");
+    }
+
+    @Test
+    @DisplayName("N2：pending_items 迁移后是 TEXT（SQLite 不强制长度，至少别再声明 4096）")
+    void pendingItemsColumnBecomesText() throws Exception {
+        try (Connection connection = DriverManager.getConnection("jdbc:sqlite::memory:")) {
+            createLegacyTable(connection);
+            migrate(connection);
+            // 重复迁移不能把类型改回去
+            migrate(connection);
+
+            String type = null;
+            try (Statement st = connection.createStatement();
+                 ResultSet rs = st.executeQuery("PRAGMA table_info(" + TABLE + ")")) {
+                while (rs.next()) {
+                    if ("pending_items".equalsIgnoreCase(rs.getString("name"))) {
+                        type = rs.getString("type");
+                    }
+                }
+            }
+            assertEquals("TEXT", type == null ? null : type.toUpperCase(java.util.Locale.ROOT),
+                    "待发放列必须放宽成 TEXT（MySQL 严格模式下 VARCHAR(4096) 超长会让整行保存失败）");
+        }
+    }
+
+    @Test
+    @DisplayName("N2：MySQL 方言才发 MODIFY COLUMN，列可空且不带 DEFAULT（TEXT 不能有默认值）")
+    void mysqlDialectWidensWithModify() {
+        java.util.List<String> sqlite = SqlStorage.schemaStatements(TABLE, false);
+        java.util.List<String> mysql = SqlStorage.schemaStatements(TABLE, true);
+
+        assertTrue(sqlite.stream().noneMatch(s -> s.contains("MODIFY COLUMN")),
+                "SQLite 没有 MODIFY COLUMN 语法，加进去会每次启动刷一条报错");
+        assertTrue(mysql.stream().anyMatch(s ->
+                        s.startsWith("ALTER TABLE " + TABLE + " MODIFY COLUMN pending_items TEXT NULL")),
+                "老 MySQL 库要能原地把 VARCHAR(4096) 放宽成 TEXT");
+        assertTrue(mysql.stream().noneMatch(s -> s.contains("VARCHAR(4096)")),
+                "MySQL 侧不能再出现 VARCHAR(4096)");
+        assertTrue(mysql.stream().noneMatch(s -> s.contains("TEXT NOT NULL")),
+                "TEXT 保持可空：降级写（只写数值列）时省略该列，严格模式才不会被 1364 挡住");
+        assertTrue(mysql.stream().noneMatch(s -> s.contains("TEXT NULL DEFAULT")),
+                "MySQL 的 TEXT 不能带 DEFAULT，否则建表/改表直接语法错误");
+        // 迁移语句必须能重复执行：MODIFY 到同一个定义是幂等的，ADD COLUMN 的失败由调用方吞掉
+        assertEquals(mysql.size(), SqlStorage.schemaStatements(TABLE, true).size());
+    }
+
+    @Test
+    @DisplayName("N2：降级保存语句只写数值列（8 个占位符，不碰 pending_items）")
+    void numericFallbackSqlIsIndependentOfTextColumns() {
+        String sql = SqlStorage.numericInsertSql(TABLE, false);
+        assertFalse(sql.contains("pending_items"), "降级写不能再去碰那个坏字段");
+        assertFalse(sql.contains("cosmetics"));
+        assertFalse(sql.contains("settings"));
+        int start = sql.indexOf("VALUES (") + "VALUES (".length();
+        String values = sql.substring(start, sql.indexOf(')', start));
+        assertEquals(8, values.split("\\?", -1).length - 1,
+                "uuid,name,coins,experience,kills,deaths,assists,updated_at");
+
+        // MySQL 分支同样只写数值列
+        String my = SqlStorage.numericInsertSql(TABLE, true);
+        assertTrue(my.contains("ON DUPLICATE KEY UPDATE"));
+        assertFalse(my.contains("pending_items"));
+    }
+
+    @Test
+    @DisplayName("N2：降级写能把数值落进老库（真的执行一遍）")
+    void numericFallbackWritesNumbers() throws Exception {
+        UUID uuid = UUID.randomUUID();
+        try (Connection connection = DriverManager.getConnection("jdbc:sqlite::memory:")) {
+            createLegacyTable(connection);
+            migrate(connection);
+
+            Profile profile = new Profile(uuid, "玩家");
+            profile.setCoins(321);
+            profile.setExperience(99);
+            profile.setKills(4);
+            profile.markHydrated();
+            Profile.Snapshot snapshot = profile.snapshot();
+
+            try (PreparedStatement ps = connection.prepareStatement(
+                    SqlStorage.numericInsertSql(TABLE, false))) {
+                int i = 1;
+                ps.setString(i++, snapshot.uuid.toString());
+                ps.setString(i++, snapshot.name);
+                ps.setLong(i++, snapshot.coins);
+                ps.setLong(i++, snapshot.experience);
+                ps.setInt(i++, snapshot.kills);
+                ps.setInt(i++, snapshot.deaths);
+                ps.setInt(i++, snapshot.assists);
+                ps.setLong(i, System.currentTimeMillis());
+                assertEquals(1, ps.executeUpdate());
+            }
+
+            try (Statement st = connection.createStatement();
+                 ResultSet rs = st.executeQuery("SELECT coins,experience,kills,pending_items FROM "
+                         + TABLE + " WHERE uuid = '" + uuid + "'")) {
+                assertTrue(rs.next());
+                assertEquals(321, rs.getLong("coins"));
+                assertEquals(99, rs.getLong("experience"));
+                assertEquals(4, rs.getInt("kills"));
+                assertEquals("", rs.getString("pending_items"), "新行没写文本列，取默认空串");
+            }
+        }
     }
 }

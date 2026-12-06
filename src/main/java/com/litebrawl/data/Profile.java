@@ -21,6 +21,23 @@ import java.util.UUID;
  */
 public final class Profile {
 
+    /**
+     * 待发放队列的硬上限（N2）。
+     *
+     * <p>队列是一列文本，长度有限：一件编码约 39–45 字节，100 件就超过原来的
+     * {@code VARCHAR(4096)}，MySQL 严格模式下会让**整行**保存失败（硬币、经验一起不落库）。
+     * 64 件足够覆盖"进战场前顺手买几件"的正常玩法，同时让序列化后的大小始终在 TEXT 容量内。</p>
+     */
+    public static final int MAX_PENDING_ITEMS = 64;
+
+    /**
+     * 待发放列的最大序列化字节数（UTF-8）。
+     *
+     * <p>MySQL 的 TEXT 是 65535 字节，这里留出余量（行内其他列、字符集差异），
+     * 超了就按整件丢弃最末几件并 warn —— 宁可少发一件，也不要让整行写不进去（N2）。</p>
+     */
+    public static final int MAX_PENDING_ITEMS_BYTES = 60_000;
+
     private final UUID uuid;
     private String name;
     private long coins;
@@ -71,6 +88,11 @@ public final class Profile {
         public final String settings;
         public final String pendingItems;
         public final int quiverBonus;
+        /**
+         * 这一列因为超出 {@link #MAX_PENDING_ITEMS_BYTES} 被丢弃了几件（0 = 全都写下了）。
+         * 由保存方打日志：Profile 本身不持有 logger，也不该为一条日志去依赖插件。
+         */
+        public final int droppedPendingItems;
         /** 生成快照时的版本号，保存完成后用它判断要不要清 dirty。 */
         public final long revision;
 
@@ -84,7 +106,9 @@ public final class Profile {
             this.assists = profile.assists;
             this.cosmetics = profile.serializeCosmeticsLocked();
             this.settings = profile.serializeSettingsLocked();
-            this.pendingItems = profile.serializePendingItemsLocked();
+            PendingText pending = profile.serializePendingItemsLocked();
+            this.pendingItems = pending.text;
+            this.droppedPendingItems = pending.dropped;
             this.quiverBonus = profile.quiverBonus;
             this.revision = profile.revision;
         }
@@ -406,13 +430,26 @@ public final class Profile {
 
     // ---------------- 商店待发放物品 ----------------
 
-    /** 记一件已付费、等进战场时再发的物品（参数是 {@code ShopService} 的编码串）。 */
-    public synchronized void addPendingItem(String encoded) {
+    /**
+     * 记一件已付费、等进战场时再发的物品（参数是 {@code ShopService} 的编码串）。
+     *
+     * @return false 表示队列已满（{@link #MAX_PENDING_ITEMS}），调用方必须**退款或拒绝购买**，
+     *         不能扣了钱又不入队（N2）
+     */
+    public synchronized boolean addPendingItem(String encoded) {
         if (encoded == null || encoded.isBlank()) {
-            return;
+            return false;
+        }
+        if (pendingItems.size() >= MAX_PENDING_ITEMS) {
+            return false;
         }
         pendingItems.add(encoded);
         touch();
+        return true;
+    }
+
+    public synchronized boolean pendingItemsFull() {
+        return pendingItems.size() >= MAX_PENDING_ITEMS;
     }
 
     public synchronized List<String> pendingItems() {
@@ -430,13 +467,65 @@ public final class Profile {
         return drained;
     }
 
-    /** 序列化成 {@code a;b;c} 存一列；分号只做分隔，编码里不允许出现。 */
-    public synchronized String serializePendingItems() {
-        return serializePendingItemsLocked();
+    /**
+     * 把刚取走的那批物品放回队列（落库失败时回滚）。
+     *
+     * <p>只有 {@code drainPendingItems()} 的返回值应该喂进来：这批条目已经过上限校验，
+     * 这里不再按 {@link #MAX_PENDING_ITEMS} 截断，否则回滚会变成"真的丢件"。</p>
+     */
+    public synchronized void restorePendingItems(List<String> items) {
+        if (items == null || items.isEmpty()) {
+            return;
+        }
+        pendingItems.clear();
+        for (String item : items) {
+            if (item != null && !item.isBlank()) {
+                pendingItems.add(item);
+            }
+        }
+        touch();
     }
 
-    private String serializePendingItemsLocked() {
-        return String.join(";", pendingItems);
+    /** 序列化成 {@code a;b;c} 存一列；分号只做分隔，编码里不允许出现。 */
+    public synchronized String serializePendingItems() {
+        return serializePendingItemsLocked().text;
+    }
+
+    /** 序列化结果：文本 + 因超长被丢弃的件数。 */
+    private static final class PendingText {
+        private final String text;
+        private final int dropped;
+
+        private PendingText(String text, int dropped) {
+            this.text = text;
+            this.dropped = dropped;
+        }
+    }
+
+    /**
+     * 按**整件**拼到 UTF-8 字节上限为止，绝不切半件。
+     *
+     * <p>超长时丢最末几件并让保存方 warn：切半件的编码在 {@code decodePending} 里会被判非法跳过，
+     * 表现为"付了钱没拿到货"，比明确丢件更难查（N2）。</p>
+     */
+    private PendingText serializePendingItemsLocked() {
+        StringBuilder sb = new StringBuilder();
+        int bytes = 0;
+        int kept = 0;
+        for (String item : pendingItems) {
+            int itemBytes = item.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+            int separator = kept == 0 ? 0 : 1;
+            if (bytes + separator + itemBytes > MAX_PENDING_ITEMS_BYTES) {
+                break;
+            }
+            if (separator == 1) {
+                sb.append(';');
+            }
+            sb.append(item);
+            bytes += separator + itemBytes;
+            kept++;
+        }
+        return new PendingText(sb.toString(), pendingItems.size() - kept);
     }
 
     public synchronized void loadPendingItems(String raw) {

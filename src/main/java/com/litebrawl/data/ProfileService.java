@@ -23,10 +23,19 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public final class ProfileService {
 
+    /** 读库失败后的重试冷却：避免侧边栏每秒触发一次 get() 把挂掉的库刷成风暴。 */
+    private static final long RETRY_DELAY_MS = 5_000L;
+    /** 同一玩家「数据加载失败」提示的最短间隔，防止每 tick 刷屏。 */
+    private static final long FAILURE_NOTICE_INTERVAL_MS = 15_000L;
+
     private final LiteBrawlPlugin plugin;
     private final Map<UUID, Profile> cache = new ConcurrentHashMap<>();
     /** 正在异步载入的玩家，避免 join 与 get() 各触发一次读库。 */
     private final java.util.Set<UUID> loading = ConcurrentHashMap.newKeySet();
+    /** 读失败后的冷却截止时间：到点前不再重试。 */
+    private final Map<UUID, Long> retryAfter = new ConcurrentHashMap<>();
+    /** 上次给该玩家/该日志发"加载失败"提示的时间，用于限频。 */
+    private final Map<UUID, Long> lastFailureNotice = new ConcurrentHashMap<>();
     private BukkitTask autoSaveTask;
 
     public ProfileService(LiteBrawlPlugin plugin) {
@@ -54,6 +63,12 @@ public final class ProfileService {
     /**
      * 读库并把数据灌进缓存里的那个实例（同一对象，引用不会失效）。
      * 只允许在异步线程调用。
+     *
+     * <p><b>读失败必须保持未载入</b>（N1）：{@code find} 返回
+     * {@link FindResult.Failed} 时，档案不 hydrate、不写库，只记一条限频日志 + 给玩家一句可见提示，
+     * 冷却 5 秒后由下一次 {@code get()} 重新触发 {@link #loadAsync(Player)}。
+     * 原来这里把失败当成"库里没有这行"并 {@code markHydrated()}，
+     * 于是下一次自动存档就把真实余额/经验/外观覆盖成 0。</p>
      */
     public Profile load(UUID uuid, String name) {
         // 已有缓存就以缓存为准：loadAsync 与主线程 get() 可能并发，
@@ -63,39 +78,96 @@ public final class ProfileService {
             profile.setName(name);
             return profile;
         }
-        Profile stored = plugin.storage().find(uuid).orElse(null);
-        if (stored == null) {
-            // 库里没有这行：新玩家，当前的 0 就是正确值
-            profile.markHydrated();
-        } else {
-            profile.hydrateFrom(stored);
+        FindResult result = plugin.storage().find(uuid);
+        if (!applyFindResult(profile, result)) {
+            onLoadFailed(uuid, name, result);
+            return profile;
         }
+        retryAfter.remove(uuid);
+        lastFailureNotice.remove(uuid);
         profile.setName(name);
         return profile;
     }
 
-    /** 异步预载，避免主线程读库阻塞。 */
+    /**
+     * 把一次查询结果应用到占位档案上。
+     *
+     * <p>抽成静态方法是为了能在不启动 Bukkit 的单元测试里断言三态语义：
+     * 「有行」灌数据、「无行」允许入库、「读失败」保持未载入。</p>
+     *
+     * @return true 表示档案已就绪（可以写库）；false 表示读失败，调用方必须放弃这次载入
+     */
+    static boolean applyFindResult(Profile placeholder, FindResult result) {
+        if (result instanceof FindResult.Found found) {
+            placeholder.hydrateFrom(found.profile());
+            return true;
+        }
+        if (result instanceof FindResult.Missing) {
+            // 库里确实没有这行：新玩家，当前的 0 就是正确值
+            placeholder.markHydrated();
+            return true;
+        }
+        // Failed 或未来新增的状态：一律不确认数据有效
+        return false;
+    }
+
+    /** 读失败：限频记日志 + 给玩家可见提示，并安排下一次重试。 */
+    private void onLoadFailed(UUID uuid, String name, FindResult result) {
+        String reason = result instanceof FindResult.Failed failed ? failed.reason() : "未知原因";
+        long now = System.currentTimeMillis();
+        retryAfter.put(uuid, now + RETRY_DELAY_MS);
+        long last = lastFailureNotice.getOrDefault(uuid, 0L);
+        if (now - last < FAILURE_NOTICE_INTERVAL_MS) {
+            return;
+        }
+        lastFailureNotice.put(uuid, now);
+        plugin.getLogger().warning("玩家数据加载失败 (" + name + "/" + uuid + "): " + reason
+                + " —— 已保持未载入，不会用 0 覆盖库里的数据，" + (RETRY_DELAY_MS / 1000) + " 秒后重试");
+        Bukkit.getScheduler().runTask(plugin, () -> {
+            Player online = Bukkit.getPlayer(uuid);
+            if (online != null && online.isOnline()) {
+                com.litebrawl.util.Msg.info(online, plugin.settings().prefix(),
+                        "<red>数据加载失败</red> <gray>· 正在重试，请稍等再操作（余额显示可能不是最新）。</gray>");
+            }
+        });
+    }
+
+    /** 异步预载，避免主线程读库阻塞；失败后按 {@link #RETRY_DELAY_MS} 冷却再试。 */
     public void loadAsync(Player player) {
         UUID uuid = player.getUniqueId();
         String name = player.getName();
+        Long until = retryAfter.get(uuid);
+        if (until != null) {
+            if (System.currentTimeMillis() < until) {
+                return;
+            }
+            retryAfter.remove(uuid);
+        }
         if (!loading.add(uuid)) {
             return;
         }
         Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
             try {
                 load(uuid, name);
+            } catch (RuntimeException ex) {
+                // 驱动层异常（不是 SQLException）也不能把占位档案标成已载入
+                plugin.getLogger().warning("玩家数据载入异常 (" + uuid + "): " + ex.getMessage());
+                retryAfter.put(uuid, System.currentTimeMillis() + RETRY_DELAY_MS);
             } finally {
                 loading.remove(uuid);
             }
         });
     }
 
-    public void save(Profile profile) {
+    /**
+     * @return true 仅当整行（含待发放/外观/设置）真的写进库；false 表示被守卫拦下或只能降级保存
+     */
+    public boolean save(Profile profile) {
         // 还没读到库的占位对象不能写：否则 INSERT/UPDATE 会把真实余额、外观覆盖成空值
         if (profile == null || !profile.isHydrated()) {
-            return;
+            return false;
         }
-        plugin.storage().save(profile);
+        return plugin.storage().save(profile);
     }
 
     public void saveAsync(Profile profile) {
@@ -125,6 +197,9 @@ public final class ProfileService {
                 Player online = Bukkit.getPlayer(uuid);
                 if (online == null || !online.isOnline()) {
                     cache.remove(uuid, profile);
+                    // 失败态的两张表也按玩家清掉，否则长服上这两个 map 只增不减
+                    retryAfter.remove(uuid);
+                    lastFailureNotice.remove(uuid);
                 }
             });
         });
@@ -150,6 +225,8 @@ public final class ProfileService {
             save(profile);
         }
         cache.clear();
+        retryAfter.clear();
+        lastFailureNotice.clear();
     }
 
     public List<Profile> top(String column, int limit) {

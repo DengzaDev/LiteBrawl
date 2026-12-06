@@ -18,7 +18,6 @@ import java.time.temporal.WeekFields;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.Optional;
 import java.util.Properties;
 import java.util.UUID;
 
@@ -84,7 +83,7 @@ public final class SqlStorage implements Storage {
     }
 
     private void createTable() throws SQLException {
-        for (String sql : schemaStatements(table)) {
+        for (String sql : schemaStatements(table, mysql)) {
             try (Statement st = connection.createStatement()) {
                 st.executeUpdate(sql);
             } catch (SQLException ignored) {
@@ -94,13 +93,39 @@ public final class SqlStorage implements Storage {
     }
 
     /**
-     * 建表 + 补列的全部 SQL（按顺序执行）。
+     * 建表 + 补列的全部 SQL（按顺序执行），SQLite 方言。
      *
      * <p>抽成静态方法是为了能对着真 SQLite 做迁移测试：老库（1.0.4 及更早）只有前 10 列，
-     * 补列后必须能直接读写新列，且不动已有数据。MySQL 用同一套语句（ADD COLUMN 语法通用）。</p>
+     * 补列后必须能直接读写新列，且不动已有数据。</p>
      */
     static java.util.List<String> schemaStatements(String table) {
-        return java.util.List.of(
+        return schemaStatements(table, false);
+    }
+
+    /**
+     * 建表 + 补列的全部 SQL，按方言生成。
+     *
+     * <p><b>pending_items 的列类型分方言（N2）</b>：</p>
+     * <ul>
+     *   <li>MySQL：{@code VARCHAR(4096)} 在默认严格模式（{@code STRICT_TRANS_TABLES}）下
+     *       超长会让**整行** INSERT/UPDATE 失败（硬币、经验、击杀一起不落库），
+     *       改成 {@code TEXT}；MySQL 的 TEXT 不能带 DEFAULT，所以这里不写默认值。
+     *       老库的列是 {@code VARCHAR(4096) NOT NULL DEFAULT ''}，用
+     *       {@code MODIFY COLUMN} 原地放宽——该语句幂等（重复执行结果相同），
+     *       不需要重建表，也不需要清库。</li>
+     *   <li>SQLite：本来就不强制长度，{@code TEXT} 只是为了语义一致，老库不用动。</li>
+     * </ul>
+     *
+     * <p>每条语句都单独执行、单独吞掉 {@code SQLException}（列已存在 / 类型已对），
+     * 所以整份列表可以每次启动重复跑。</p>
+     */
+    static java.util.List<String> schemaStatements(String table, boolean mysql) {
+        // MySQL 的 TEXT 不能带非 NULL 默认值；而且这里刻意用 NULL 而不是 NOT NULL：
+        // 降级保存语句（numericInsertSql）只写数值列，如果 pending_items 是 NOT NULL 且无默认值，
+        // 严格模式下那条 INSERT 会直接报 1364（Field 'pending_items' doesn't have a default value），
+        // 降级路径就失去了意义。完整保存永远会显式写这一列，所以可空不影响一致性。
+        String pendingType = mysql ? "TEXT NULL" : "TEXT NOT NULL DEFAULT ''";
+        java.util.List<String> statements = new java.util.ArrayList<>(java.util.List.of(
                 "CREATE TABLE IF NOT EXISTS " + table + " ("
                         + "uuid VARCHAR(36) NOT NULL PRIMARY KEY,"
                         + "name VARCHAR(32) NOT NULL,"
@@ -111,7 +136,7 @@ public final class SqlStorage implements Storage {
                         + "assists INT NOT NULL DEFAULT 0,"
                         + "cosmetics VARCHAR(512) NOT NULL DEFAULT '',"
                         + "settings VARCHAR(512) NOT NULL DEFAULT '',"
-                        + "pending_items VARCHAR(4096) NOT NULL DEFAULT '',"
+                        + "pending_items " + pendingType + ","
                         + "quiver_bonus INT NOT NULL DEFAULT 0,"
                         + "updated_at BIGINT NOT NULL DEFAULT 0)",
                 // 老版本数据库补列
@@ -119,8 +144,14 @@ public final class SqlStorage implements Storage {
                 "ALTER TABLE " + table + " ADD COLUMN settings VARCHAR(512) NOT NULL DEFAULT ''",
                 // 已付费内容落盘（D1）。老库补列后默认值就是「没买过 / 没有待发放」，
                 // 玩家已有的硬币、外观、设置不受影响，不需要清库。
-                "ALTER TABLE " + table + " ADD COLUMN pending_items VARCHAR(4096) NOT NULL DEFAULT ''",
-                "ALTER TABLE " + table + " ADD COLUMN quiver_bonus INT NOT NULL DEFAULT 0");
+                "ALTER TABLE " + table + " ADD COLUMN pending_items " + pendingType,
+                "ALTER TABLE " + table + " ADD COLUMN quiver_bonus INT NOT NULL DEFAULT 0"));
+        if (mysql) {
+            // 已经跑过旧版本建表的库：pending_items 还是 VARCHAR(4096)，原地放宽成 TEXT。
+            // 新库则是「TEXT 改成 TEXT」，结果相同 —— 这条语句可以每次启动重复执行。
+            statements.add("ALTER TABLE " + table + " MODIFY COLUMN pending_items TEXT NULL");
+        }
+        return java.util.List.copyOf(statements);
     }
 
     /** 保存语句（SQLite 用 UPSERT 模拟 MySQL 的 ON DUPLICATE KEY）。 */
@@ -303,46 +334,117 @@ public final class SqlStorage implements Storage {
     }
 
     @Override
-    public synchronized Optional<Profile> find(UUID uuid) {
-        String sql = "SELECT name,coins,experience,kills,deaths,assists,cosmetics,settings,"
-                + "pending_items,quiver_bonus FROM " + table + " WHERE uuid = ?";
+    public synchronized FindResult find(UUID uuid) {
         try {
             ensureOpen();
-            try (PreparedStatement ps = connection.prepareStatement(sql)) {
-                ps.setString(1, uuid.toString());
-                try (ResultSet rs = ps.executeQuery()) {
-                    if (!rs.next()) {
-                        return Optional.empty();
-                    }
-                    Profile profile = new Profile(uuid, rs.getString("name"));
-                    profile.setCoins(rs.getLong("coins"));
-                    profile.setExperience(rs.getLong("experience"));
-                    profile.setKills(rs.getInt("kills"));
-                    profile.setDeaths(rs.getInt("deaths"));
-                    profile.setAssists(rs.getInt("assists"));
-                    profile.loadCosmetics(rs.getString("cosmetics"));
-                    profile.loadSettings(rs.getString("settings"));
-                    profile.loadPendingItems(rs.getString("pending_items"));
-                    profile.setQuiverBonus(rs.getInt("quiver_bonus"));
-                    profile.markHydrated();
-                    return Optional.of(profile);
+        } catch (SQLException e) {
+            // 连不上库 ≠ 没有这个玩家：必须让调用方看到 failed，否则会把占位档案标成"已载入"
+            return FindResult.failed("无法连接数据库: " + e.getMessage(), e);
+        }
+        return findIn(connection, table, uuid);
+    }
+
+    /**
+     * 真正的查询与行映射。
+     *
+     * <p>抽成静态方法有两个目的：一是让单元测试能对着真 SQLite 覆盖
+     * 「有行 / 无行 / 表坏掉」三种结果（不需要 Bukkit），二是把
+     * {@code SQLException} 的归宿固定成 {@link FindResult#failed}——
+     * 原来这里是 {@code catch → Optional.empty()}，正好等于"查无此人"（N1）。</p>
+     */
+    static FindResult findIn(Connection connection, String table, UUID uuid) {
+        String sql = "SELECT name,coins,experience,kills,deaths,assists,cosmetics,settings,"
+                + "pending_items,quiver_bonus FROM " + table + " WHERE uuid = ?";
+        try (PreparedStatement ps = connection.prepareStatement(sql)) {
+            ps.setString(1, uuid.toString());
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next()) {
+                    return FindResult.missing();
                 }
+                Profile profile = new Profile(uuid, rs.getString("name"));
+                profile.setCoins(rs.getLong("coins"));
+                profile.setExperience(rs.getLong("experience"));
+                profile.setKills(rs.getInt("kills"));
+                profile.setDeaths(rs.getInt("deaths"));
+                profile.setAssists(rs.getInt("assists"));
+                profile.loadCosmetics(rs.getString("cosmetics"));
+                profile.loadSettings(rs.getString("settings"));
+                profile.loadPendingItems(rs.getString("pending_items"));
+                profile.setQuiverBonus(rs.getInt("quiver_bonus"));
+                profile.markHydrated();
+                return FindResult.found(profile);
             }
         } catch (SQLException e) {
-            plugin.getLogger().warning("读取玩家数据失败 (" + uuid + "): " + e.getMessage());
-            return Optional.empty();
+            return FindResult.failed("读取玩家数据失败: " + e.getMessage(), e);
         }
     }
 
     @Override
-    public synchronized void save(Profile profile) {
-        String sql = insertSql(table, mysql);
+    public synchronized boolean save(Profile profile) {
+        if (profile == null) {
+            return false;
+        }
+        // 存档层的最后一道闸：未载入的占位档案写进去就是把真实余额清零。
+        // 调用方（ProfileService / 网页）本来就有守卫，这里再判一次，避免以后新增调用点绕过（N1 旁路）。
+        if (!profile.isHydrated()) {
+            plugin.getLogger().warning("拒绝保存未载入完成的玩家档案: " + profile.getUuid()
+                    + "（读库失败或仍在载入）");
+            return false;
+        }
         // 先取一致快照：保存线程不再触碰可变的 Profile 本体，
         // 避免保存途中主线程改钱/换外观读到撕裂的数据或抛 ConcurrentModificationException
         Profile.Snapshot snap = profile.snapshot();
+        if (snap.droppedPendingItems > 0) {
+            plugin.getLogger().warning("待发放道具超出单列容量，已丢弃最末 "
+                    + snap.droppedPendingItems + " 件 (" + snap.uuid + ")"
+                    + "；请提醒玩家先进战场消耗待发放道具");
+        }
         try {
             ensureOpen();
-            try (PreparedStatement ps = connection.prepareStatement(sql)) {
+            try (PreparedStatement ps = connection.prepareStatement(insertSql(table, mysql))) {
+                bindFull(ps, snap);
+                ps.executeUpdate();
+                // 只在快照之后没人改过时才清脏标记，否则那次修改会丢
+                profile.markSaved(snap.revision);
+                return true;
+            }
+        } catch (SQLException e) {
+            plugin.getLogger().warning("保存玩家数据失败 (" + snap.uuid + "): " + e.getMessage());
+            return saveNumbersOnly(snap, e);
+        }
+    }
+
+    /** 整行写入的参数绑定；顺序必须和 {@link #COLUMNS} 完全一致。 */
+    private static void bindFull(PreparedStatement ps, Profile.Snapshot snap) throws SQLException {
+        int i = 1;
+        ps.setString(i++, snap.uuid.toString());
+        ps.setString(i++, snap.name);
+        ps.setLong(i++, snap.coins);
+        ps.setLong(i++, snap.experience);
+        ps.setInt(i++, snap.kills);
+        ps.setInt(i++, snap.deaths);
+        ps.setInt(i++, snap.assists);
+        // 顺序必须和 COLUMNS 完全一致：assists -> updated_at -> cosmetics -> settings -> 新列
+        ps.setLong(i++, System.currentTimeMillis());
+        ps.setString(i++, snap.cosmetics);
+        ps.setString(i++, snap.settings);
+        ps.setString(i++, snap.pendingItems);
+        ps.setInt(i, snap.quiverBonus);
+    }
+
+    /**
+     * 降级保存：整行写不进去时，至少把硬币/经验/击杀这些**数值列**写进去。
+     *
+     * <p>N2 的原状是「一个坏字段拖死整行」：pending_items 超长 → 整条 UPDATE 失败 →
+     * 该玩家此后每一次自动存档都不落库，等于收益永久冻结。这里把文本列摘出去再写一遍，
+     * 代价是文本列（外观/设置/待发放）这轮不落库，所以**不清 dirty**，
+     * 下一轮自动存档会再试一次完整的整行写。</p>
+     *
+     * @return 数值列是否写成功（false 表示库彻底不可用）
+     */
+    private boolean saveNumbersOnly(Profile.Snapshot snap, SQLException cause) {
+        try {
+            try (PreparedStatement ps = connection.prepareStatement(numericInsertSql(table, mysql))) {
                 int i = 1;
                 ps.setString(i++, snap.uuid.toString());
                 ps.setString(i++, snap.name);
@@ -351,19 +453,34 @@ public final class SqlStorage implements Storage {
                 ps.setInt(i++, snap.kills);
                 ps.setInt(i++, snap.deaths);
                 ps.setInt(i++, snap.assists);
-                // 顺序必须和 COLUMNS 完全一致：assists -> updated_at -> cosmetics -> settings -> 新列
-                ps.setLong(i++, System.currentTimeMillis());
-                ps.setString(i++, snap.cosmetics);
-                ps.setString(i++, snap.settings);
-                ps.setString(i++, snap.pendingItems);
-                ps.setInt(i, snap.quiverBonus);
+                ps.setLong(i, System.currentTimeMillis());
                 ps.executeUpdate();
-                // 只在快照之后没人改过时才清脏标记，否则那次修改会丢
-                profile.markSaved(snap.revision);
             }
-        } catch (SQLException e) {
-            plugin.getLogger().warning("保存玩家数据失败 (" + snap.uuid + "): " + e.getMessage());
+            plugin.getLogger().warning("已降级保存玩家数值列 (" + snap.uuid
+                    + ")，外观/设置/待发放这轮未落库，稍后重试: " + cause.getMessage());
+            return true;
+        } catch (SQLException degraded) {
+            plugin.getLogger().warning("降级保存数值列也失败 (" + snap.uuid + "): " + degraded.getMessage());
+            return false;
         }
+    }
+
+    /**
+     * 只写数值列的 UPSERT（降级路径用；不含 cosmetics/settings/pending_items）。
+     * 抽成静态方法是为了让测试能断言「占位符数量对得上、且没有引用坏字段」。
+     */
+    static String numericInsertSql(String table, boolean mysql) {
+        String columns = "uuid,name,coins,experience,kills,deaths,assists,updated_at";
+        String values = "(" + columns + ") VALUES (?,?,?,?,?,?,?,?)";
+        return mysql
+                ? "INSERT INTO " + table + " " + values
+                + " ON DUPLICATE KEY UPDATE name=VALUES(name),coins=VALUES(coins),"
+                + "experience=VALUES(experience),kills=VALUES(kills),deaths=VALUES(deaths),"
+                + "assists=VALUES(assists),updated_at=VALUES(updated_at)"
+                : "INSERT INTO " + table + " " + values
+                + " ON CONFLICT(uuid) DO UPDATE SET name=excluded.name,coins=excluded.coins,"
+                + "experience=excluded.experience,kills=excluded.kills,deaths=excluded.deaths,"
+                + "assists=excluded.assists,updated_at=excluded.updated_at";
     }
 
     @Override
