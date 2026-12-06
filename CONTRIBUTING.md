@@ -33,8 +33,11 @@ src/main/java/com/litebrawl/
 ├── bot/ npc/ boost/         陪练假人、功能 NPC、双倍加成
 ├── web/                     内置 HTTP 控制台（含玩家面板）
 ├── backup/                  完整备份（配置 + 数据库）
-└── hotfix/                  热更新加载器
+├── util/                    原子写盘等小工具
 ```
+
+> 本版本**不支持热更新**，`hotfix/` 已在 v1.0.5 移除。
+> 改动要生效只能**停服 → 换 jar → 起服**；`/lb reload` 只重读 config.yml / messages.yml。
 
 约定：
 

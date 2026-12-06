@@ -37,7 +37,6 @@ Single-server design. **No plugin dependencies.**
 - **Boosts** — manual, daily scheduled, or triggered by killstreak / player count
 - **Web console** — wizard, ~60 config fields, syntax-highlighted YAML editor, multi-file editing,
   auto-save, read-only DB browser, live dashboard; players can `/link` to view their own stats
-- **Hotfix** — change config values, run actions, or load new-class modules without restarting
 - **Backups** — scheduled zip of all configs + database, with retention
 
 ## Quick start
@@ -58,6 +57,24 @@ Single-server design. **No plugin dependencies.**
 `/map scan` never places blocks — it only reads. On first startup the plugin prints
 the web console URL (`http://127.0.0.1:8787/?token=...`).
 
+## Updating / upgrading (one way only)
+
+> **This version does not support hotfixes.** There is exactly one way to update:
+> **stop the server → replace the jar → start the server**.
+>
+> - `/lb reload` only re-reads `config.yml` / `messages.yml`; it never reloads already-loaded classes.
+> - The old `plugins/LiteBrawl/HotFix/` folder is no longer loaded (the console tells you it can be deleted).
+> - The `/lb hotfix` command is gone; typing it tells you to do a cold restart.
+
+Steps:
+
+1. Stop the server and wait for it to shut down cleanly
+2. Replace `plugins/LiteBrawl-x.y.z-Release.jar` with the new jar
+3. Start the server again
+
+Database schema, permissions and command registration are unaffected by the upgrade;
+removed config keys are ignored (Bukkit does not validate unknown keys).
+
 ## Build from source
 
 ```bash
@@ -73,7 +90,10 @@ Players: `/start` `/shop` `/stats` `/top` `/board` `/sb` `/team` `/cosmetic` `/s
 `/vote` `/play` `/link`
 
 Admins (`litebrawl.admin`): `/maps ...` `/map ...` `/litebrawl reload|coins|exp|status|link|backup`
-`/litebrawl bot|npc|boost|hotfix ...`
+`/litebrawl bot|npc|boost ...`
+
+There is **no** `/lb hotfix` in this version: hotfixes were removed entirely, updates
+require a cold restart (stop → replace jar → start).
 
 Full command reference, configuration guide and UI details are in the
 [Chinese README](README.md) — it is the authoritative document.
@@ -82,7 +102,8 @@ Full command reference, configuration guide and UI details are in the
 
 - `/map scan` runs on the main thread in chunks; keep the radius under ~300
 - Nameplates can't be gradient-colored (client limitation) — gradients only apply to tab/chat
-- Hotfix cannot replace already-loaded classes
+- No hotfix support: config changes go through `/lb reload` (config.yml / messages.yml only),
+  code or version changes require **stop → replace jar → start**
 - UI and command feedback are currently **Chinese only** (see [CONTRIBUTING](CONTRIBUTING.md))
 
 ## License

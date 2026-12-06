@@ -27,7 +27,7 @@
 - [配置速查](#配置速查)
 - [侧边栏与 Tab](#侧边栏与-tab)
 - [网页控制台](#网页控制台)
-- [热更新](#热更新)
+- [热更新（已移除）](#热更新已移除)
 - [加成与反刷分](#加成与反刷分)
 - [数据存储](#数据存储)
 - [跨服](#跨服)
@@ -66,7 +66,7 @@
 - 陪练假人：人数不够自动上线，大师会追人、新手打不出伤害，可静音
 - 功能 NPC：商店 / 外观 / 排行榜，右键打开对应界面，重启自动重生
 - 双倍加成：手动开、每天定时开、或由连杀/在线人数触发
-- 热更新：不重启就能改配置、执行动作、加载新类名的模块
+- 更新方式只有一种：**停服 → 换 jar → 起服**（本版本不支持热更新）
 
 **网页控制台**
 
@@ -89,6 +89,22 @@
 
 不想自己编译的话，直接从 [Releases](https://github.com/DengzaDev/LiteBrawl/releases/latest)
 下载 `LiteBrawl-x.y.z-Release.jar`，丢进服务器的 `plugins/` 目录即可。
+
+### 更新与升级（只有一种方式）
+
+> **本版本不支持热更新。** 更新方式只有一种：**停服 → 换 jar → 起服**。
+>
+> - 游戏内 `/lb reload` 只重读 `config.yml` / `messages.yml`，**不会**重新加载已经加载的类；
+> - 旧的 `plugins/LiteBrawl/HotFix/` 目录不再被加载（检测到时会在控制台提示可以删掉）；
+> - `/lb hotfix` 命令已移除，敲它会提示你走冷重启。
+
+具体步骤：
+
+1. 停服（`stop`），确认控制台出现 `Saving worlds` / `Closing server` 之类的结束日志
+2. 用新 jar 覆盖 `plugins/LiteBrawl-x.y.z-Release.jar`（旧 jar 可以先删掉，避免残留）
+3. 起服
+
+数据库、权限、命令注册都不受升级影响；配置文件里删掉的旧键会被忽略，不会报错。
 
 ### 编译
 
@@ -194,7 +210,8 @@ SQLite 与 MySQL 驱动已经 shade 进包里，服务器上不需要额外装�
 | `/lb boost start <coins\|exp\|both> <秒> [倍率] [玩家,...]` | 开启加成 |
 | `/lb boost stop <coins\|exp\|both>` / `info` | 关闭 / 查看加成 |
 | `/lb boost schedule add\|list\|remove` | 每天定时的加成 |
-| `/lb hotfix ...` | 热更新，见[下文](#热更新) |
+
+> 本版本**没有** `/lb hotfix`：热更新机制已整体移除，更新只能冷重启（停服 → 换 jar → 起服）。
 
 ## 配置速查
 
@@ -444,44 +461,19 @@ http://127.0.0.1:8787/?token=<web.token>
 > 玩家 token 与管理端 token 是两套东西：玩家只能读自己的数据、只能动自己的外观，
 > 碰不到服务器配置和数据库。
 
-## 热更新
+## 热更新（已移除）
 
-`plugins/LiteBrawl/HotFix/*.hotfix`（其实是 zip）可以在不重启的情况下改变行为。v2 格式：
+**本版本不支持热更新**，整套机制（`HotFix/` 目录、`.hotfix` 文件、`/lb hotfix` 命令）
+已经在这一版整体删除。
 
-```yaml
-id: balance-tweak
-api: 2
-description: 平衡性调整
-enabled: true
-requires: "1.4"              # 主版本不匹配就拒绝加载
-load-after: [other-id]       # 依赖
-rules:                       # 覆盖 config.yml 的键，立刻生效
-  bounty.base: "+15"         # +N / -N 在现有值上增减
-  kit.arrow-regen-seconds: 3 # 直接写值 = 覆盖
-  some.old.key: remove       # 删掉这个键
-actions:                     # 加载后执行一次
-  - "console:say hotfix applied"
-  - "broadcast:<gold>热更新已生效</gold>"
-module: com.example.MyPatch  # 可选：新类名的模块（独立 ClassLoader）
-options:
-  foo: bar
-```
+更新方式只有一种：**停服 → 换 jar → 起服**（详见[更新与升级](#更新与升级只有一种方式)）。
+游戏内 `/lb reload` 只重读 `config.yml` / `messages.yml`，不会重新加载已经加载的类。
 
-| 命令 | 作用 |
-|---|---|
-| `/lb hotfix <文件名>` | 应用（不带扩展名也行） |
-| `/lb hotfix list` | 列出已加载的（描述、规则数、是否含模块） |
-| `/lb hotfix info <id>` | 详情：来源、加载时间、每一条覆盖的键值 |
-| `/lb hotfix check <文件名>` | **只校验不加载** |
-| `/lb hotfix reload <id>` | 卸载后重新加载 |
-| `/lb hotfix reloadall` | 重新加载全部 |
-| `/lb hotfix export <id>` | 把当前覆盖导出成新 `.hotfix`（固化调好的数值） |
-| `/lb hotfix unload <id>` | 卸载并**还原被覆盖的配置** |
+从旧版本升级过来时：
 
-支持的动作：`console:<命令>`、`broadcast:<文本>`、`title:<主>|<副>`、`sound:<音效名>`。
-
-**能力边界（JVM 限制，不是实现取巧）**：能热改配置、执行命令、加载**新类名**的模块；
-不能替换已经加载过的类（比如改 `GameService` 的逻辑），那种必须重启。
+- 旧的 `plugins/LiteBrawl/HotFix/` 目录不会再被加载，控制台会提示可以删掉；
+- `config.yml` 里旧的 `hotfix.auto-load` 键会被忽略（Bukkit 不校验未知键），可以手动删掉；
+- 数据库、权限、命令注册全都不受影响。
 
 ## 加成与反刷分
 
@@ -593,7 +585,8 @@ Velocity 需要在 `velocity.toml` 里开启 `bungee-plugin-message-channel = tr
 - 方块保护对所有人生效，建造请用 `litebrawl.bypass.build`；**这个权限不会**让你免疫即死方块，
   免疫要单独给 `litebrawl.bypass.lethal`（默认关闭）
 - 头顶铭牌无法做渐变（客户端只接受单个队伍颜色），`NAME_STYLE` 的渐变只在 Tab 和聊天里生效
-- 热更新不能替换已加载的类
+- 本版本不支持热更新：改配置用 `/lb reload`（只重读 config.yml / messages.yml），
+  改代码/换版本只能**停服 → 换 jar → 起服**
 - 升级插件时注意 Paper 的 remap 缓存：新 jar 用**同一个文件名**时，服务端可能复用
   `plugins/.paper-remapped/` 里的旧缓存（日志不再出现 `Remapping plugin ...`），
   表现是「换了 jar 但行为没变」。改文件名或先停服删掉那个缓存
