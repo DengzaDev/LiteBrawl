@@ -55,8 +55,8 @@ public final class TabService {
             if (!plugin.playerSettings().tab(player)) {
                 continue;
             }
-            player.sendPlayerListHeaderAndFooter(render(player, plugin.settings().tabHeader()),
-                    render(player, plugin.settings().tabFooter()));
+            player.sendPlayerListHeaderAndFooter(render(player, plugin.messages().text(player, "tab.header")),
+                    render(player, plugin.messages().text(player, "tab.footer")));
         }
     }
 
@@ -64,8 +64,8 @@ public final class TabService {
         if (!plugin.settings().tabEnabled()) {
             return;
         }
-        player.sendPlayerListHeaderAndFooter(render(player, plugin.settings().tabHeader()),
-                render(player, plugin.settings().tabFooter()));
+        player.sendPlayerListHeaderAndFooter(render(player, plugin.messages().text(player, "tab.header")),
+                render(player, plugin.messages().text(player, "tab.footer")));
     }
 
     private Component render(Player viewer, String template) {

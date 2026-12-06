@@ -7,10 +7,13 @@ website: https://github.com/DengzaDev/LiteBrawl
 description: 小型大乱斗 · 随机出生点 / 固定装备 / 组队免伤 / 赏金 / 硬币与等级 / 外观与称号 / 记分板 / 假人
 
 commands:
+  # 注意：这里不写 permission。玩家要用 /lb lang 切换语言，而 Bukkit 的命令 permission
+  # 是整条命令级别的，写了就会把非管理员挡在 /lb lang 之外。
+  # 管理类子命令（reload / coins / exp / hotfix / npc / boost / status / bot / backup / build）
+  # 在 RootCommand 里逐个校验 litebrawl.admin。
   litebrawl:
-    description: LiteBrawl 管理命令
+    description: LiteBrawl 命令（/lb lang 玩家可用来切换语言）
     aliases: [ lb, lbrawl ]
-    permission: litebrawl.admin
     usage: /lb help
   maps:
     description: 地图管理

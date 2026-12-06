@@ -133,10 +133,9 @@ public final class SpectateService {
                 () -> expire(player), plugin.settings().spectateSeconds() * 20L));
 
         if (follow != null) {
-            Msg.info(player, plugin.settings().prefix(), plugin.messages().spectateEnteredFollow(),
-                    "killer", follow.getName());
+            plugin.messages().send(player, "spectate.entered.follow", "killer", follow.getName());
         } else {
-            Msg.info(player, plugin.settings().prefix(), plugin.messages().spectateEnteredFree());
+            plugin.messages().send(player, "spectate.entered.free");
         }
         return true;
     }
@@ -153,7 +152,7 @@ public final class SpectateService {
         }
         // 观战超时：回大厅（prepareLobby 会顺手把模式与状态复位）
         plugin.game().prepareLobby(player);
-        Msg.info(player, plugin.settings().prefix(), plugin.messages().spectateTimeout());
+        plugin.messages().send(player, "spectate.timeout");
     }
 
     /** 只清状态（由 prepareLobby 调用，不负责传送和改模式）。 */

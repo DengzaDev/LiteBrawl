@@ -1,0 +1,250 @@
+# ============================================================
+#  LiteBrawl language file · English (en_US)
+# ============================================================
+#
+#  Every player-visible string lives in a file like this one.
+#  Edit, then run /lb reload. Players switch with /lb lang <code>.
+#
+#  Placeholders use %name% and are replaced verbatim.
+#  Colours use MiniMessage: https://docs.advntr.dev/minimessage/format.html
+#
+#  Key naming:
+#    meta.*            this language's own metadata (name, aliases)
+#    prefix            plugin prefix on every message
+#    lang.*            /lb lang feedback
+#    cmd.<command>.*   command feedback
+#    gui.<surface>.*   GUI titles, item names, lore (.lore lists)
+#    <module>.*        module messages: game / shop / team / cosmetic /
+#                      settings / board / sidebar / tab / npc / bounty / ...
+#    msg.*             broadcasts (deaths, killstreaks, multikills)
+#    error.*           shared errors
+#
+#  Per-player vs server-wide:
+#    per player  : chat, command feedback, GUIs, sidebar, settlement,
+#                  spectating, global broadcasts
+#    server-wide : hologram leaderboards and NPC names (language.default
+#                  in config.yml), because they are single entities
+# ============================================================
+
+meta:
+  name: "English"
+  aliases: ["en", "english", "en_us"]
+
+prefix: "<gradient:#7ee8fa:#80ff72><bold>LiteBrawl</bold></gradient> <dark_gray>»</dark_gray> "
+
+# ---------------- /lb lang ----------------
+lang:
+  server-default: "server default"
+  notice:
+    auto-detected: "<gray>Language set to <white>%lang%</white> from your client · change it anytime with <white>/lb lang</white></gray>"
+
+cmd:
+  help:
+    player: "<gray>—— <white>LiteBrawl</white> ——</gray><newline><white>/start</white> <dark_gray>join the battle</dark_gray><newline><white>/shop</white> <dark_gray>item shop</dark_gray><newline><white>/team</white> <dark_gray>team up</dark_gray><newline><white>/stats</white> <dark_gray>your stats</dark_gray><newline><white>/top</white> <dark_gray>leaderboards</dark_gray><newline><white>/board</white> <dark_gray>leaderboard panel</dark_gray><newline><white>/cosmetic</white> <dark_gray>your cosmetics</dark_gray><newline><white>/sb</white> <dark_gray>toggle the sidebar</dark_gray><newline><white>/lb lang</white> <dark_gray>change language</dark_gray>"
+    admin: "<gray>—— <white>LiteBrawl</white> ——</gray><newline><white>/maps create <folder> <name></white> <dark_gray>create a map</dark_gray><newline><white>/maps list|select|delete</white> <dark_gray>list / switch / delete maps</dark_gray><newline><white>/map setspawn [map id]</white> <dark_gray>set the spawn point here</dark_gray><newline><white>/map scan [radius]</white> <dark_gray>scan spawn blocks</dark_gray><newline><white>/map info</white> <dark_gray>current map info</dark_gray><newline><white>/map bar set|remove|list <board></white> <dark_gray>hologram leaderboards</dark_gray><newline><white>/map next</white> <dark_gray>switch to the next map now</dark_gray><newline><white>/litebrawl coins|exp give|take|set <player> <amount></white><newline><white>/litebrawl reload</white> <dark_gray>reload the config</dark_gray><newline><white>/litebrawl lang</white> <dark_gray>view / switch language (players too)</dark_gray><newline><white>/litebrawl link <player></white> <dark_gray>send a web panel link code</dark_gray><newline><white>/litebrawl backup <now|list></white> <dark_gray>full backup (config + database)</dark_gray><newline><white>/litebrawl build</white> <dark_gray>toggle build mode</dark_gray><newline><white>/shop</white> <white>/stats</white> <white>/top</white> <white>/sb</white>"
+  admin:
+    reloaded: "<green>Configuration reloaded.</green> <gray>(changing the storage type needs a server restart)</gray>"
+  lang:
+    current: "<gray>Language: <white>%lang%</white></gray> <dark_gray>·</dark_gray> <gray>Server default: <white>%default%</white></gray>"
+    console: "<gray>The console has no language of its own; the server default is <white>%default%</white>. Players switch with <white>/lb lang <code></white>.</gray>"
+    usage: "<gray>Usage: <white>/lb lang <code></white> to switch · <white>/lb lang list</white> for available languages</gray>"
+    list-header: "<gray>—— Available languages ——</gray>"
+    list-line: "<newline><white>%code%</white> <dark_gray>(%name%)</dark_gray>"
+    list-hint: "<gray>Switch with <white>/lb lang %code%</white> (the file name also works)</gray>"
+    switched: "<green>Language switched to <white>%lang%</white></green> <dark_gray>·</dark_gray> <gray>Saved for your next login</gray>"
+    unknown: "<red>No such language:</red> <white>%input%</white>"
+    available: "<gray>Available: <white>%list%</white></gray>"
+
+error:
+  no-permission: "<red>You don't have permission to run this command.</red>"
+
+# ---------------- round flow ----------------
+game:
+  no-map: "<red>No map is active yet, ask an admin to run</red> <white>/maps create <folder> <name></white>"
+  no-spawn: "<red>This map has no spawn point yet, ask an admin to run</red> <white>/map setspawn</white>"
+  no-spawn-points: "<red>This map has no scanned spawn blocks yet, ask an admin to run</red> <white>/map scan</white>"
+  bad-spawn: "<red>Invalid spawn point, the world may not be loaded.</red>"
+  entered: "<green>Deployed</green> <dark_gray>·</dark_gray> <gray>Try to live a little longer.</gray>"
+  pending-delivered: "<green>Delivered %count% purchased item(s).</green>"
+  coins-gain: "<green>+%coins% coins</green> <dark_gray>·</dark_gray> <aqua>+%exp% exp</aqua>"
+  farm-reduced: "<gray>Killing the same player again, this reward is paid at</gray> <yellow>%percent%%</yellow>"
+  assist-gain: "<gray>Assist</gray> <green>+%coins% coins</green> <dark_gray>·</dark_gray> <aqua>+%exp% exp</aqua>"
+  level-up: "<gradient:#f6d365:#fda085><bold>Level up</bold></gradient> <white>Lv.%before%</white> <dark_gray>→</dark_gray> <white>Lv.%after%</white>"
+  data-loading: "<yellow>Your data is still loading, try again in a moment.</yellow>"
+  data-load-failed: "<red>Failed to load your data</red> <gray>· retrying, numbers may be stale for a moment.</gray>"
+
+# ---------------- death / kill broadcasts ----------------
+msg:
+  death:
+    kill: "<white>%killer%</white> <gray>killed</gray> <white>%victim%</white> <dark_gray>(%distance% blocks · %weapon%)</dark_gray>"
+    default: "<gray>%victim% died</gray>"
+  streak:
+    legacy: "<gold>%player%</gold> <gray>is on a</gray> <red>%streak%</red> <gray>kill streak!</gray>"
+  killstreak:
+    title: "<red><bold>%streak% killstreak</bold></red>"
+    subtitle: "<gray>%player%</gray>"
+    tier:
+      1: "<gold>%player%</gold> <white>drew first blood</white>"
+      3: "<gold>%player%</gold> <gray>is on a streak</gray> <red>%streak%</red>"
+      5: "<gold>%player%</gold> <gray>is on a</gray> <red>%streak%</red> <gray>kill streak!</gray>"
+      10: "<gold>%player%</gold> <gray>is unstoppable</gray> <red>%streak%</red>"
+      15: "<gold>%player%</gold> <gray>is a killing machine</gray> <red>%streak%</red>"
+      20: "<gold>%player%</gold> <gradient:#f6d365:#fda085><bold>GODLIKE</bold></gradient> <red>%streak%</red>"
+  multikill:
+    message: "<gold>%player%</gold> <gray>got a</gray> <red>%tier%</red> <dark_gray>·</dark_gray> <white>%streak% kill streak</white>"
+    tier:
+      2: "Double Kill"
+      3: "Triple Kill"
+      4: "Quadra Kill"
+
+weapon:
+  melee: "melee"
+  bow: "bow"
+  potion: "potion"
+  other: "fists"
+
+# ---------------- settlement ----------------
+settlement:
+  title: "<dark_gray>—— Round summary ——</dark_gray>"
+  lines:
+    - "<gray>Damage dealt <white>%dealt%</white> <dark_gray>·</dark_gray> <gray>taken <white>%taken%</white> <dark_gray>·</dark_gray> <gray>kills <white>%kills%</white>"
+    - "<gray>Hits <white>%hits%</white> <dark_gray>·</dark_gray> <gray>longest combo <white>%combo%</white> <dark_gray>·</dark_gray> <gray>survived <white>%survived%</white>"
+    - "<gray>Coins this round <green>+%earned%</green> <red>-%spent%</red> <dark_gray>·</dark_gray> <gray>killed by <white>%killer%</white>"
+  gui:
+    title: "<dark_gray>—— Round summary ——</dark_gray>"
+    data-item: "<white><bold>Round stats</bold></white>"
+    close: "<red>Close</red>"
+
+# ---------------- auto respawn / spectating ----------------
+respawn:
+  auto-scheduled: "<gray>Back in the fight in %seconds%s</gray> <dark_gray>·</dark_gray> <gray>type </gray><white>/spawn</white><gray> to cancel and return to the lobby</gray>"
+
+spectate:
+  entered:
+    follow: "<gray>Spectating <white>%killer%</white> <dark_gray>·</dark_gray> <gray>type </gray><white>/spawn</white><gray> to return to the lobby</gray>"
+    free: "<gray>Free spectating</gray> <dark_gray>·</dark_gray> <gray>type </gray><white>/spawn</white><gray> to return to the lobby</gray>"
+  timeout: "<gray>Spectating is over, back to the lobby.</gray>"
+
+# ---------------- sidebar ----------------
+sidebar:
+  title: "<gold><bold>LiteBrawl</bold></gold>"
+  status:
+    playing: "<green>In battle</green>"
+    idle: "<gray>In lobby</gray>"
+  lines:
+    - "<gray>Player <white>%player%</white></gray>"
+    - "<gray>Status %status%</gray>"
+    - " "
+    - "<gray>Level <yellow>Lv.%level%</yellow> <dark_gray>(%exp% exp)</dark_gray></gray>"
+    - "<gray>Coins <gold>%coins%</gold></gray>"
+    - " "
+    - "<gray>Kills <white>%kills%</white> <dark_gray>·</dark_gray> <gray>deaths <white>%deaths%</white></gray>"
+    - "<gray>Assists <white>%assists%</white> <dark_gray>·</dark_gray> <gray>K/D <white>%kd%</white></gray>"
+    - " "
+    - "<gray>In battle <white>%alive%</white></gray>"
+  footer: []
+
+# ---------------- tab list ----------------
+tab:
+  header: "<gradient:#7ee8fa:#80ff72><bold>LiteBrawl</bold></gradient>"
+  footer: "<gray>Map <white>%map%</white></gray>"
+
+# ---------------- hologram leaderboards (server default language) ----------------
+board:
+  holo:
+    title: "<gold>%board%</gold>"
+    line: "<gray>%rank%.</gray> <white>%player%</white> <yellow>%value%</yellow>"
+    empty: "<dark_gray>No data yet</dark_gray>"
+    hint: "<dark_gray>Left / right click to change the period</dark_gray>"
+  type:
+    kills: "Kills (all time)"
+    kills_day: "Kills (daily)"
+    kills_week: "Kills (weekly)"
+    kills_month: "Kills (monthly)"
+    kills_year: "Kills (yearly)"
+    deaths: "Deaths (all time)"
+    deaths_day: "Deaths (daily)"
+    deaths_week: "Deaths (weekly)"
+    deaths_month: "Deaths (monthly)"
+    deaths_year: "Deaths (yearly)"
+    level: "Level"
+    coins: "Coins"
+
+# ---------------- NPC names (server default language) ----------------
+npc:
+  name:
+    shop: "Item Shop"
+    cosmetic: "Cosmetics"
+    board: "Leaderboards"
+  rename-blocked: "<red>NPC names can't be changed with a name tag</red> <dark_gray>·</dark_gray> <gray>use</gray> <white>/lb npc name <name></white>"
+
+# ---------------- nametag / chat ----------------
+display:
+  level:
+    format: "<gray>[Lv.%level%]</gray>"
+  title:
+    suffix: " <yellow>[%title%]</yellow>"
+  health:
+    format: "<red>%full%</red><dark_gray>%empty%</dark_gray>"
+    separator: " "
+
+chat:
+  format: "%level% <white>%player%</white><gray>:</gray> %message%"
+
+# ---------------- lobby items & GUIs ----------------
+gui:
+  lobby:
+    start:
+      name: "<green><bold>Start Game</bold></green>"
+      lore:
+        - "<gray>Right click to join the battle</gray>"
+        - "<dark_gray>Teleports to a random spawn</dark_gray>"
+    team:
+      name: "<aqua><bold>Team</bold></aqua>"
+      lore:
+        - "<gray>Right click to create a team / invite players</gray>"
+    shop:
+      name: "<gold><bold>Item Shop</bold></gold>"
+      lore:
+        - "<gray>Right click to open the item shop</gray>"
+    cosmetic:
+      name: "<green><bold>Cosmetics</bold></green>"
+      lore:
+        - "<gray>Right click to manage your cosmetics</gray>"
+    spawn:
+      name: "<red><bold>Back to Lobby</bold></red>"
+      lore:
+        - "<gray>Right click to return to the lobby</gray>"
+    settings:
+      name: "<yellow><bold>Settings</bold></yellow>"
+      lore:
+        - "<gray>Right click to open settings</gray>"
+    personal:
+      name: "<light_purple><bold>Personal</bold></light_purple>"
+      lore:
+        - "<gray>Right click for cosmetics / inventory layouts</gray>"
+  team:
+    title: "<dark_gray>Team"
+  shop:
+    title: "<dark_gray>General Store"
+
+# ---------------- back to lobby ----------------
+lobby:
+  returned: "<gray>Back at the lobby spawn.</gray>"
+  connecting: "<gray>Connecting to the lobby server</gray> <white>%server%</white><gray>…</gray>"
+  connect-failed: "<red>Could not reach the lobby server, you are back at the local spawn.</red>"
+  combat-blocked: "<red>Can't leave the lobby while in combat</red> <gray>(%seconds%s)</gray>"
+
+# ---------------- bounty / rotation / boost ----------------
+bounty:
+  announce:
+    new: "<gold>Bounty</gold> <yellow>%player%</yellow> <gray>on a %streak% streak, worth</gray> <gold>%bounty%</gold> <gray>coins</gray>"
+    claim: "<gold>Bounty</gold> <white>%killer%</white> <gray>claimed</gray> <white>%victim%</white><gray>'s bounty for</gray> <gold>%amount%</gold> <gray>coins</gray>"
+
+rotation:
+  announce: "<gray>Map rotation in %seconds%s…</gray>"
+  switched: "<green>Map switched:</green> <white>%map%</white> <dark_gray>(%world%)</dark_gray>"
+
+boost:
+  start: "<gold>Double %type%</gold> <gray>active</gray> <dark_gray>·</dark_gray> <white>x%multiplier%</white> <gray>for %seconds%s (%scope%)</gray>"
+  end: "<gray>%type% boost ended.</gray>"

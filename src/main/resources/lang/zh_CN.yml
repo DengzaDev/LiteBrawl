@@ -1,0 +1,250 @@
+# ============================================================
+#  LiteBrawl 语言文件 · 简体中文（zh_CN）
+# ============================================================
+#
+#  这个文件放「玩家能看到的每一句话」。改完执行 /lb reload 生效，
+#  玩家也可以自己用 /lb lang 切换语言。
+#
+#  占位符用 %名字%，原样保留即可；颜色用 MiniMessage：
+#  https://docs.advntr.dev/minimessage/format.html
+#
+#  ---- 键的命名规则 ----
+#    meta.*            语言自身的元数据（名字、别名）
+#    prefix            每条提示前面的插件前缀
+#    lang.*            /lb lang 与语言相关的提示
+#    cmd.<命令>.*      命令反馈（cmd.lang.* / cmd.map.* / cmd.admin.* …）
+#    gui.<界面>.*      GUI 标题、物品名、lore（多行用 .lore 列表）
+#    <模块>.*          该模块的提示：game / shop / team / cosmetic / settings
+#                     / board / sidebar / tab / npc / bounty / boost / vote
+#    msg.*             播报类文案（死亡、连杀、多杀）
+#    error.*           跨模块的通用错误
+#
+#  ---- 哪些按玩家、哪些按服务器 ----
+#    按玩家自己的语言：聊天提示、命令反馈、GUI、侧边栏、结算、观战、全服广播
+#    固定用服务器默认语言（config.yml 的 language.default）：全息排行榜、NPC 名字
+#    所以 board.* 与 npc.* 这两段写在哪个语言文件里不影响显示，实际取的是默认语言那份。
+# ============================================================
+
+meta:
+  name: "简体中文"
+  aliases: ["zh", "cn", "chinese", "中文", "简体", "简体中文"]
+
+prefix: "<gradient:#7ee8fa:#80ff72><bold>LiteBrawl</bold></gradient> <dark_gray>»</dark_gray> "
+
+# ---------------- 语言命令 /lb lang ----------------
+lang:
+  server-default: "服务器默认"
+  notice:
+    auto-detected: "<gray>已按客户端语言切换到 <white>%lang%</white> · 随时可以用 <white>/lb lang</white> 修改</gray>"
+
+cmd:
+  help:
+    player: "<gray>—— <white>LiteBrawl</white> ——</gray><newline><white>/start</white> <dark_gray>进入战场</dark_gray><newline><white>/shop</white> <dark_gray>物品商店</dark_gray><newline><white>/team</white> <dark_gray>组队</dark_gray><newline><white>/stats</white> <dark_gray>我的战绩</dark_gray><newline><white>/top</white> <dark_gray>排行榜</dark_gray><newline><white>/board</white> <dark_gray>排行榜面板</dark_gray><newline><white>/cosmetic</white> <dark_gray>我的外观</dark_gray><newline><white>/sb</white> <dark_gray>开关侧边栏</dark_gray><newline><white>/lb lang</white> <dark_gray>切换语言</dark_gray>"
+    admin: "<gray>—— <white>LiteBrawl</white> ——</gray><newline><white>/maps create <目录名> <显示名></white> <dark_gray>创建地图</dark_gray><newline><white>/maps list|select|delete</white> <dark_gray>地图列表/切换/删除</dark_gray><newline><white>/map setspawn [地图id]</white> <dark_gray>把脚下设为出生点（同世界多图时指定 id）</dark_gray><newline><white>/map scan [半径]</white> <dark_gray>扫描地图里已有的出生方块（默认用配置半径）</dark_gray><newline><white>/map info</white> <dark_gray>当前地图信息</dark_gray><newline><white>/map bar set|remove|list <榜单></white> <dark_gray>全息排行榜</dark_gray><newline><white>/map next</white> <dark_gray>立即切到下一张地图</dark_gray><newline><white>/litebrawl coins|exp give|take|set <玩家> <数量></white><newline><white>/litebrawl reload</white> <dark_gray>重载配置</dark_gray><newline><white>/litebrawl lang</white> <dark_gray>查看/切换语言（玩家也能用）</dark_gray><newline><white>/litebrawl link <玩家名></white> <dark_gray>替玩家发网页面板绑定码</dark_gray><newline><white>/litebrawl backup <now|list></white> <dark_gray>完整备份（配置 + 数据库）</dark_gray><newline><white>/litebrawl build</white> <dark_gray>开关建造模式（默认关闭，重启重置）</dark_gray><newline><white>/shop</white> <white>/stats</white> <white>/top</white> <white>/sb</white>"
+  admin:
+    reloaded: "<green>配置已重载。</green> <gray>(存储类型变更需要重启服务器)</gray>"
+  lang:
+    current: "<gray>当前语言：<white>%lang%</white></gray> <dark_gray>·</dark_gray> <gray>服务器默认：<white>%default%</white></gray>"
+    console: "<gray>控制台没有自己的语言，服务器默认是 <white>%default%</white>；玩家用 <white>/lb lang <代码></white> 切换。</gray>"
+    usage: "<gray>用法：<white>/lb lang <语言代码></white> 切换 · <white>/lb lang list</white> 查看可用语言</gray>"
+    list-header: "<gray>—— 可用语言 ——</gray>"
+    list-line: "<newline><white>%code%</white> <dark_gray>(%name%)</dark_gray>"
+    list-hint: "<gray>切换：<white>/lb lang %code%</white>（也可以写语言文件名或不带 .yml）</gray>"
+    switched: "<green>语言已切换为 <white>%lang%</white></green> <dark_gray>·</dark_gray> <gray>已保存，下次登录仍是这门语言</gray>"
+    unknown: "<red>没有这门语言：</red> <white>%input%</white>"
+    available: "<gray>可用：<white>%list%</white></gray>"
+
+error:
+  no-permission: "<red>你没有权限执行这个命令。</red>"
+
+# ---------------- 一局的流程 ----------------
+game:
+  no-map: "<red>当前还没有激活的地图，请管理员使用</red> <white>/maps create <目录> <显示名></white>"
+  no-spawn: "<red>地图出生点还没设置，请管理员使用</red> <white>/map setspawn</white>"
+  no-spawn-points: "<red>地图还没扫描出生方块，请管理员使用</red> <white>/map scan</white>"
+  bad-spawn: "<red>出生点无效，世界可能还没加载。</red>"
+  entered: "<green>已投入战场</green> <dark_gray>·</dark_gray> <gray>祝你活久一点。</gray>"
+  pending-delivered: "<green>已发放 %count% 件商店购买的道具。</green>"
+  coins-gain: "<green>+%coins% 硬币</green> <dark_gray>·</dark_gray> <aqua>+%exp% 经验</aqua>"
+  farm-reduced: "<gray>重复击杀同一玩家，本次收益按</gray> <yellow>%percent%%</yellow> <gray>结算</gray>"
+  assist-gain: "<gray>助杀</gray> <green>+%coins% 硬币</green> <dark_gray>·</dark_gray> <aqua>+%exp% 经验</aqua>"
+  level-up: "<gradient:#f6d365:#fda085><bold>等级提升</bold></gradient> <white>Lv.%before%</white> <dark_gray>→</dark_gray> <white>Lv.%after%</white>"
+  data-loading: "<yellow>数据还在加载，请稍后再试。</yellow>"
+  data-load-failed: "<red>数据加载失败</red> <gray>· 正在重试，请稍等再操作（余额可能不是最新）。</gray>"
+
+# ---------------- 死亡 / 击杀播报 ----------------
+msg:
+  death:
+    kill: "<white>%killer%</white> <gray>击杀</gray> <white>%victim%</white> <dark_gray>(%distance% 格 · %weapon%)</dark_gray>"
+    default: "<gray>%victim% 阵亡了</gray>"
+  streak:
+    legacy: "<gold>%player%</gold> <gray>已经连杀</gray> <red>%streak%</red> <gray>人！</gray>"
+  killstreak:
+    title: "<red><bold>%streak% 连杀</bold></red>"
+    subtitle: "<gray>%player%</gray>"
+    tier:
+      1: "<gold>%player%</gold> <white>拿下首杀</white>"
+      3: "<gold>%player%</gold> <gray>开始连杀</gray> <red>%streak%</red>"
+      5: "<gold>%player%</gold> <gray>已经连杀</gray> <red>%streak%</red> <gray>人！</gray>"
+      10: "<gold>%player%</gold> <gray>势不可挡</gray> <red>%streak%</red> <gray>连杀</gray>"
+      15: "<gold>%player%</gold> <gray>杀戮机器</gray> <red>%streak%</red> <gray>连杀</gray>"
+      20: "<gold>%player%</gold> <gradient:#f6d365:#fda085><bold>战神</bold></gradient> <red>%streak%</red> <gray>连杀</gray>"
+  multikill:
+    message: "<gold>%player%</gold> <gray>完成</gray> <red>%tier%</red> <dark_gray>·</dark_gray> <white>%streak% 连杀</white>"
+    tier:
+      2: "双杀"
+      3: "三杀"
+      4: "四杀"
+
+# 武器分类（击杀播报里的 %weapon%）
+weapon:
+  melee: "近战"
+  bow: "弓箭"
+  potion: "药水"
+  other: "空手"
+
+# ---------------- 死亡结算 ----------------
+settlement:
+  title: "<dark_gray>—— 本局结算 ——</dark_gray>"
+  lines:
+    - "<gray>造成伤害 <white>%dealt%</white> <dark_gray>·</dark_gray> <gray>受到伤害 <white>%taken%</white> <dark_gray>·</dark_gray> <gray>击杀 <white>%kills%</white>"
+    - "<gray>命中 <white>%hits%</white> <dark_gray>·</dark_gray> <gray>最长连击 <white>%combo%</white> <dark_gray>·</dark_gray> <gray>存活 <white>%survived%</white>"
+    - "<gray>本局硬币 <green>+%earned%</green> <red>-%spent%</red> <dark_gray>·</dark_gray> <gray>击败你的是 <white>%killer%</white>"
+  gui:
+    title: "<dark_gray>—— 本局结算 ——</dark_gray>"
+    data-item: "<white><bold>本局数据</bold></white>"
+    close: "<red>关闭</red>"
+
+# ---------------- 自动再进场 / 观战 ----------------
+respawn:
+  auto-scheduled: "<gray>%seconds% 秒后自动再进场</gray> <dark_gray>·</dark_gray> <gray>输入 </gray><white>/spawn</white><gray> 回大厅可取消</gray>"
+
+spectate:
+  entered:
+    follow: "<gray>正在观战 <white>%killer%</white> <dark_gray>·</dark_gray> <gray>输入 </gray><white>/spawn</white><gray> 返回大厅</gray>"
+    free: "<gray>自由观战进行中</gray> <dark_gray>·</dark_gray> <gray>输入 </gray><white>/spawn</white><gray> 返回大厅</gray>"
+  timeout: "<gray>观战时间结束，已回到大厅。</gray>"
+
+# ---------------- 侧边栏记分板 ----------------
+sidebar:
+  title: "<gold><bold>LiteBrawl</bold></gold>"
+  status:
+    playing: "<green>在场</green>"
+    idle: "<gray>待机</gray>"
+  lines:
+    - "<gray>玩家 <white>%player%</white></gray>"
+    - "<gray>状态 %status%</gray>"
+    - " "
+    - "<gray>等级 <yellow>Lv.%level%</yellow> <dark_gray>(%exp% exp)</dark_gray></gray>"
+    - "<gray>硬币 <gold>%coins%</gold></gray>"
+    - " "
+    - "<gray>击杀 <white>%kills%</white> <dark_gray>·</dark_gray> <gray>死亡 <white>%deaths%</white></gray>"
+    - "<gray>助杀 <white>%assists%</white> <dark_gray>·</dark_gray> <gray>K/D <white>%kd%</white></gray>"
+    - " "
+    - "<gray>战场 <white>%alive%</white> 人</gray>"
+  footer: []
+
+# ---------------- TAB 列表 ----------------
+tab:
+  header: "<gradient:#7ee8fa:#80ff72><bold>LiteBrawl</bold></gradient>"
+  footer: "<gray>地图 <white>%map%</white></gray>"
+
+# ---------------- 全息排行榜（服务器默认语言） ----------------
+board:
+  holo:
+    title: "<gold>%board%</gold>"
+    line: "<gray>%rank%.</gray> <white>%player%</white> <yellow>%value%</yellow>"
+    empty: "<dark_gray>暂无数据</dark_gray>"
+    hint: "<dark_gray>左键 / 右键切换时间维度</dark_gray>"
+  type:
+    kills: "击杀总榜"
+    kills_day: "击杀日榜"
+    kills_week: "击杀周榜"
+    kills_month: "击杀月榜"
+    kills_year: "击杀年榜"
+    deaths: "死亡总榜"
+    deaths_day: "死亡日榜"
+    deaths_week: "死亡周榜"
+    deaths_month: "死亡月榜"
+    deaths_year: "死亡年榜"
+    level: "等级榜"
+    coins: "硬币榜"
+
+# ---------------- NPC 名字（服务器默认语言） ----------------
+npc:
+  name:
+    shop: "物品商店"
+    cosmetic: "外观商城"
+    board: "排行榜"
+  rename-blocked: "<red>NPC 的名字不能用命名牌改</red> <dark_gray>·</dark_gray> <gray>请用</gray> <white>/lb npc name <名字></white>"
+
+# ---------------- 头顶显示 / 聊天 ----------------
+display:
+  level:
+    format: "<gray>[Lv.%level%]</gray>"
+  title:
+    suffix: " <yellow>[%title%]</yellow>"
+  health:
+    format: "<red>%full%</red><dark_gray>%empty%</dark_gray>"
+    separator: " "
+
+chat:
+  format: "%level% <white>%player%</white><gray>:</gray> %message%"
+
+# ---------------- 大厅物品与 GUI ----------------
+gui:
+  lobby:
+    start:
+      name: "<green><bold>开始游戏</bold></green>"
+      lore:
+        - "<gray>右键点击进入战场</gray>"
+        - "<dark_gray>随机传送到一个出生点</dark_gray>"
+    team:
+      name: "<aqua><bold>组队</bold></aqua>"
+      lore:
+        - "<gray>右键创建队伍 / 邀请队友</gray>"
+    shop:
+      name: "<gold><bold>物品商店</bold></gold>"
+      lore:
+        - "<gray>右键打开物品商店</gray>"
+    cosmetic:
+      name: "<green><bold>外观商城</bold></green>"
+      lore:
+        - "<gray>右键管理已购买的外观</gray>"
+    spawn:
+      name: "<red><bold>返回大厅</bold></red>"
+      lore:
+        - "<gray>右键返回大厅</gray>"
+    settings:
+      name: "<yellow><bold>设置</bold></yellow>"
+      lore:
+        - "<gray>右键打开设置</gray>"
+    personal:
+      name: "<light_purple><bold>个人设置</bold></light_purple>"
+      lore:
+        - "<gray>右键打开个人设置（外观 / 物品栏预设）</gray>"
+  team:
+    title: "<dark_gray>组队"
+  shop:
+    title: "<dark_gray>杂货铺"
+
+# ---------------- 返回大厅 ----------------
+lobby:
+  returned: "<gray>已回到大厅出生点。</gray>"
+  connecting: "<gray>正在前往大厅服务器</gray> <white>%server%</white><gray>…</gray>"
+  connect-failed: "<red>跨服发送失败，已回到本地出生点。</red>"
+  combat-blocked: "<red>战斗中无法返回大厅</red> <gray>(%seconds% 秒)</gray>"
+
+# ---------------- 赏金 / 轮换 / 加成播报 ----------------
+bounty:
+  announce:
+    new: "<gold>赏金</gold> <yellow>%player%</yellow> <gray>连杀 %streak%，悬赏</gray> <gold>%bounty%</gold> <gray>硬币</gray>"
+    claim: "<gold>赏金</gold> <white>%killer%</white> <gray>拿下了</gray> <white>%victim%</white> <gray>的悬赏</gray> <gold>%amount%</gold> <gray>硬币</gray>"
+
+rotation:
+  announce: "<gray>%seconds% 秒后轮换地图…</gray>"
+  switched: "<green>地图已切换：</green><white>%map%</white> <dark_gray>(%world%)</dark_gray>"
+
+boost:
+  start: "<gold>双倍%type%</gold> <gray>开启</gray> <dark_gray>·</dark_gray> <white>x%multiplier%</white> <gray>持续 %seconds% 秒（%scope%）</gray>"
+  end: "<gray>%type%加成已结束。</gray>"

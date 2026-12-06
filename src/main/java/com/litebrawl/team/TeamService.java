@@ -259,12 +259,13 @@ public final class TeamService implements Listener {
 
     // ---------------- 大厅物品与界面 ----------------
 
-    public ItemStack teamItem() {
+    /** 大厅里的组队物品；名字与 lore 按玩家自己的语言渲染。 */
+    public ItemStack teamItem(Player viewer) {
         ItemStack stack = new ItemStack(plugin.settings().teamItemMaterial());
         ItemMeta meta = stack.getItemMeta();
         if (meta != null) {
-            meta.displayName(Msg.mini(plugin.settings().teamItemName()));
-            meta.lore(plugin.settings().teamItemLore().stream().map(Msg::mini).toList());
+            meta.displayName(Msg.mini(plugin.messages().text(viewer, "gui.lobby.team.name")));
+            meta.lore(plugin.messages().lines(viewer, "gui.lobby.team.lore").stream().map(Msg::mini).toList());
             meta.getPersistentDataContainer().set(teamKey, PersistentDataType.STRING, "true");
             meta.addItemFlags(ItemFlag.HIDE_ATTRIBUTES, ItemFlag.HIDE_UNBREAKABLE);
             stack.setItemMeta(meta);

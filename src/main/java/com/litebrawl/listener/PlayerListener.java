@@ -29,6 +29,8 @@ public final class PlayerListener implements Listener {
     public void onJoin(PlayerJoinEvent event) {
         Player player = event.getPlayer();
         plugin.profiles().loadAsync(player);
+        // 首次进服按客户端语言选一次（档案里已有语言就不动它）
+        plugin.languages().onJoin(player);
         Bukkit.getScheduler().runTaskLater(plugin, () -> {
             if (player.isOnline()) {
                 plugin.game().prepareLobby(player);
@@ -54,6 +56,7 @@ public final class PlayerListener implements Listener {
         plugin.bounty().markQuit(player.getUniqueId());
         plugin.combatTag().markQuit(player.getUniqueId());
         plugin.votes().remove(player.getUniqueId());
+        plugin.languages().forget(player.getUniqueId());
         plugin.profiles().unload(player);
         // N11：即死方块临时切过去的创造模式要还回去，否则下次正常死亡会把他变回创造
         plugin.lethalBlocks().clearRestore(player.getUniqueId());
@@ -124,8 +127,7 @@ public final class PlayerListener implements Listener {
             event.setCancelled(true);
             Player player = event.getPlayer();
             if (plugin.combatTag().inCombat(player)) {
-                Msg.info(player, plugin.settings().prefix(),
-                        "<red>战斗中无法返回大厅</red> <gray>(%seconds% 秒)</gray>",
+                plugin.messages().send(player, "lobby.combat-blocked",
                         "seconds", String.valueOf(plugin.combatTag().remainingSeconds(player)));
                 return;
             }

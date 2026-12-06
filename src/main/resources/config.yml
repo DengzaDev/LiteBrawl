@@ -11,6 +11,24 @@
 #    %killer%  击杀者
 # ============================================================
 
+# ---------------- 语言 ----------------
+# 文案全在 plugins/LiteBrawl/lang/<代码>.yml 里（随插件带 zh_CN 与 en_US）。
+#   default      服务器默认语言。全息排行榜与 NPC 名字固定用它（它们是一份实体/牌子，
+#                按玩家切要拆成每玩家一份，成本不划算）；玩家没选过语言、
+#                客户端语言也匹配不到时同样用它。
+#   auto-detect  首次进服是否按客户端语言自动选一次。选完会写进玩家档案，
+#                之后玩家换客户端语言不会覆盖他的选择。
+# 玩家随时可以用 /lb lang 自己切换，选择会持久化到档案里。
+language:
+  default: zh_CN
+  auto-detect: true
+
+# 提示：本文件里的「展示文案」字段（prefix / start-item.name / start-item.lore /
+# scoreboard.* / boards.* / tab.* / bounty.announce-* / rotation.* / 各大厅物品名
+# 以及 messages.yml 的播报文案）已经搬到 lang/<代码>.yml。
+# 这里保留它们只为了升级时自动迁移一次旧值；之后改这里不会再生效。
+# 数值、开关、材质、槽位仍然在这里改。
+
 prefix: "<gradient:#7ee8fa:#80ff72><bold>LiteBrawl</bold></gradient> <dark_gray>»</dark_gray> "
 
 # ---------------- 大厅物品 ----------------

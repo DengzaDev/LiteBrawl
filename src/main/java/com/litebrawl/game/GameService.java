@@ -74,24 +74,21 @@ public final class GameService {
     public void start(Player player) {
         LiteMap map = plugin.maps().active().orElse(null);
         if (map == null) {
-            Msg.info(player, plugin.settings().prefix(),
-                    "<red>当前服务器还没有激活的地图，请管理员使用 </red><white>/maps create <目录> <显示名></white>");
+            plugin.messages().send(player, "game.no-map");
             return;
         }
         if (!map.hasSpawn()) {
-            Msg.info(player, plugin.settings().prefix(),
-                    "<red>地图出生点尚未设置，请管理员使用 </red><white>/map setspawn</white>");
+            plugin.messages().send(player, "game.no-spawn");
             return;
         }
         if (map.spawnPoints().isEmpty()) {
-            Msg.info(player, plugin.settings().prefix(),
-                    "<red>地图还没有扫描出生方块，请管理员使用 </red><white>/map scan</white>");
+            plugin.messages().send(player, "game.no-spawn-points");
             return;
         }
 
         Location target = plugin.maps().randomSpawn();
         if (target == null) {
-            Msg.info(player, plugin.settings().prefix(), "<red>出生点无效，世界可能未加载。</red>");
+            plugin.messages().send(player, "game.bad-spawn");
             return;
         }
 
@@ -119,8 +116,7 @@ public final class GameService {
         player.teleportAsync(target);
         plugin.protection().protect(player);
 
-        Msg.info(player, plugin.settings().prefix(),
-                "<green>已投入战场</green> <dark_gray>·</dark_gray> <gray>祝你活久一点。</gray>");
+        Msg.info(player, plugin.settings().prefix(), plugin.messages().text(player, "game.entered"));
     }
 
     /**
@@ -152,9 +148,8 @@ public final class GameService {
                     player.getWorld().dropItemNaturally(player.getLocation(), rest);
                 }
             }
-            Msg.info(player, plugin.settings().prefix(),
-                    "<green>已发放 %count% 件商店购买的道具。</green>",
-                    "count", String.valueOf(pending.size()));
+            Msg.info(player, plugin.settings().prefix(), plugin.messages().text(player, "game.pending-delivered",
+                    "count", String.valueOf(pending.size())));
         });
     }
 
@@ -186,26 +181,33 @@ public final class GameService {
         if (killer != null && victim.getWorld().equals(killer.getWorld())) {
             distance = String.valueOf(Math.round(killer.getLocation().distance(victim.getLocation())));
         }
-        String weapon = killer == null ? "-" : plugin.messages().weaponName(
-                killer.getInventory().getItemInMainHand().getType());
+
+        String weaponKey = killer == null ? null
+                : plugin.messages().weaponKey(killer.getInventory().getItemInMainHand().getType());
 
         if (killer != null) {
-            String template = plugin.cosmetics().killMessage(killer);
-            if (template == null) {
-                template = plugin.messages().killMessage();
+            // 外观文案是玩家/服主自己配的一句话，只有一份，按原样全服同一份
+            String cosmetic = plugin.cosmetics().killMessage(killer);
+            if (cosmetic != null) {
+                event.deathMessage(Msg.mini(Msg.replace(cosmetic,
+                        "killer", killer.getName(),
+                        "victim", victim.getName(),
+                        "distance", distance,
+                        "weapon", plugin.messages().textFor(plugin.messages().catalog().defaultCode(), weaponKey))));
+            } else {
+                deathBroadcast(event, "msg.death.kill", weaponKey,
+                        "killer", killer.getName(),
+                        "victim", victim.getName(),
+                        "distance", distance);
             }
-            event.deathMessage(Msg.mini(Msg.replace(template,
-                    "killer", killer.getName(),
-                    "victim", victim.getName(),
-                    "distance", distance,
-                    "weapon", weapon)));
             plugin.cosmetics().playKillEffect(killer, victim.getLocation());
         } else {
-            String template = plugin.cosmetics().deathMessage(victim);
-            if (template == null) {
-                template = plugin.messages().deathMessage();
+            String cosmetic = plugin.cosmetics().deathMessage(victim);
+            if (cosmetic != null) {
+                event.deathMessage(Msg.mini(Msg.replace(cosmetic, "victim", victim.getName())));
+            } else {
+                deathBroadcast(event, "msg.death.default", null, "victim", victim.getName());
             }
-            event.deathMessage(Msg.mini(Msg.replace(template, "victim", victim.getName())));
         }
 
         Profile victimProfile = plugin.profiles().get(victim);
@@ -250,14 +252,12 @@ public final class GameService {
             if (plugin.settings().killGoldenApples() > 0) {
                 giveOrDrop(killer, new ItemStack(Material.GOLDEN_APPLE, plugin.settings().killGoldenApples()));
             }
-            Msg.info(killer, plugin.settings().prefix(),
-                    "<green>+%coins% 硬币</green> <dark_gray>·</dark_gray> <aqua>+%exp% 经验</aqua>",
+            Msg.info(killer, plugin.settings().prefix(), plugin.messages().text(killer, "game.coins-gain",
                     "coins", String.valueOf(killCoins),
-                    "exp", String.valueOf(killExp));
+                    "exp", String.valueOf(killExp)));
             if (farmFactor < 0.999D) {
-                Msg.info(killer, plugin.settings().prefix(),
-                        "<gray>重复击杀同一玩家，本次收益按</gray> <yellow>%percent%%</yellow> <gray>结算</gray>",
-                        "percent", String.valueOf(Math.round(farmFactor * 100)));
+                Msg.info(killer, plugin.settings().prefix(), plugin.messages().text(killer, "game.farm-reduced",
+                        "percent", String.valueOf(Math.round(farmFactor * 100))));
             }
             announceLevelUp(killer, before, plugin.profiles().levelOf(killerProfile.getExperience()));
 
@@ -269,7 +269,7 @@ public final class GameService {
                 killerProfile.addCoins(paidBounty);
                 plugin.profiles().saveAsync(killerProfile);
                 plugin.settlement().recordCoins(killer, paidBounty);
-                broadcast(plugin.settings().bountyAnnounceClaim(),
+                plugin.messages().broadcast("bounty.announce.claim",
                         "killer", killer.getName(),
                         "victim", victim.getName(),
                         "amount", String.valueOf(paidBounty));
@@ -280,7 +280,7 @@ public final class GameService {
             if (farmFactor >= 0.999D) {
                 long added = plugin.bounty().onKill(killer);
                 if (added > 0L) {
-                    broadcast(plugin.settings().bountyAnnounceNew(),
+                    plugin.messages().broadcast("bounty.announce.new",
                             "player", killer.getName(),
                             "streak", String.valueOf(plugin.bounty().streak(killer.getUniqueId())),
                             "bounty", String.valueOf(plugin.bounty().bounty(killer.getUniqueId())));
@@ -298,7 +298,7 @@ public final class GameService {
             } else if (plugin.messages().streakEnabled()
                     && streak > 1
                     && streak % plugin.messages().streakEvery() == 0) {
-                broadcast(plugin.messages().streakMessage(),
+                plugin.messages().broadcast("msg.streak.legacy",
                         "player", killer.getName(),
                         "streak", String.valueOf(streak));
             }
@@ -323,10 +323,9 @@ public final class GameService {
             plugin.profiles().saveAsync(profile);
             plugin.settlement().recordCoins(assistant, assistCoins);
 
-            Msg.info(assistant, plugin.settings().prefix(),
-                    "<gray>助杀</gray> <green>+%coins% 硬币</green> <dark_gray>·</dark_gray> <aqua>+%exp% 经验</aqua>",
+            Msg.info(assistant, plugin.settings().prefix(), plugin.messages().text(assistant, "game.assist-gain",
                     "coins", String.valueOf(assistCoins),
-                    "exp", String.valueOf(assistExp));
+                    "exp", String.valueOf(assistExp)));
             announceLevelUp(assistant, before, plugin.profiles().levelOf(profile.getExperience()));
         }
 
@@ -345,8 +344,8 @@ public final class GameService {
             return; // 重生后会进观战，不再排自动再进场
         }
         if (plugin.autoRespawn().schedule(victim)) {
-            Msg.info(victim, plugin.settings().prefix(), plugin.messages().respawnAutoScheduled(),
-                    "seconds", String.valueOf(plugin.settings().respawnAutoDelaySeconds()));
+            Msg.info(victim, plugin.settings().prefix(), plugin.messages().text(victim, "respawn.auto-scheduled",
+                    "seconds", String.valueOf(plugin.settings().respawnAutoDelaySeconds())));
         }
     }
 
@@ -374,21 +373,35 @@ public final class GameService {
         plugin.settlement().clear(id);
     }
 
-    private void broadcast(String mini, String... placeholders) {
-        var component = Msg.mini(plugin.settings().prefix() + Msg.replace(mini, placeholders));
-        Bukkit.getConsoleSender().sendMessage(component);
-        for (Player player : Bukkit.getOnlinePlayers()) {
-            player.sendMessage(component);
+    /**
+     * 死亡播报：Bukkit 的 {@code deathMessage} 只有一份 Component，做不到按人切语言，
+     * 所以清掉原生那条，**按每个观看者自己的语言**各发一条；控制台补一条默认语言的。
+     *
+     * <p>武器分类（近战/弓箭/药水）本身也要按观看者语言取词，所以它在循环里替换。</p>
+     */
+    private void deathBroadcast(PlayerDeathEvent event, String key, String weaponKey, String... placeholders) {
+        event.deathMessage(null);
+        for (Player viewer : Bukkit.getOnlinePlayers()) {
+            viewer.sendMessage(Msg.mini(deathLine(key, plugin.messages().code(viewer), weaponKey, placeholders)));
         }
+        Bukkit.getConsoleSender().sendMessage(Msg.mini(deathLine(key,
+                plugin.messages().catalog().defaultCode(), weaponKey, placeholders)));
+    }
+
+    private String deathLine(String key, String lang, String weaponKey, String... placeholders) {
+        String text = plugin.messages().textFor(lang, key, placeholders);
+        if (weaponKey != null) {
+            text = Msg.replace(text, "weapon", plugin.messages().textFor(lang, weaponKey));
+        }
+        return text;
     }
 
     private void announceLevelUp(Player player, int before, int after) {
         if (after <= before) {
             return;
         }
-        Msg.info(player, plugin.settings().prefix(),
-                "<gradient:#f6d365:#fda085><bold>等级提升</bold></gradient> <white>Lv.%before%</white> <dark_gray>→</dark_gray> <white>Lv.%after%</white>",
-                "before", String.valueOf(before), "after", String.valueOf(after));
+        Msg.info(player, plugin.settings().prefix(), plugin.messages().text(player, "game.level-up",
+                "before", String.valueOf(before), "after", String.valueOf(after)));
     }
 
     private void giveOrDrop(Player player, ItemStack stack) {

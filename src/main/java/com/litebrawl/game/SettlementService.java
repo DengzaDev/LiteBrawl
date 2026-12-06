@@ -27,10 +27,11 @@ public final class SettlementService {
 
     private final LiteBrawlPlugin plugin;
     private final RoundStatsBook book = new RoundStatsBook();
-    private final SettlementGui gui = new SettlementGui();
+    private final SettlementGui gui;
 
     public SettlementService(LiteBrawlPlugin plugin) {
         this.plugin = plugin;
+        this.gui = new SettlementGui(plugin);
     }
 
     public SettlementGui gui() {
@@ -118,20 +119,21 @@ public final class SettlementService {
             return;
         }
         long now = System.currentTimeMillis();
-        List<String> lines = render(stats, killer, now);
-        Msg.info(victim, plugin.settings().prefix(), plugin.messages().settlementTitle());
+        String title = plugin.messages().text(victim, "settlement.title");
+        List<String> lines = render(victim, stats, killer, now);
+        Msg.info(victim, plugin.settings().prefix(), title);
         for (String line : lines) {
             victim.sendMessage(Msg.mini(line));
         }
         if ("GUI".equals(mode)) {
             // 死亡瞬间玩家还躺在死亡界面上，箱子要等重生后再开，否则会被服务端关掉
             Bukkit.getScheduler().runTaskLater(plugin,
-                    () -> gui.open(victim, plugin.messages().settlementTitle(), lines), 20L);
+                    () -> gui.open(victim, title, lines), 20L);
         }
     }
 
-    /** 渲染好的正文行（聊天与 GUI 共用，保证两处数字一致）。 */
-    public List<String> render(RoundStats stats, Player killer, long nowMillis) {
+    /** 渲染好的正文行（聊天与 GUI 共用，保证两处数字一致）；按该玩家语言渲染。 */
+    public List<String> render(Player victim, RoundStats stats, Player killer, long nowMillis) {
         String[] placeholders = {
                 "dealt", formatDamage(stats.damageDealt()),
                 "taken", formatDamage(stats.damageTaken()),
@@ -143,11 +145,7 @@ public final class SettlementService {
                 "spent", String.valueOf(stats.coinsSpent()),
                 "killer", killer == null ? "-" : killer.getName(),
         };
-        List<String> out = new ArrayList<>();
-        for (String line : plugin.messages().settlementLines()) {
-            out.add(Msg.replace(line, placeholders));
-        }
-        return out;
+        return plugin.messages().lines(victim, "settlement.lines", placeholders);
     }
 
     public static String formatDamage(double value) {

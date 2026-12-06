@@ -385,7 +385,7 @@ public final class NpcService implements Listener {
         stand.setInvulnerable(true);
         stand.setSilent(true);
         stand.setPersistent(false);
-        stand.customName(Msg.mini("<gold>" + npc.name + "</gold>"));
+        stand.customName(Msg.mini("<gold>" + displayName(npc) + "</gold>"));
         stand.setCustomNameVisible(true);
         stand.addScoreboardTag(TAG_PREFIX + npc.id);
         stand.getEquipment().setHelmet(head(npc.skin));
@@ -462,9 +462,26 @@ public final class NpcService implements Listener {
     }
 
     private void tellNameTagRefused(Player player) {
-        Msg.info(player, plugin.settings().prefix(),
-                "<red>NPC 的名字不能用命名牌改</red> <dark_gray>·</dark_gray> "
-                        + "<gray>请用</gray> <white>/lb npc name <名字></white>");
+        plugin.messages().send(player, "npc.rename-blocked");
+    }
+
+    /**
+     * NPC 头顶显示的名字。
+     *
+     * <p>NPC 名按**服务器默认语言**（config.yml 的 language.default）显示，不随玩家切：
+     * 它是一个实体，按人切要每个玩家各生成一份实体。这里优先用语言文件
+     * {@code npc.name.<类型>}；只有服主用 {@code /lb npc name} 显式改过名字时才用改过的
+     * ——判断依据是「存的名字既不等于旧的固定文案、也不等于当前语言的文案」，
+     * 所以升级前建好的 NPC 会自动跟随语言，不需要重建。</p>
+     */
+    private String displayName(Npc npc) {
+        String localized = plugin.messages().server("npc.name." + npc.type.id());
+        String stored = npc.name;
+        if (stored == null || stored.isBlank()) {
+            return localized;
+        }
+        boolean customized = !stored.equals(npc.type.label()) && !stored.equals(localized);
+        return customized ? stored : localized;
     }
 
     /**
@@ -484,10 +501,10 @@ public final class NpcService implements Listener {
                         || !stand.getScoreboardTags().contains(TAG_PREFIX + npc.id)) {
                     continue;
                 }
-                String expected = Msg.plain(Msg.mini("<gold>" + npc.name + "</gold>"));
+                String expected = Msg.plain(Msg.mini("<gold>" + displayName(npc) + "</gold>"));
                 String actual = stand.getCustomName() == null ? "" : stand.getCustomName();
                 if (!expected.equals(actual)) {
-                    stand.customName(Msg.mini("<gold>" + npc.name + "</gold>"));
+                    stand.customName(Msg.mini("<gold>" + displayName(npc) + "</gold>"));
                     stand.setCustomNameVisible(true);
                 }
             }

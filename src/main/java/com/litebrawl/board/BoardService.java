@@ -393,9 +393,10 @@ public final class BoardService implements Listener {
         List<Profile> top = plugin.profiles().topPeriod(type.period(), type.column(),
                 plugin.settings().boardMaxLines());
 
-        Component result = Msg.mini(Msg.replace(plugin.settings().boardTitle(), "board", label));
+        // 全息榜是实体：固定用服务器默认语言，不按玩家切（玩家级别的语言在聊天里）
+        Component result = Msg.mini(Msg.replace(plugin.messages().server("board.holo.title"), "board", label));
         if (top.isEmpty()) {
-            return result.append(Component.newline()).append(Msg.mini(plugin.settings().boardEmpty()));
+            return result.append(Component.newline()).append(Msg.mini(plugin.messages().server("board.holo.empty")));
         }
         int rank = 1;
         for (Profile profile : top) {
@@ -405,7 +406,7 @@ public final class BoardService implements Listener {
                 case "deaths" -> String.valueOf(profile.getDeaths());
                 default -> String.valueOf(profile.getKills());
             };
-            String line = Msg.replace(plugin.settings().boardLine(),
+            String line = Msg.replace(plugin.messages().server("board.holo.line"),
                     "rank", String.valueOf(rank++),
                     "player", profile.getName(),
                     "value", value);
@@ -413,7 +414,7 @@ public final class BoardService implements Listener {
         }
         if (type.cycle().size() > 1) {
             result = result.append(Component.newline())
-                    .append(Msg.mini("<dark_gray>左键 / 右键切换时间维度</dark_gray>"));
+                    .append(Msg.mini(plugin.messages().server("board.holo.hint")));
         }
         return result;
     }
@@ -425,6 +426,10 @@ public final class BoardService implements Listener {
             if (configured != null && !configured.isBlank()) {
                 return configured;
             }
+        }
+        // 语言文件优先；缺键时退回内置文案（家族名 + 时间维度）
+        if (plugin.messages().catalog().hasOwn(plugin.messages().catalog().defaultCode(), type.labelKey())) {
+            return plugin.messages().server(type.labelKey());
         }
         Period period = type.period();
         return period == Period.ALL ? type.defaultLabel()

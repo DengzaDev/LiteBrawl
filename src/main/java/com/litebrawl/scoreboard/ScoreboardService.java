@@ -166,7 +166,7 @@ public final class ScoreboardService {
         Objective objective;
         try {
             objective = scoreboard.registerNewObjective(OBJECTIVE_NAME, Criteria.DUMMY,
-                    LEGACY.serialize(Msg.mini(plugin.settings().sidebarTitle())));
+                    LEGACY.serialize(Msg.mini(plugin.messages().text(player, "sidebar.title"))));
         } catch (IllegalArgumentException ex) {
             plugin.getLogger().warning("创建记分板失败: " + ex.getMessage());
             return null;
@@ -176,8 +176,9 @@ public final class ScoreboardService {
     }
 
     private void apply(Player player, Session session) {
-        List<String> template = new ArrayList<>(plugin.settings().sidebarLines());
-        template.addAll(plugin.settings().sidebarFooter());
+        // 每个玩家读自己语言的那一套行（行数不同就重建，配置里删行也不用重启）
+        List<String> template = new ArrayList<>(plugin.messages().lines(player, "sidebar.lines"));
+        template.addAll(plugin.messages().lines(player, "sidebar.footer"));
         if (template.size() > MAX_LINES) {
             template = new ArrayList<>(template.subList(0, MAX_LINES));
         }
@@ -242,7 +243,9 @@ public final class ScoreboardService {
 
         String text = Msg.replace(template,
                 "player", player.getName(),
-                "status", playing ? plugin.settings().sidebarStatusPlaying() : plugin.settings().sidebarStatusIdle(),
+                "status", playing
+                        ? plugin.messages().text(player, "sidebar.status.playing")
+                        : plugin.messages().text(player, "sidebar.status.idle"),
                 "level", String.valueOf(level),
                 "exp", String.valueOf(profile.getExperience()),
                 "coins", String.valueOf(profile.getCoins()),

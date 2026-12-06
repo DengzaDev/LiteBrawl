@@ -1,28 +1,50 @@
 package com.litebrawl.chat;
 
 import com.litebrawl.LiteBrawlPlugin;
+import com.litebrawl.util.Msg;
+import org.bukkit.Bukkit;
 import org.bukkit.Material;
+import org.bukkit.command.CommandSender;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.configuration.file.YamlConfiguration;
+import org.bukkit.entity.Player;
 
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
-import java.nio.charset.StandardCharsets;
 import java.io.Reader;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 
 /**
- * 播报文案（messages.yml）。
+ * 面向玩家的文本出口 —— 全插件只有这里读语言文件。
  *
- * <p>击杀 / 死亡 / 连杀 / 武器名的文案单独放一个文件，改完 /litebrawl reload 就生效，
- * 不需要碰主配置。</p>
+ * <p><b>为什么从这里出</b>：原来文案分散在各处的 MiniMessage 字面量里，播报类文案单独放在
+ * {@code messages.yml}。现在语言文件（{@code lang/<code>.yml}）是唯一的文案来源，
+ * 这个类负责三件事：挑语言（按玩家 / 按服务器默认）、走回退链、替换 {@code %占位符%}。
+ * 业务代码不再拼字符串，只给键和占位符。</p>
+ *
+ * <p><b>两级语言</b>：</p>
+ * <ul>
+ *   <li>{@code text(to, ...)} / {@code send(to, ...)} / {@code broadcast(...)}：按**收件人**
+ *       自己的语言。全服广播用它，每个玩家看到的都是自己那门语言。</li>
+ *   <li>{@code server(...)}：固定用 {@code language.default}。全息排行榜、NPC 名称用它
+ *       —— 它们是一份实体，不按玩家切。</li>
+ * </ul>
+ *
+ * <p><b>回退顺序</b>：玩家语言 → 服务器默认语言 → 插件内置 zh_CN → 键名。
+ * 语言文件缺失、键缺失、YAML 写坏都不会抛异常，也不会让玩家看到空白。</p>
  */
 public final class MessageService {
 
     private final LiteBrawlPlugin plugin;
     private final File file;
-    private FileConfiguration config;
+    /** messages.yml 现在只剩行为参数（开关 / 阈值 / 音效），文案已经搬到语言文件。 */
+    private FileConfiguration behavior;
 
     public MessageService(LiteBrawlPlugin plugin) {
         this.plugin = plugin;
@@ -30,166 +52,220 @@ public final class MessageService {
         load();
     }
 
+    /** 重读 messages.yml 的行为参数；语言文件由 {@link LanguageService#load()} 负责。 */
     public void load() {
         if (!file.exists()) {
             plugin.saveResource("messages.yml", false);
         }
-        config = YamlConfiguration.loadConfiguration(file);
-        mergeDefaults();
-    }
-
-    /** 版本升级时补上新增的默认键，不覆盖用户已有的值。 */
-    private void mergeDefaults() {
+        behavior = YamlConfiguration.loadConfiguration(file);
         try (InputStream in = plugin.getResource("messages.yml")) {
             if (in == null) {
                 return;
             }
             try (Reader reader = new InputStreamReader(in, StandardCharsets.UTF_8)) {
                 YamlConfiguration defaults = YamlConfiguration.loadConfiguration(reader);
-                config.setDefaults(defaults);
-                config.options().copyDefaults(true);
+                behavior.setDefaults(defaults);
+                behavior.options().copyDefaults(true);
             }
         } catch (IOException ex) {
             plugin.getLogger().warning("读取 messages.yml 默认值失败: " + ex.getMessage());
         }
     }
 
-    public String killMessage() {
-        return config.getString("kill.default", "<white>%killer%</white> <gray>击杀</gray> <white>%victim%</white>");
+    // ---------------- 语言与取词 ----------------
+
+    public LangCatalog catalog() {
+        return plugin.languages().catalog();
     }
 
-    public String deathMessage() {
-        return config.getString("death.default", "<gray>%victim% 阵亡了</gray>");
+    /** 收件人使用的语言代码。 */
+    public String code(CommandSender to) {
+        return plugin.languages().code(to);
     }
 
-    public boolean streakEnabled() {
-        return config.getBoolean("streak.enabled", true);
+    /** 按收件人语言取一条文本（MiniMessage，占位符已替换）。 */
+    public String text(CommandSender to, String key, String... placeholders) {
+        return Msg.replace(catalog().text(code(to), key), placeholders);
     }
 
-    public int streakEvery() {
-        return Math.max(1, config.getInt("streak.every", 5));
+    /** 按指定语言取文本（跨语言渲染时用，比如把 A 的动作播给 B 看）。 */
+    public String textFor(String langCode, String key, String... placeholders) {
+        return Msg.replace(catalog().text(langCode, key), placeholders);
     }
 
-    public String streakMessage() {
-        return config.getString("streak.message",
-                "<gold>%player%</gold> <gray>已经连杀</gray> <red>%streak%</red> <gray>人！</gray>");
+    /** 服务器默认语言——全息排行榜与 NPC 名称专用。 */
+    public String server(String key, String... placeholders) {
+        return Msg.replace(catalog().text(catalog().defaultCode(), key), placeholders);
     }
 
-    // ---------------- 连杀阶梯 / 多杀（S1） ----------------
+    /** 取列表（结算面板、物品 lore 等）；同样按收件人语言并替换占位符。 */
+    public List<String> lines(CommandSender to, String key, String... placeholders) {
+        List<String> lines = catalog().lines(code(to), key);
+        List<String> out = new ArrayList<>(lines.size());
+        for (String line : lines) {
+            out.add(Msg.replace(line, placeholders));
+        }
+        return out;
+    }
+
+    /** 服务器默认语言下的列表——全息榜用。 */
+    public List<String> serverLines(String key, String... placeholders) {
+        List<String> lines = catalog().lines(catalog().defaultCode(), key);
+        List<String> out = new ArrayList<>(lines.size());
+        for (String line : lines) {
+            out.add(Msg.replace(line, placeholders));
+        }
+        return out;
+    }
+
+    // ---------------- 发送 ----------------
+
+    /** 带插件前缀发给一个人。 */
+    public void send(CommandSender to, String key, String... placeholders) {
+        if (to == null) {
+            return;
+        }
+        Msg.send(to, prefix(to) + text(to, key, placeholders));
+    }
+
+    /** 不带前缀发给一个人。 */
+    public void sendRaw(CommandSender to, String key, String... placeholders) {
+        if (to == null) {
+            return;
+        }
+        Msg.send(to, text(to, key, placeholders));
+    }
+
+    /** 逐行发一组文本（面板、列表）。 */
+    public void sendLines(CommandSender to, String key, String... placeholders) {
+        if (to == null) {
+            return;
+        }
+        for (String line : lines(to, key, placeholders)) {
+            Msg.send(to, line);
+        }
+    }
 
     /**
-     * 某一杀数对应的阶梯文案；没配这一级就返回 null（= 这一杀不播报）。
+     * 全服广播：**每个在线玩家用自己的语言**各渲染一遍，控制台用服务器默认语言。
      *
-     * <p>阶梯本身写在 messages.yml 的 {@code killstreak.tiers.<杀数>} 下，
-     * 加一级只需要加一个键，不用改代码。</p>
+     * <p>这是玩家已经定下的策略：开局 / 胜负 / 连杀这类全服通告按人本地化；
+     * 全息榜与 NPC 名不在这里，它们走 {@link #server(String, String...)}。</p>
      */
-    public String killstreakTierText(int streak) {
-        return config.getString("killstreak.tiers." + streak);
-    }
-
-    /** 这一杀数是否配了阶梯文案。 */
-    public boolean hasKillstreakTier(int streak) {
-        return killstreakTierText(streak) != null;
-    }
-
-    /** 达到多少杀开始全服广播；低于它只发给击杀者本人（0 = 全部全服）。 */
-    public int killstreakBroadcastFrom() {
-        return Math.max(0, config.getInt("killstreak.broadcast-from", 5));
-    }
-
-    /** 达到多少杀开始给击杀者发 Title；0 = 关闭 Title。 */
-    public int killstreakTitleFrom() {
-        return Math.max(0, config.getInt("killstreak.title-from", 10));
-    }
-
-    public String killstreakTitle() {
-        return config.getString("killstreak.title", "<red><bold>%streak% 连杀</bold></red>");
-    }
-
-    public String killstreakSubtitle() {
-        return config.getString("killstreak.subtitle", "<gray>%player%</gray>");
-    }
-
-    /** 音效 key（如 entity.player.levelup）；空串 = 不播放。 */
-    public String killstreakSound() {
-        return config.getString("killstreak.sound", "entity.player.levelup");
-    }
-
-    /** 多杀窗口里第 chain 次击杀的标签（双杀 / 三杀 / 四杀）；没配返回 null。 */
-    public String multikillLabel(int chain) {
-        return config.getString("multikill.tiers." + chain);
-    }
-
-    public String multikillMessage() {
-        return config.getString("multikill.message",
-                "<gold>%player%</gold> <gray>完成</gray> <red>%tier%</red> <dark_gray>·</dark_gray> <white>%streak% 连杀</white>");
-    }
-
-    /** 多杀从第几杀开始全服广播（默认 3：双杀只给自己看，避免混战刷屏）。 */
-    public int multikillBroadcastFrom() {
-        return Math.max(0, config.getInt("multikill.broadcast-from", 3));
-    }
-
-    public String multikillSound() {
-        return config.getString("multikill.sound", "entity.player.attack.crit");
-    }
-
-    // ---------------- 死亡结算（M2） ----------------
-
-    /** 结算正文：每行一条，占位符见 messages.yml 的注释。 */
-    public java.util.List<String> settlementLines() {
-        java.util.List<String> lines = config.getStringList("settlement.lines");
-        if (lines == null || lines.isEmpty()) {
-            return java.util.List.of(
-                    "<gray>造成伤害 <white>%dealt%</white> <dark_gray>·</dark_gray> <gray>受到伤害 <white>%taken%</white>",
-                    "<gray>击杀 <white>%kills%</white> <dark_gray>·</dark_gray> <gray>命中 <white>%hits%</white> <dark_gray>·</dark_gray> <gray>最长连击 <white>%combo%</white>",
-                    "<gray>存活 <white>%survived%</white> <dark_gray>·</dark_gray> <gray>硬币 <green>+%earned%</green> <red>-%spent%</red>");
+    public void broadcast(String key, String... placeholders) {
+        Map<String, String> langs = new LinkedHashMap<>();
+        for (Player player : Bukkit.getOnlinePlayers()) {
+            langs.put(player.getName(), code(player));
         }
-        return java.util.List.copyOf(lines);
-    }
-
-    public String settlementTitle() {
-        return config.getString("settlement.title", "<dark_gray>—— 本局结算 ——</dark_gray>");
-    }
-
-    // ---------------- 自动再进场 / 观战 ----------------
-
-    public String respawnAutoScheduled() {
-        return config.getString("respawn.auto-scheduled",
-                "<gray>%seconds% 秒后自动再进场</gray> <dark_gray>·</dark_gray> <gray>输入 </gray><white>/spawn</white><gray> 回大厅可取消</gray>");
-    }
-
-    public String spectateEnteredFollow() {
-        return config.getString("spectate.entered-follow",
-                "<gray>正在观战 <white>%killer%</white> <dark_gray>·</dark_gray> <gray>输入 </gray><white>/spawn</white><gray> 返回大厅</gray>");
-    }
-
-    public String spectateEnteredFree() {
-        return config.getString("spectate.entered-free",
-                "<gray>自由观战进行中</gray> <dark_gray>·</dark_gray> <gray>输入 </gray><white>/spawn</white><gray> 返回大厅</gray>");
-    }
-
-    public String spectateTimeout() {
-        return config.getString("spectate.timeout", "<gray>观战时间结束，已回到大厅。</gray>");
-    }
-
-    public String weaponName(Material material) {        if (material == null) {
-            return config.getString("weapon.other", "空手");
+        Map<String, String> rendered = renderPerRecipient(catalog(), langs, key, placeholders);
+        for (Player player : Bukkit.getOnlinePlayers()) {
+            String body = rendered.get(player.getName());
+            if (body != null) {
+                Msg.send(player, prefix(player) + body);
+            }
         }
-        String name = material.name();
-        if (name.endsWith("_SWORD") || name.equals("TRIDENT") || name.endsWith("_AXE")) {
-            return config.getString("weapon.melee", "近战");
+        Bukkit.getConsoleSender().sendMessage(
+                Msg.mini(prefix(null) + textFor(catalog().defaultCode(), key, placeholders)));
+    }
+
+    /**
+     * 广播渲染的纯函数部分（便于单元测试）：给定「玩家名 → 语言代码」，返回
+     * 「玩家名 → 已替换占位符的文本」。
+     *
+     * <p>生产代码里收件人来自 {@code Bukkit.getOnlinePlayers()}；测试里直接给两个不同语言的
+     * 收件人，断言他们拿到的是各自语言的那一条。</p>
+     */
+    public static Map<String, String> renderPerRecipient(LangCatalog catalog,
+                                                         Map<String, String> recipientLanguages,
+                                                         String key, String... placeholders) {
+        Map<String, String> out = new LinkedHashMap<>();
+        if (catalog == null) {
+            return out;
         }
-        if (name.equals("BOW") || name.equals("CROSSBOW")) {
-            return config.getString("weapon.bow", "弓箭");
+        for (Map.Entry<String, String> entry : recipientLanguages.entrySet()) {
+            out.put(entry.getKey(),
+                    Msg.replace(catalog.text(entry.getValue(), key), placeholders));
         }
-        if (name.endsWith("POTION") || name.endsWith("SPLASH_POTION")) {
-            return config.getString("weapon.potion", "药水");
+        return out;
+    }
+
+    /** 附在每条提示前面的插件前缀；语言文件里配了 {@code prefix} 就用它。 */
+    public String prefix(CommandSender to) {
+        String localized = catalog().text(code(to), "prefix");
+        if (localized == null || localized.isBlank() || "prefix".equals(localized)) {
+            return plugin.settings().prefix();
         }
-        return config.getString("weapon.other", "空手");
+        return localized;
     }
 
     public File file() {
         return file;
+    }
+
+    // ---------------- 播报行为参数（messages.yml，与语言无关） ----------------
+
+    public boolean streakEnabled() {
+        return behavior.getBoolean("streak.enabled", true);
+    }
+
+    public int streakEvery() {
+        return Math.max(1, behavior.getInt("streak.every", 5));
+    }
+
+    /** 达到多少杀开始全服广播；低于它只发给击杀者本人（0 = 全部全服）。 */
+    public int killstreakBroadcastFrom() {
+        return Math.max(0, behavior.getInt("killstreak.broadcast-from", 5));
+    }
+
+    /** 达到多少杀开始给击杀者发 Title；0 = 关闭 Title。 */
+    public int killstreakTitleFrom() {
+        return Math.max(0, behavior.getInt("killstreak.title-from", 10));
+    }
+
+    /** 音效 key（如 entity.player.levelup）；空串 = 不播放。 */
+    public String killstreakSound() {
+        return behavior.getString("killstreak.sound", "entity.player.levelup");
+    }
+
+    /** 多杀从第几杀开始全服广播（默认 3：双杀只给自己看，避免混战刷屏）。 */
+    public int multikillBroadcastFrom() {
+        return Math.max(0, behavior.getInt("multikill.broadcast-from", 3));
+    }
+
+    public String multikillSound() {
+        return behavior.getString("multikill.sound", "entity.player.attack.crit");
+    }
+
+    /** 这一杀数是否配了阶梯文案（按服务器默认语言判断，因为阶梯是对全服播的）。 */
+    public boolean hasKillstreakTier(int streak) {
+        return catalog().hasOwn(catalog().defaultCode(), "msg.killstreak.tier." + streak);
+    }
+
+    /** 多杀标签（双杀/三杀…）是否配了（同样按服务器默认语言判断）。 */
+    public boolean hasMultikillLabel(int chain) {
+        return catalog().hasOwn(catalog().defaultCode(), "msg.multikill.tier." + chain);
+    }
+
+    /** 材料 → 武器分类的语言键；击杀播报里按收件人语言再取一次词。 */
+    public String weaponKey(Material material) {
+        if (material == null) {
+            return "weapon.other";
+        }
+        String name = material.name();
+        if (name.endsWith("_SWORD") || name.equals("TRIDENT") || name.endsWith("_AXE")) {
+            return "weapon.melee";
+        }
+        if (name.equals("BOW") || name.equals("CROSSBOW")) {
+            return "weapon.bow";
+        }
+        if (name.endsWith("POTION") || name.endsWith("SPLASH_POTION")) {
+            return "weapon.potion";
+        }
+        return "weapon.other";
+    }
+
+    /** 武器名（服务器默认语言）；需要按玩家语言时用 {@link #weaponKey(Material)}。 */
+    public String weaponName(Material material) {
+        return server(weaponKey(material));
     }
 }

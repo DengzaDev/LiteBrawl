@@ -39,6 +39,12 @@ public enum BoardType {
         return id;
     }
 
+    /** 语言文件里的键（{@code board.type.<id>}）；全息榜与命令提示都按这个取词。 */
+    public String labelKey() {
+        return "board.type." + id;
+    }
+
+    /** 内置兜底文案；只有语言文件里缺这个键时才会用到。 */
     public String defaultLabel() {
         return defaultLabel;
     }

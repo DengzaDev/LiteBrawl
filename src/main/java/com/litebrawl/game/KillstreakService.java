@@ -81,50 +81,70 @@ public final class KillstreakService {
     }
 
     private void announceTier(Player killer, int streak) {
-        String template = plugin.messages().killstreakTierText(streak);
-        if (template == null) {
+        if (!plugin.messages().hasKillstreakTier(streak)) {
             return;
         }
-        Component line = Msg.mini(plugin.settings().prefix() + Msg.replace(template,
-                "player", killer.getName(),
-                "streak", String.valueOf(streak)));
-        send(line, killer, streak >= plugin.messages().killstreakBroadcastFrom());
+        String key = "msg.killstreak.tier." + streak;
+        boolean global = streak >= plugin.messages().killstreakBroadcastFrom();
+        if (global) {
+            // 全服通告：每个玩家看自己语言的那一条
+            plugin.messages().broadcast(key,
+                    "player", killer.getName(),
+                    "streak", String.valueOf(streak));
+        } else {
+            Msg.info(killer, plugin.settings().prefix(), plugin.messages().text(killer, key,
+                    "player", killer.getName(),
+                    "streak", String.valueOf(streak)));
+        }
 
         int titleFrom = plugin.messages().killstreakTitleFrom();
         if (titleFrom > 0 && streak >= titleFrom) {
-            showTitle(killer, plugin.messages().killstreakTitle(), plugin.messages().killstreakSubtitle(), streak);
+            showTitle(killer, streak);
         }
         SoundFx.play(killer, plugin.messages().killstreakSound());
     }
 
     private void announceMultiKill(Player killer, int chain, int streak) {
-        String label = plugin.messages().multikillLabel(chain);
-        if (label == null) {
+        if (!plugin.messages().hasMultikillLabel(chain)) {
             return;
         }
-        Component line = Msg.mini(plugin.settings().prefix() + Msg.replace(plugin.messages().multikillMessage(),
-                "player", killer.getName(),
-                "streak", String.valueOf(streak),
-                "chain", String.valueOf(chain),
-                "tier", label));
-        send(line, killer, chain >= plugin.messages().multikillBroadcastFrom());
+        boolean global = chain >= plugin.messages().multikillBroadcastFrom();
+        if (global) {
+            // %tier%（双杀/三杀/Double Kill）本身也要按收件人语言取，所以这里自己分发，
+            // 而不是把 tier 先渲染成一种语言再广播
+            for (Player viewer : Bukkit.getOnlinePlayers()) {
+                viewer.sendMessage(line(viewer, chain, killer.getName(), streak));
+            }
+            Bukkit.getConsoleSender().sendMessage(
+                    line(null, chain, killer.getName(), streak));
+        } else {
+            killer.sendMessage(line(killer, chain, killer.getName(), streak));
+        }
         SoundFx.play(killer, plugin.messages().multikillSound());
     }
 
-    private void send(Component line, Player killer, boolean global) {
-        if (global) {
-            Bukkit.getConsoleSender().sendMessage(line);
-            for (Player player : Bukkit.getOnlinePlayers()) {
-                player.sendMessage(line);
-            }
-            return;
-        }
-        killer.sendMessage(line);
+    /** 给某个收件人渲染多杀那一行（viewer 为 null = 控制台，用服务器默认语言）。 */
+    private Component line(Player viewer, int chain, String playerName, int streak) {
+        String lang = viewer == null
+                ? plugin.messages().catalog().defaultCode()
+                : plugin.messages().code(viewer);
+        String prefix = viewer == null
+                ? plugin.messages().prefix(null)
+                : plugin.messages().prefix(viewer);
+        String tier = plugin.messages().textFor(lang, "msg.multikill.tier." + chain);
+        return Msg.mini(prefix + plugin.messages().textFor(lang, "msg.multikill.message",
+                "player", playerName,
+                "streak", String.valueOf(streak),
+                "chain", String.valueOf(chain),
+                "tier", tier));
     }
 
-    private void showTitle(Player player, String titleTemplate, String subtitleTemplate, int streak) {
-        String title = Msg.replace(titleTemplate, "player", player.getName(), "streak", String.valueOf(streak));
-        String subtitle = Msg.replace(subtitleTemplate, "player", player.getName(), "streak", String.valueOf(streak));
+    private void showTitle(Player player, int streak) {
+        String lang = plugin.messages().code(player);
+        String title = plugin.messages().textFor(lang, "msg.killstreak.title",
+                "player", player.getName(), "streak", String.valueOf(streak));
+        String subtitle = plugin.messages().textFor(lang, "msg.killstreak.subtitle",
+                "player", player.getName(), "streak", String.valueOf(streak));
         try {
             player.showTitle(Title.title(Msg.mini(title), Msg.mini(subtitle),
                     Title.Times.times(Duration.ofMillis(200), Duration.ofMillis(1200), Duration.ofMillis(400))));

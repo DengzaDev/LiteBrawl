@@ -62,10 +62,21 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
             help(sender);
             return;
         }
-        switch (args[0].toLowerCase(Locale.ROOT)) {
+        String sub = args[0].toLowerCase(Locale.ROOT);
+        // /lb lang 是玩家命令：plugin.yml 里已经把整条命令的 permission 去掉，
+        // 管理类子命令改在这里逐个校验，否则非管理员能用 /lb reload
+        if (sub.equals("lang")) {
+            lang(sender, args);
+            return;
+        }
+        if (!sender.hasPermission("litebrawl.admin")) {
+            plugin.messages().send(sender, "error.no-permission");
+            return;
+        }
+        switch (sub) {
             case "reload" -> {
                 plugin.reload();
-                msg(sender, "<green>配置已重载。</green> <gray>(存储类型变更需要重启服务器)</gray>");
+                plugin.messages().send(sender, "cmd.admin.reloaded");
             }
             case "coins" -> economy(sender, args, true);
             case "exp" -> economy(sender, args, false);
@@ -81,21 +92,54 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
         }
     }
 
+    /**
+     * {@code /lb lang}：查看当前语言、列出可用语言、切换并持久化。
+     *
+     * <p>三种用法：</p>
+     * <ul>
+     *   <li>{@code /lb lang}：当前语言 + 服务器默认 + 用法</li>
+     *   <li>{@code /lb lang list}：可用语言列表（代码 + 展示名）</li>
+     *   <li>{@code /lb lang <代码>}：切换；代码可以是 zh_CN / en_US、文件名
+     *       {@code en_us.yml}，或语言文件里配的别名（如 {@code en}）。</li>
+     * </ul>
+     */
+    private void lang(CommandSender sender, String[] args) {
+        com.litebrawl.chat.LanguageService languages = plugin.languages();
+
+        if (args.length >= 2 && !args[1].equalsIgnoreCase("list")) {
+            if (!(sender instanceof Player player)) {
+                plugin.messages().send(sender, "cmd.lang.console",
+                        "default", languages.defaultCode());
+                return;
+            }
+            String switched = languages.set(player, args[1]);
+            if (switched == null) {
+                plugin.messages().send(sender, "cmd.lang.unknown", "input", args[1]);
+                plugin.messages().send(sender, "cmd.lang.available",
+                        "list", String.join(", ", languages.catalog().codes()));
+                return;
+            }
+            plugin.messages().send(sender, "cmd.lang.switched",
+                    "lang", languages.describeCurrent(player));
+            return;
+        }
+
+        plugin.messages().send(sender, "cmd.lang.current",
+                "lang", languages.describeCurrent(sender),
+                "default", languages.defaultCode());
+
+        StringBuilder builder = new StringBuilder(plugin.messages().text(sender, "cmd.lang.list-header"));
+        for (String line : languages.describeFor(sender)) {
+            builder.append("<newline>").append(line);
+        }
+        String first = languages.catalog().codes().stream().findFirst().orElse(languages.defaultCode());
+        builder.append("<newline>").append(plugin.messages().text(sender, "cmd.lang.list-hint", "code", first));
+        Msg.send(sender, plugin.messages().prefix(sender) + builder);
+    }
+
     private void help(CommandSender sender) {
-        msg(sender, "<gray>—— <white>LiteBrawl</white> ——</gray>"
-                + "<newline><white>/maps create <目录名> <显示名></white> <dark_gray>创建地图</dark_gray>"
-                + "<newline><white>/maps list|select|delete</white> <dark_gray>地图列表/切换/删除</dark_gray>"
-                + "<newline><white>/map setspawn [地图id]</white> <dark_gray>把脚下设为出生点（同世界多图时指定 id）</dark_gray>"
-                + "<newline><white>/map scan [半径]</white> <dark_gray>扫描地图里已有的出生方块（默认用配置半径）</dark_gray>"
-                + "<newline><white>/map info</white> <dark_gray>当前地图信息</dark_gray>"
-                + "<newline><white>/map bar set|remove|list <榜单></white> <dark_gray>全息排行榜</dark_gray>"
-                + "<newline><white>/map next</white> <dark_gray>立即切到下一张地图</dark_gray>"
-                + "<newline><white>/litebrawl coins|exp give|take|set <玩家> <数量></white>"
-                + "<newline><white>/litebrawl reload</white> <dark_gray>重载配置</dark_gray>"
-                + "<newline><white>/litebrawl link <玩家名></white> <dark_gray>替玩家发网页面板绑定码</dark_gray>"
-                + "<newline><white>/litebrawl backup <now|list></white> <dark_gray>完整备份（配置 + 数据库）</dark_gray>"
-                + "<newline><white>/litebrawl build</white> <dark_gray>开关建造模式（默认关闭，重启重置）</dark_gray>"
-                + "<newline><white>/shop</white> <white>/stats</white> <white>/top</white> <white>/sb</white>");
+        plugin.messages().send(sender, sender.hasPermission("litebrawl.admin")
+                ? "cmd.help.admin" : "cmd.help.player");
     }
 
     private void economy(CommandSender sender, String[] args, boolean coins) {

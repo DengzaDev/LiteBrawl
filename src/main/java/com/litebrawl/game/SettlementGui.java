@@ -32,6 +32,12 @@ public final class SettlementGui implements Listener {
     private static final int PAPER_SLOT = 13;
     private static final int CLOSE_SLOT = 22;
 
+    private final LiteBrawlPlugin plugin;
+
+    public SettlementGui(LiteBrawlPlugin plugin) {
+        this.plugin = plugin;
+    }
+
     public void open(Player player, String title, List<String> lines) {
         if (player == null || !player.isOnline()) {
             return;
@@ -43,7 +49,7 @@ public final class SettlementGui implements Listener {
         ItemStack paper = new ItemStack(Material.PAPER);
         ItemMeta paperMeta = paper.getItemMeta();
         if (paperMeta != null) {
-            paperMeta.displayName(Msg.mini("<white><bold>本局数据</bold></white>"));
+            paperMeta.displayName(Msg.mini(plugin.messages().text(player, "settlement.gui.data-item")));
             paperMeta.lore(lines.stream().map(Msg::mini).toList());
             paper.setItemMeta(paperMeta);
         }
@@ -52,7 +58,7 @@ public final class SettlementGui implements Listener {
         ItemStack close = new ItemStack(Material.BARRIER);
         ItemMeta closeMeta = close.getItemMeta();
         if (closeMeta != null) {
-            closeMeta.displayName(Msg.mini("<red>关闭</red>"));
+            closeMeta.displayName(Msg.mini(plugin.messages().text(player, "settlement.gui.close")));
             close.setItemMeta(closeMeta);
         }
         inventory.setItem(CLOSE_SLOT, close);

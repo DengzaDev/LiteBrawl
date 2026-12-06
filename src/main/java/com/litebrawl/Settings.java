@@ -20,6 +20,16 @@ public final class Settings {
 
     private String prefix = "<gray>[LiteBrawl]</gray> ";
 
+    /**
+     * 服务器默认语言（{@code lang/<code>.yml} 的文件名）。
+     *
+     * <p>全息排行榜与 NPC 名称固定用它，不随玩家切换；玩家自己没选过语言时也用它兜底。</p>
+     */
+    private String languageDefault = "zh_CN";
+    /** 首次进服是否按客户端 locale 自动选语言；关掉就一律用服务器默认语言。 */
+    private boolean languageAutoDetect = true;
+
+
     private Material startMaterial = Material.NETHER_STAR;
     private int startSlot = 8;
     private String startName = "<green>开始游戏</green>";
@@ -266,6 +276,8 @@ public final class Settings {
         FileConfiguration c = plugin.getConfig();
 
         prefix = c.getString("prefix", prefix);
+        languageDefault = c.getString("language.default", languageDefault);
+        languageAutoDetect = c.getBoolean("language.auto-detect", languageAutoDetect);
 
         startMaterial = material(c, "start-item.material", Material.NETHER_STAR);
         startSlot = clamp(c.getInt("start-item.slot", 8), 0, 35);
@@ -691,6 +703,16 @@ public final class Settings {
 
     public String prefix() {
         return prefix;
+    }
+
+    /** 服务器默认语言（全息榜与 NPC 名用它；玩家没选过语言时也用它）。 */
+    public String languageDefault() {
+        return languageDefault;
+    }
+
+    /** 首次进服是否按客户端语言自动选。 */
+    public boolean languageAutoDetect() {
+        return languageAutoDetect;
     }
 
     public Material startMaterial() {

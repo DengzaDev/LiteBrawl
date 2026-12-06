@@ -43,27 +43,33 @@ public final class ChatListener implements Listener {
         Profile profile = plugin.profiles().getIfLoaded(player.getUniqueId());
         int level = profile == null ? 1 : plugin.profiles().levelOf(profile.getExperience());
 
-        String format = plugin.settings().chatFormat();
-        String levelText = Msg.replace(plugin.settings().levelFormat(), "level", String.valueOf(level));
         String effect = plugin.cosmetics().chatPrefix(player);
         String teamTag = plugin.teams().teamNameOf(player.getUniqueId());
         Component display = plugin.display().displayName(player);
 
-        // 先换成占位标记，保证整行标签成对
-        String template = format
-                .replace(MESSAGE_TOKEN, MESSAGE_MARKER)
-                .replace(DISPLAY_TOKEN, DISPLAY_MARKER);
+        // 聊天是「一个人说、很多人听」：格式按**每个观看者**自己的语言渲染。
+        // 只读判定（不写档案），因为渲染器可能跑在异步线程。
+        event.renderer((source, sourceDisplayName, message, viewer) -> {
+            String lang = viewer instanceof Player watcher
+                    ? plugin.languages().readOnlyCode(watcher)
+                    : plugin.messages().catalog().defaultCode();
+            String levelText = plugin.messages().textFor(lang, "display.level.format",
+                    "level", String.valueOf(level));
 
-        Component rendered = Msg.mini(Msg.replace(template,
-                "level", levelText,
-                "player", player.getName(),
-                "effect", effect,
-                "team", teamTag.isEmpty() ? "" : "<yellow>[" + teamTag + "]</yellow> "));
+            // 先换成占位标记，保证整行标签成对
+            String template = plugin.messages().textFor(lang, "chat.format")
+                    .replace(MESSAGE_TOKEN, MESSAGE_MARKER)
+                    .replace(DISPLAY_TOKEN, DISPLAY_MARKER);
 
-        Component line = rendered
-                .replaceText(builder -> builder.matchLiteral(DISPLAY_MARKER).replacement(display))
-                .replaceText(builder -> builder.matchLiteral(MESSAGE_MARKER).replacement(event.message()));
+            Component rendered = Msg.mini(Msg.replace(template,
+                    "level", levelText,
+                    "player", player.getName(),
+                    "effect", effect,
+                    "team", teamTag.isEmpty() ? "" : "<yellow>[" + teamTag + "]</yellow> "));
 
-        event.renderer((source, sourceDisplayName, message, viewer) -> line);
+            return rendered
+                    .replaceText(builder -> builder.matchLiteral(DISPLAY_MARKER).replacement(display))
+                    .replaceText(builder -> builder.matchLiteral(MESSAGE_MARKER).replacement(message));
+        });
     }
 }

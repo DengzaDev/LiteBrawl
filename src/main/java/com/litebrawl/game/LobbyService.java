@@ -29,7 +29,7 @@ public final class LobbyService {
         String server = plugin.settings().lobbyServer();
         if (server == null || server.isBlank()) {
             plugin.game().prepareLobby(player);
-            Msg.info(player, plugin.settings().prefix(), "<gray>已回到大厅出生点。</gray>");
+            plugin.messages().send(player, "lobby.returned");
             return;
         }
         try {
@@ -38,14 +38,11 @@ public final class LobbyService {
             out.writeUTF("Connect");
             out.writeUTF(server);
             player.sendPluginMessage(plugin, "bungee:BungeeCord", bytes.toByteArray());
-            Msg.info(player, plugin.settings().prefix(),
-                    "<gray>正在前往大厅服务器</gray> <white>%server%</white><gray>…</gray>",
-                    "server", server);
+            plugin.messages().send(player, "lobby.connecting", "server", server);
         } catch (IOException | IllegalArgumentException ex) {
             plugin.getLogger().warning("发送跨服消息失败: " + ex.getMessage());
             plugin.game().prepareLobby(player);
-            Msg.info(player, plugin.settings().prefix(),
-                    "<red>跨服发送失败，已回到本地出生点。</red>");
+            plugin.messages().send(player, "lobby.connect-failed");
         }
     }
 }

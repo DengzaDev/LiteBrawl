@@ -5,6 +5,7 @@ import com.litebrawl.board.BoardService;
 import com.litebrawl.boost.BoostService;
 import com.litebrawl.backup.BackupService;
 import com.litebrawl.bot.BotService;
+import com.litebrawl.chat.LanguageService;
 import com.litebrawl.chat.MessageService;
 import com.litebrawl.cosmetic.CosmeticGui;
 import com.litebrawl.display.DisplayService;
@@ -74,6 +75,8 @@ public final class LiteBrawlPlugin extends JavaPlugin {
     private TeamService teams;
     private ProtectionService protection;
     private MessageService messages;
+    /** 语言中枢：语言文件、玩家语言、旧配置文案迁移。 */
+    private LanguageService languages;
     private CosmeticService cosmetics;
     private TabService tab;
     private LobbyService lobby;
@@ -139,7 +142,10 @@ public final class LiteBrawlPlugin extends JavaPlugin {
         this.rotation = new RotationService(this);
         this.teams = new TeamService(this);
         this.protection = new ProtectionService(this);
+        this.languages = new LanguageService(this);
         this.messages = new MessageService(this);
+        // 文案在后面的 load() 里就会被用到（NPC 名牌、排行榜标题），先把语言装好
+        this.languages.load();
         this.cosmetics = new CosmeticService(this);
         this.tab = new TabService(this);
         this.lobby = new LobbyService(this);
@@ -431,6 +437,8 @@ public final class LiteBrawlPlugin extends JavaPlugin {
     /** 只重建运行时组件，不重读磁盘（网页保存后 / reload 走这条）。 */
     public void reloadRuntime() {
         settings.reload();
+        // 语言先加载：后面的组件重建时会立刻开始发消息，文本要已经就位
+        languages.load();
         messages.load();
         cosmetics.load();
         shop.load();
@@ -610,6 +618,15 @@ public final class LiteBrawlPlugin extends JavaPlugin {
 
     public MessageService messages() {
         return messages;
+    }
+
+    public LanguageService languages() {
+        return languages;
+    }
+
+    /** 插件 jar 本身（语言文件要从 jar 里枚举并释放，getFile() 是 protected 的）。 */
+    public java.io.File pluginJar() {
+        return getFile();
     }
 
     public CosmeticService cosmetics() {
