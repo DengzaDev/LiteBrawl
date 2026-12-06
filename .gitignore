@@ -56,3 +56,6 @@ desktop.ini
 .env.*
 *.local.yml
 secrets.yml
+
+# 审查/临时 worktree（他人的副本，不该进仓库）
+.worktrees/
