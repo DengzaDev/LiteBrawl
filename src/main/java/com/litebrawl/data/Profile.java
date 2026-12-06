@@ -57,6 +57,46 @@ public final class Profile {
      */
     private volatile boolean hydrated;
 
+    /**
+     * 载入完成前累积的改动（N4）。
+     *
+     * <p>玩家数据还在异步载入时，管理员的 {@code /lb coins give}、击杀收益、
+     * 改设置都作用在这个占位对象上；原来 {@link #hydrateFrom(Profile)} 是整体赋值，
+     * 库里的数据一进来就把这些改动全冲掉了 —— 管理员看到的却是「已发放」。</p>
+     *
+     * <p>这里把载入前的改动记成增量，hydrate 时叠加到库里的真值上，而不是覆盖。</p>
+     */
+    private long pendingCoins;
+    private long pendingExperience;
+    /**
+     * 载入期间「设定为某个具体值」的意图（null = 没有设定，只有增量）。
+     *
+     * <p>{@code /lb coins set X 500} 的意思是「余额就是 500」，不是「在原值上加 500」——
+     * 库里到底有多少钱这时候还不知道，所以只能把绝对值单独记一份，
+     * hydrate 时直接用它，而不是拿它去加库里的余额。</p>
+     */
+    private Long pendingCoinsValue;
+    private Long pendingExperienceValue;
+    /** 载入前被改过的个人设置；值为 null 表示「这一项要删掉」。 */
+    private final Map<String, String> pendingSettings = new LinkedHashMap<>();
+    /** hydrate 时叠加过改动：需要再落一次库。 */
+    private boolean resaveNeeded;
+
+    /**
+     * 已发放的批次号（R3）。
+     *
+     * <p>「至多一次」原来靠「同步落库成功才发放」保证，代价是进战场时主线程要等
+     * 最多 5 秒（库慢或库挂时每个进战场的玩家都按住主线程）。
+     * 现在改成批次号：发放前先在内存里登记批次、异步落库，
+     * 落库成功后才把物品交给玩家；重复批次直接丢弃。</p>
+     *
+     * <p>这个值会落库，所以重启后批次号不会从头开始，
+     * 旧批次不会和新的批次撞号。</p>
+     */
+    private long deliveredBatch;
+    /** 内存里的批次计数器（重启后从 {@link #deliveredBatch} 接上）。 */
+    private long deliveryBatchSeq;
+
     /** 已购买的外观 id 与「类别 -> 已装备 id」 */
     private final Set<String> ownedCosmetics = new LinkedHashSet<>();
     private final Map<String, String> equippedCosmetics = new LinkedHashMap<>();
@@ -89,6 +129,10 @@ public final class Profile {
         public final String pendingItems;
         public final int quiverBonus;
         /**
+         * 已发放的批次号（R3）：落库后重启靠它比对，重复批次直接丢弃。
+         */
+        public final long deliveredBatch;
+        /**
          * 这一列因为超出 {@link #MAX_PENDING_ITEMS_BYTES} 被丢弃了几件（0 = 全都写下了）。
          * 由保存方打日志：Profile 本身不持有 logger，也不该为一条日志去依赖插件。
          */
@@ -110,6 +154,7 @@ public final class Profile {
             this.pendingItems = pending.text;
             this.droppedPendingItems = pending.dropped;
             this.quiverBonus = profile.quiverBonus;
+            this.deliveredBatch = profile.deliveredBatch;
             this.revision = profile.revision;
         }
     }
@@ -126,8 +171,12 @@ public final class Profile {
 
     /** 库里没有这行：当前这些 0 就是正确值，可以入库了。 */
     public synchronized void markHydrated() {
+        boolean changed = hasPendingChanges();
         this.hydrated = true;
-        this.dirty = false;
+        // 载入期间攒下的改动必须落库，不能因为「确认了数据有效」就被当成干净状态
+        this.dirty = changed;
+        this.resaveNeeded = changed;
+        clearPending();
     }
 
     /**
@@ -135,10 +184,20 @@ public final class Profile {
      *
      * <p>这样即使有别的服务已经拿到了这个 Profile 的引用（侧边栏、展示名），
      * 载入完成后它们看到的也是真实数据，不会拿着一个已经作废的对象。</p>
+     *
+     * <p><b>载入期间发生的改动不会被覆盖</b>（N4）：这些改动记在
+     * {@link #pendingCoins} / {@link #pendingExperience} / {@link #pendingSettings} 里，
+     * 这里叠加到库里的真值上，而不是整体赋值盖掉。</p>
      */
     public synchronized void hydrateFrom(Profile other) {
-        this.coins = other.coins;
-        this.experience = other.experience;
+        boolean merged = hasPendingChanges();
+        // 「设定为具体值」优先：那是管理员的绝对意图，不能拿它去加库里的余额
+        this.coins = pendingCoinsValue != null
+                ? Math.max(0L, pendingCoinsValue)
+                : safeAdd(other.coins, pendingCoins);
+        this.experience = pendingExperienceValue != null
+                ? Math.max(0L, pendingExperienceValue)
+                : safeAdd(other.experience, pendingExperience);
         this.kills = other.kills;
         this.deaths = other.deaths;
         this.assists = other.assists;
@@ -149,10 +208,53 @@ public final class Profile {
         this.equippedCosmetics.putAll(other.equippedCosmetics);
         this.settings.clear();
         this.settings.putAll(other.settings);
+        // 待发放队列：购买时未载入会被商店直接拒绝，所以这里以库里的为准即可
         this.pendingItems.clear();
         this.pendingItems.addAll(other.pendingItems);
+        // 载入期间被改过的个人设置盖在库里的值上面（null = 这一项要删掉）
+        for (Map.Entry<String, String> entry : pendingSettings.entrySet()) {
+            if (entry.getValue() == null) {
+                this.settings.remove(entry.getKey());
+            } else {
+                this.settings.put(entry.getKey(), entry.getValue());
+            }
+        }
         this.hydrated = true;
-        this.dirty = false;
+        // 叠加过改动 = 内存里的值与库里不一致，必须再落一次库
+        this.dirty = merged;
+        this.resaveNeeded = merged;
+        clearPending();
+    }
+
+    /** 清掉「载入期间攒下的改动」标记（合并完成 / 确认数据有效之后）。 */
+    private void clearPending() {
+        pendingCoins = 0L;
+        pendingExperience = 0L;
+        pendingCoinsValue = null;
+        pendingExperienceValue = null;
+        pendingSettings.clear();
+    }
+
+    /** 载入期间是否攒下了改动。 */
+    public synchronized boolean hasPendingChanges() {
+        return pendingCoins != 0L || pendingExperience != 0L
+                || pendingCoinsValue != null || pendingExperienceValue != null
+                || !pendingSettings.isEmpty();
+    }
+
+    /** hydrate 时叠加过改动：调用方需要再存一次库。 */
+    public synchronized boolean needsResave() {
+        return resaveNeeded;
+    }
+
+    /** 攒下的硬币增量（诊断用）。 */
+    public synchronized long pendingCoins() {
+        return pendingCoins;
+    }
+
+    /** 攒下的经验增量（诊断用）。 */
+    public synchronized long pendingExperience() {
+        return pendingExperience;
     }
 
     /**
@@ -191,12 +293,25 @@ public final class Profile {
     }
 
     public synchronized void setCoins(long coins) {
-        this.coins = Math.max(0L, coins);
+        long next = Math.max(0L, coins);
+        if (!hydrated) {
+            // 载入期间只能记「意图」：绝对值单独记一份，hydrate 时直接用它（N4）
+            pendingCoinsValue = next;
+            pendingCoins = 0L;
+        }
+        this.coins = next;
         touch();
     }
 
     public synchronized void addCoins(long amount) {
         this.coins = safeAdd(this.coins, amount);
+        if (!hydrated) {
+            if (pendingCoinsValue != null) {
+                pendingCoinsValue = safeAdd(pendingCoinsValue, amount);
+            } else {
+                pendingCoins = safeAdd(pendingCoins, amount);
+            }
+        }
         touch();
     }
 
@@ -208,6 +323,13 @@ public final class Profile {
             return false;
         }
         this.coins -= amount;
+        if (!hydrated) {
+            if (pendingCoinsValue != null) {
+                pendingCoinsValue = Math.max(0L, pendingCoinsValue - amount);
+            } else {
+                pendingCoins = safeAdd(pendingCoins, -amount);
+            }
+        }
         touch();
         return true;
     }
@@ -217,12 +339,24 @@ public final class Profile {
     }
 
     public synchronized void setExperience(long experience) {
-        this.experience = Math.max(0L, experience);
+        long next = Math.max(0L, experience);
+        if (!hydrated) {
+            pendingExperienceValue = next;
+            pendingExperience = 0L;
+        }
+        this.experience = next;
         touch();
     }
 
     public synchronized void addExperience(long amount) {
         this.experience = safeAdd(this.experience, amount);
+        if (!hydrated) {
+            if (pendingExperienceValue != null) {
+                pendingExperienceValue = safeAdd(pendingExperienceValue, amount);
+            } else {
+                pendingExperience = safeAdd(pendingExperience, amount);
+            }
+        }
         touch();
     }
 
@@ -366,6 +500,10 @@ public final class Profile {
             settings.remove(key);
         } else {
             settings.put(key, value);
+        }
+        if (!hydrated) {
+            // 载入期间被改过的项，hydrate 时盖在库里的值上面（N4）；null = 这一项要删掉
+            pendingSettings.put(key, value);
         }
         touch();
     }
@@ -539,8 +677,48 @@ public final class Profile {
         }
     }
 
-    // ---------------- 箭袋扩容 ----------------
+    // ---------------- 发放批次（R3） ----------------
 
+    /**
+     * 分配一个新的发放批次号。
+     *
+     * <p>单调递增，且不会与已落库的批次号相撞：批次号既是「这一批已经发放」的标识，
+     * 也是重复发放的拦截键（后来的批次一旦提交，早先那一批直接丢弃）。</p>
+     */
+    public synchronized long nextDeliveryBatch() {
+        long next = Math.max(deliveredBatch, deliveryBatchSeq) + 1L;
+        deliveryBatchSeq = next;
+        return next;
+    }
+
+    /** 已发放的批次号。 */
+    public synchronized long deliveredBatch() {
+        return deliveredBatch;
+    }
+
+    /**
+     * 记录「这一批已经发放」。
+     *
+     * <p>必须与清空待发放队列在**同一次落库**里写进去，
+     * 否则崩服时会出现「东西发了但记录没写」或「记录写了但东西没发」的不一致。</p>
+     */
+    public synchronized void setDeliveredBatch(long batch) {
+        this.deliveredBatch = batch;
+        if (batch > deliveryBatchSeq) {
+            this.deliveryBatchSeq = batch;
+        }
+    }
+
+    /**
+     * 这个批次还是当前批次吗？
+     *
+     * <p>false 表示已经有更新的批次提交了，这一批必须丢弃（重复批次直接丢弃）。</p>
+     */
+    public synchronized boolean isCurrentBatch(long batch) {
+        return deliveredBatch == batch;
+    }
+
+    // ---------------- 箭袋扩容 ----------------
     public synchronized int quiverBonus() {
         return quiverBonus;
     }

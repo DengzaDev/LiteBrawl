@@ -98,4 +98,57 @@ class PendingDeliveryTest {
         PendingDelivery.Outcome third = PendingDelivery.take(profile, p -> true);
         assertTrue(third.items().isEmpty(), "已经发过的不可能再发第二次");
     }
+
+    @Test
+    @DisplayName("R3：批次号与队列在同一次落库里写进去；落库失败时批次号一起回滚")
+    void batchIsRecordedWithTheQueue() {
+        Profile profile = withItems("apple|APPLE|3|-|0|0");
+        long batch = profile.nextDeliveryBatch();
+        StringBuilder seenAtSave = new StringBuilder();
+
+        PendingDelivery.Outcome outcome = PendingDelivery.takeWithBatch(profile, batch, p -> {
+            // 落库这一刻：队列已清空、批次号已登记，两者必须同时可见
+            seenAtSave.append(p.pendingItems().isEmpty() ? "empty" : "not-empty");
+            seenAtSave.append('/').append(p.deliveredBatch());
+            return true;
+        });
+
+        assertFalse(outcome.saveFailed());
+        assertEquals("empty/" + batch, seenAtSave.toString(),
+                "批次号必须与清空后的队列写在同一次落库里");
+        assertEquals(batch, profile.deliveredBatch());
+        assertTrue(profile.isCurrentBatch(batch), "刚发的这一批就是当前批次");
+    }
+
+    @Test
+    @DisplayName("R3：落库失败时批次号回滚，下一批重新分配更大的号")
+    void failedBatchIsRolledBack() {
+        Profile profile = withItems("apple|APPLE|3|-|0|0");
+        long batch = profile.nextDeliveryBatch();
+
+        PendingDelivery.Outcome outcome = PendingDelivery.takeWithBatch(profile, batch, p -> false);
+
+        assertTrue(outcome.saveFailed());
+        assertEquals(0L, profile.deliveredBatch(), "没发成的批次不能算已发放");
+        assertFalse(profile.isCurrentBatch(batch));
+        assertEquals(1, profile.pendingItems().size(), "队列要放回去");
+
+        long next = profile.nextDeliveryBatch();
+        assertTrue(next > batch, "批次号必须单调递增");
+    }
+
+    @Test
+    @DisplayName("R3：更晚的批次提交后，先前那一批被判定为过期（重复批次直接丢弃）")
+    void olderBatchIsDroppedAfterNewerOne() {
+        Profile profile = withItems("apple|APPLE|3|-|0|0");
+        long first = profile.nextDeliveryBatch();
+        PendingDelivery.takeWithBatch(profile, first, p -> true);
+        assertTrue(profile.isCurrentBatch(first));
+
+        long second = profile.nextDeliveryBatch();
+        profile.setDeliveredBatch(second);
+
+        assertFalse(profile.isCurrentBatch(first), "旧批次必须被丢弃，不能再发一遍");
+        assertTrue(profile.isCurrentBatch(second));
+    }
 }

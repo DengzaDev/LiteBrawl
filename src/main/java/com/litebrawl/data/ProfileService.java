@@ -29,7 +29,8 @@ public final class ProfileService {
     private static final long FAILURE_NOTICE_INTERVAL_MS = 15_000L;
 
     private final LiteBrawlPlugin plugin;
-    private final Map<UUID, Profile> cache = new ConcurrentHashMap<>();
+    /** 档案缓存 + 下线/载入竞态的收口（N3）。 */
+    private final ProfileCache cache = new ProfileCache();
     /** 正在异步载入的玩家，避免 join 与 get() 各触发一次读库。 */
     private final java.util.Set<UUID> loading = ConcurrentHashMap.newKeySet();
     /** 读失败后的冷却截止时间：到点前不再重试。 */
@@ -47,7 +48,7 @@ public final class ProfileService {
         UUID uuid = player.getUniqueId();
         Profile profile = cache.get(uuid);
         if (profile == null) {
-            profile = cache.computeIfAbsent(uuid, id -> new Profile(id, player.getName()));
+            profile = cache.computeIfAbsent(uuid, player.getName());
         }
         profile.setName(player.getName());
         if (!profile.isHydrated()) {
@@ -69,11 +70,15 @@ public final class ProfileService {
      * 冷却 5 秒后由下一次 {@code get()} 重新触发 {@link #loadAsync(Player)}。
      * 原来这里把失败当成"库里没有这行"并 {@code markHydrated()}，
      * 于是下一次自动存档就把真实余额/经验/外观覆盖成 0。</p>
+     *
+     * <p><b>玩家已经下线时，这份档案不进缓存</b>（N3）：进服后异步读库还没回来就秒退，
+     * 读库回来再塞一条新对象进缓存，下次进服命中的就是陈旧值。</p>
      */
     public Profile load(UUID uuid, String name) {
-        // 已有缓存就以缓存为准：loadAsync 与主线程 get() 可能并发，
-        // 直接 cache.put 会把内存里的最新数据（刚加的硬币/经验）覆盖成库里的旧值。
-        Profile profile = cache.computeIfAbsent(uuid, id -> new Profile(id, name));
+        Profile cached = cache.get(uuid);
+        boolean wasCached = cached != null;
+        // 不在缓存里时先用一个临时对象：只有确认玩家还在线才把它放进缓存
+        Profile profile = wasCached ? cached : new Profile(uuid, name);
         if (profile.isHydrated()) {
             profile.setName(name);
             return profile;
@@ -86,6 +91,12 @@ public final class ProfileService {
         retryAfter.remove(uuid);
         lastFailureNotice.remove(uuid);
         profile.setName(name);
+        cache.adoptLoaded(uuid, profile, wasCached);
+        if (profile.needsResave()) {
+            // N4：载入期间攒下的改动（管理员发放、击杀收益等）必须再落一次库，
+            // 否则管理员看到的「已发放」只是内存里的数字，重启就没了。
+            saveAsync(profile);
+        }
         return profile;
     }
 
@@ -136,6 +147,9 @@ public final class ProfileService {
     public void loadAsync(Player player) {
         UUID uuid = player.getUniqueId();
         String name = player.getName();
+        // 玩家又回来了：不再是「正在下线」的状态（N3）
+        cache.clearUnloading(uuid);
+        cache.pruneUnloading(System.currentTimeMillis(), ProfileCache.UNLOADING_TTL_MS);
         Long until = retryAfter.get(uuid);
         if (until != null) {
             if (System.currentTimeMillis() < until) {
@@ -183,9 +197,15 @@ public final class ProfileService {
      * <p>原来是「先移出再异步保存」：退出后立刻重连时，{@link #load} 会从库里读到旧值，
      * 随后旧对象那次异步保存又把旧值写回去，玩家看到「刚赚的硬币回退了」。
      * 顺序调过来以后，重连读到的一定是已落库的数据。</p>
+     *
+     * <p><b>下线标记必须留下</b>（N3）：进服后异步读库还没回来就秒退时，
+     * 那次还在飞的载入会把一份陈旧档案塞回缓存。这里先记下「这个人下线了」，
+     * {@link #load} 回来时据此拒绝入缓存。</p>
      */
     public void unload(Player player) {
         UUID uuid = player.getUniqueId();
+        // 先记下线：即使缓存里还没有对象（异步载入还没回来）也要记
+        cache.markUnloading(uuid, System.currentTimeMillis());
         Profile profile = cache.get(uuid);
         if (profile == null) {
             return;
@@ -200,6 +220,9 @@ public final class ProfileService {
                     // 失败态的两张表也按玩家清掉，否则长服上这两个 map 只增不减
                     retryAfter.remove(uuid);
                     lastFailureNotice.remove(uuid);
+                    // 注意：**不能**在这里清掉「下线标记」——
+                    // 还在飞的那次载入可能正好在这之后才回来（N3），
+                    // 标记先清掉就会把陈旧档案塞回缓存。标记由下次进服（loadAsync）清理。
                 }
             });
         });

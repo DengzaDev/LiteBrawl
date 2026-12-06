@@ -41,12 +41,23 @@ public final class BoardService implements Listener {
 
     private static final String DISPLAY_TAG = "litebrawl:board:";
     private static final String CLICK_TAG = "litebrawl:panel:";
+    /** 保存去抖：连续多次保存只落一次盘（R2）。 */
+    private static final long SAVE_DEBOUNCE_TICKS = 10L;
+    /** 点击冷却：同一玩家 1 秒内只响应一次（R2）。 */
+    private static final long CLICK_COOLDOWN_MS = 1_000L;
 
     private final LiteBrawlPlugin plugin;
     private final File file;
-    private final Map<String, Panel> panels = new LinkedHashMap<>();
+    /** 榜单面板：只在主线程访问（place/remove/load/cycle 都是主线程路径）。 */
+    private final BoardRegistry<Panel> panels = new BoardRegistry<>();
+    /** 点击冷却：同一玩家 1 秒内只响应一次（R2）。 */
+    private final ClickCooldown clickCooldown = new ClickCooldown(CLICK_COOLDOWN_MS);
 
     private BukkitTask task;
+    /** 去抖用的保存任务：连续多次保存只落一次盘（R2）。 */
+    private BukkitTask saveTask;
+    /** 待落盘的内容（去抖期间先存在内存里）。 */
+    private String pendingSaveText;
 
     /** 一块榜单面板。 */
     private static final class Panel {
@@ -100,18 +111,62 @@ public final class BoardService implements Listener {
         }
     }
 
+    /**
+     * 保存 boards.yml。
+     *
+     * <p><b>YAML 快照在主线程抓，写盘丢到后台线程</b>（R2）：原来这里是
+     * 「主线程直接 {@code yml.save(file)}」——非原子写，而且每点一次榜单就写一次盘，
+     * 狂点能把磁盘和主线程一起拖住。现在改成去抖 + 原子写。</p>
+     *
+     * <p>{@code panels} 只在主线程访问，所以快照必须在主线程抓。</p>
+     */
     public void save() {
+        String text = buildYamlText();
+        pendingSaveText = text;
+        if (!plugin.isEnabled()) {
+            // 插件正在停服：调度器已经没了，直接同步落盘
+            flushSave();
+            return;
+        }
+        if (saveTask != null) {
+            saveTask.cancel();
+        }
+        saveTask = Bukkit.getScheduler().runTaskLater(plugin, this::flushSave, SAVE_DEBOUNCE_TICKS);
+    }
+
+    /** 把当前榜单状态拼成 YAML 文本（必须在主线程调用）。 */
+    private String buildYamlText() {
         YamlConfiguration yml = new YamlConfiguration();
-        for (Map.Entry<String, Panel> entry : panels.entrySet()) {
+        for (Map.Entry<String, Panel> entry : panels.snapshot().entrySet()) {
             String base = "boards." + entry.getKey() + ".";
             yml.set(base + "type", entry.getValue().type.id());
             yml.set(base + "location", serialize(entry.getValue().location));
         }
+        return yml.saveToString();
+    }
+
+    /** 去抖结束：把待落盘的内容写到磁盘（原子写，写盘在后台线程）。 */
+    private void flushSave() {
+        saveTask = null;
+        String text = pendingSaveText;
+        pendingSaveText = null;
+        if (text == null) {
+            return;
+        }
+        if (!plugin.isEnabled()) {
+            writeNow(text);
+            return;
+        }
+        Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> writeNow(text));
+    }
+
+    /** 真正写盘（原子写：先写 .tmp 再改名，断电不会留下半份文件）。 */
+    private void writeNow(String text) {
         try {
             if (!file.getParentFile().exists() && !file.getParentFile().mkdirs()) {
                 return;
             }
-            yml.save(file);
+            com.litebrawl.util.AtomicFiles.writeAtomically(file, text);
         } catch (IOException ex) {
             plugin.getLogger().warning("保存 boards.yml 失败: " + ex.getMessage());
         }
@@ -164,18 +219,28 @@ public final class BoardService implements Listener {
             task.cancel();
             task = null;
         }
-        // 先出一次内容，不用等第一个周期（异步：启动/重载时也不该在主线程查库）
-        Bukkit.getScheduler().runTaskAsynchronously(plugin, this::refreshAllAsync);
+        // 先出一次内容，不用等第一个周期
+        Bukkit.getScheduler().runTask(plugin, this::refreshAll);
         long ticks = plugin.settings().boardUpdateSeconds() * 20L;
-        // 异步查库：buildText 会读 4 张榜，原来在主线程每 30 秒查 4 次，
-        // 与后台存档抢 SqlStorage 的同一把锁（D2）。这里只在后台算文本，主线程只负责改实体。
-        task = Bukkit.getScheduler().runTaskTimerAsynchronously(plugin, this::refreshAllAsync, ticks, ticks);
+        // 定时器本身在主线程跑，但它只负责「抓快照 → 丢后台查库 → 回主线程贴文本」：
+        // 真正查库的是后台线程，主线程只碰实体（N7 / D2）。
+        // 原来这个定时器是 runTaskTimerAsynchronously，它在异步线程遍历 panels
+        // （LinkedHashMap），与主线程的 place/remove/load 撞上就是 CME。
+        task = Bukkit.getScheduler().runTaskTimer(plugin, this::refreshAll, ticks, ticks);
     }
 
     public void shutdown() {
         if (task != null) {
             task.cancel();
             task = null;
+        }
+        if (saveTask != null) {
+            saveTask.cancel();
+            saveTask = null;
+        }
+        // 停服前把还没落盘的内容写掉
+        if (pendingSaveText != null) {
+            flushSave();
         }
         removeAllEntities();
     }
@@ -189,7 +254,7 @@ public final class BoardService implements Listener {
     /** 已放置的榜单（返回各自当前显示的类型）。 */
     public List<BoardType> placed() {
         List<BoardType> result = new ArrayList<>();
-        for (Panel panel : panels.values()) {
+        for (Panel panel : panels.snapshot().values()) {
             result.add(panel.type);
         }
         return result;
@@ -243,12 +308,14 @@ public final class BoardService implements Listener {
     /**
      * 刷新全部榜单。
      *
-     * <p>必须在主线程调用（{@code place}/{@code cycle} 都在主线程）：这里只抓一份
-     * family -> type 快照，真正的查库与拼文本丢到异步线程，拼好的 Component 再回主线程贴到实体上。</p>
+     * <p>必须在主线程调用（{@code place}/{@code cycle}/定时器都在主线程）：
+     * 这里只抓一份 family -&gt; type 快照（{@code panels} 只在主线程访问，N7），
+     * 真正的查库与拼文本丢到异步线程，拼好的 Component 再回主线程贴到实体上。</p>
      */
     public void refreshAll() {
+        pruneClickCooldown();
         Map<String, BoardType> types = new LinkedHashMap<>();
-        for (Map.Entry<String, Panel> entry : panels.entrySet()) {
+        for (Map.Entry<String, Panel> entry : panels.snapshot().entrySet()) {
             types.put(entry.getKey(), entry.getValue().type);
         }
         if (types.isEmpty()) {
@@ -267,26 +334,6 @@ public final class BoardService implements Listener {
                     apply(entry.getKey(), entry.getValue());
                 }
             });
-        });
-    }
-
-    /** 定时器/文件重载走这条：已经不在主线程，直接建快照。 */
-    private void refreshAllAsync() {
-        Map<String, BoardType> types = new LinkedHashMap<>();
-        for (Map.Entry<String, Panel> entry : panels.entrySet()) {
-            types.put(entry.getKey(), entry.getValue().type);
-        }
-        Map<String, Component> texts = new LinkedHashMap<>();
-        for (Map.Entry<String, BoardType> entry : types.entrySet()) {
-            texts.put(entry.getKey(), buildText(entry.getValue()));
-        }
-        Bukkit.getScheduler().runTask(plugin, () -> {
-            if (!plugin.isEnabled()) {
-                return;
-            }
-            for (Map.Entry<String, Component> entry : texts.entrySet()) {
-                apply(entry.getKey(), entry.getValue());
-            }
         });
     }
 
@@ -398,7 +445,7 @@ public final class BoardService implements Listener {
     }
 
     private void removeAllEntities() {
-        for (Map.Entry<String, Panel> entry : panels.entrySet()) {
+        for (Map.Entry<String, Panel> entry : panels.snapshot().entrySet()) {
             removeEntities(entry.getKey(), entry.getValue().location);
         }
     }
@@ -413,13 +460,16 @@ public final class BoardService implements Listener {
             return;
         }
         event.setCancelled(true);
+        if (!allowClick(event.getPlayer())) {
+            return;
+        }
         cycle(family, 1);
     }
 
     /** 左键：上一个时间维度。 */
     @EventHandler
     public void onLeftClick(EntityDamageByEntityEvent event) {
-        if (!(event.getDamager() instanceof Player)) {
+        if (!(event.getDamager() instanceof Player player)) {
             return;
         }
         String family = familyOf(event.getEntity());
@@ -427,7 +477,28 @@ public final class BoardService implements Listener {
             return;
         }
         event.setCancelled(true);
+        if (!allowClick(player)) {
+            return;
+        }
         cycle(family, -1);
+    }
+
+    /**
+     * 点击冷却（R2）：同一玩家 1 秒内只放行一次点击。
+     *
+     * <p>原来点一下就 {@code save() + refreshAll()}：一次点击 = 一次主线程写盘
+     * + 一次查库刷榜。狂点就能把磁盘、主线程和那条单连接一起压垮。</p>
+     */
+    private boolean allowClick(Player player) {
+        if (player == null) {
+            return false;
+        }
+        return clickCooldown.allow(player.getUniqueId(), System.currentTimeMillis());
+    }
+
+    /** 清理过期的点击冷却记录（免得长服上只增不减）。 */
+    private void pruneClickCooldown() {
+        clickCooldown.prune(System.currentTimeMillis());
     }
 
     /** 别的伤害来源（火、爆炸、箭）也别把点击用的盔甲架打掉。 */

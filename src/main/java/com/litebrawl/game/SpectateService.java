@@ -58,6 +58,9 @@ public final class SpectateService {
      * <p>与 {@code respawn.auto} 互斥：自动再进场开着时不进观战（否则观战刚进就被拉进战场），
      * 这条优先关系写在 docs/core-loop.md 里。</p>
      *
+     * <p><b>只有战场上死的人才进观战</b>（R4）：大厅就建在地图世界里，
+     * 原来只看「是不是地图世界」，于是大厅里 /kill 也会被切成观战并锁 30 秒。</p>
+     *
      * @return true = 重生后会进入观战
      */
     public boolean offer(Player victim, Player killer) {
@@ -67,7 +70,9 @@ public final class SpectateService {
         if (plugin.settings().respawnAutoEnabled()) {
             return false;
         }
-        if (!plugin.maps().isMapWorld(victim.getWorld())) {
+        if (!BattleDeathRules.diedInBattle(plugin.game().isPlaying(victim),
+                plugin.maps().isMapWorld(victim.getWorld()))) {
+            // 不在战场里（大厅 / 观战位）：不进观战
             return false;
         }
         UUID target = killer == null || !killer.isOnline() ? null : killer.getUniqueId();

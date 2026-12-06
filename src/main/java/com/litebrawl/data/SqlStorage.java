@@ -30,7 +30,7 @@ import java.util.UUID;
 public final class SqlStorage implements Storage {
 
     private static final String COLUMNS = "uuid,name,coins,experience,kills,deaths,assists,updated_at,"
-            + "cosmetics,settings,pending_items,quiver_bonus";
+            + "cosmetics,settings,pending_items,quiver_bonus,delivered_batch";
 
     private final LiteBrawlPlugin plugin;
     private final Settings settings;
@@ -138,6 +138,7 @@ public final class SqlStorage implements Storage {
                         + "settings VARCHAR(512) NOT NULL DEFAULT '',"
                         + "pending_items " + pendingType + ","
                         + "quiver_bonus INT NOT NULL DEFAULT 0,"
+                        + "delivered_batch BIGINT NOT NULL DEFAULT 0,"
                         + "updated_at BIGINT NOT NULL DEFAULT 0)",
                 // 老版本数据库补列
                 "ALTER TABLE " + table + " ADD COLUMN cosmetics VARCHAR(512) NOT NULL DEFAULT ''",
@@ -145,7 +146,10 @@ public final class SqlStorage implements Storage {
                 // 已付费内容落盘（D1）。老库补列后默认值就是「没买过 / 没有待发放」，
                 // 玩家已有的硬币、外观、设置不受影响，不需要清库。
                 "ALTER TABLE " + table + " ADD COLUMN pending_items " + pendingType,
-                "ALTER TABLE " + table + " ADD COLUMN quiver_bonus INT NOT NULL DEFAULT 0"));
+                "ALTER TABLE " + table + " ADD COLUMN quiver_bonus INT NOT NULL DEFAULT 0",
+                // 发放批次号（R3）：重启后靠它比对，重复批次直接丢弃。
+                // 老库补列后默认 0，表示「还没发过任何一批」。
+                "ALTER TABLE " + table + " ADD COLUMN delivered_batch BIGINT NOT NULL DEFAULT 0"));
         if (mysql) {
             // 已经跑过旧版本建表的库：pending_items 还是 VARCHAR(4096)，原地放宽成 TEXT。
             // 新库则是「TEXT 改成 TEXT」，结果相同 —— 这条语句可以每次启动重复执行。
@@ -156,20 +160,20 @@ public final class SqlStorage implements Storage {
 
     /** 保存语句（SQLite 用 UPSERT 模拟 MySQL 的 ON DUPLICATE KEY）。 */
     static String insertSql(String table, boolean mysql) {
-        String values = "(" + COLUMNS + ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?)";
+        String values = "(" + COLUMNS + ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)";
         return mysql
                 ? "INSERT INTO " + table + " " + values
                 + " ON DUPLICATE KEY UPDATE name=VALUES(name),coins=VALUES(coins),"
                 + "experience=VALUES(experience),kills=VALUES(kills),deaths=VALUES(deaths),"
                 + "assists=VALUES(assists),cosmetics=VALUES(cosmetics),settings=VALUES(settings),"
                 + "pending_items=VALUES(pending_items),quiver_bonus=VALUES(quiver_bonus),"
-                + "updated_at=VALUES(updated_at)"
+                + "delivered_batch=VALUES(delivered_batch),updated_at=VALUES(updated_at)"
                 : "INSERT INTO " + table + " " + values
                 + " ON CONFLICT(uuid) DO UPDATE SET name=excluded.name,coins=excluded.coins,"
                 + "experience=excluded.experience,kills=excluded.kills,deaths=excluded.deaths,"
                 + "assists=excluded.assists,cosmetics=excluded.cosmetics,settings=excluded.settings,"
                 + "pending_items=excluded.pending_items,quiver_bonus=excluded.quiver_bonus,"
-                + "updated_at=excluded.updated_at";
+                + "delivered_batch=excluded.delivered_batch,updated_at=excluded.updated_at";
     }
 
     /**
@@ -354,7 +358,7 @@ public final class SqlStorage implements Storage {
      */
     static FindResult findIn(Connection connection, String table, UUID uuid) {
         String sql = "SELECT name,coins,experience,kills,deaths,assists,cosmetics,settings,"
-                + "pending_items,quiver_bonus FROM " + table + " WHERE uuid = ?";
+                + "pending_items,quiver_bonus,delivered_batch FROM " + table + " WHERE uuid = ?";
         try (PreparedStatement ps = connection.prepareStatement(sql)) {
             ps.setString(1, uuid.toString());
             try (ResultSet rs = ps.executeQuery()) {
@@ -362,6 +366,8 @@ public final class SqlStorage implements Storage {
                     return FindResult.missing();
                 }
                 Profile profile = new Profile(uuid, rs.getString("name"));
+                // 先标记为已载入：下面的 setter 就不会把「载入期间的改动」记成增量（N4）
+                profile.markHydrated();
                 profile.setCoins(rs.getLong("coins"));
                 profile.setExperience(rs.getLong("experience"));
                 profile.setKills(rs.getInt("kills"));
@@ -371,6 +377,7 @@ public final class SqlStorage implements Storage {
                 profile.loadSettings(rs.getString("settings"));
                 profile.loadPendingItems(rs.getString("pending_items"));
                 profile.setQuiverBonus(rs.getInt("quiver_bonus"));
+                profile.setDeliveredBatch(rs.getLong("delivered_batch"));
                 profile.markHydrated();
                 return FindResult.found(profile);
             }
@@ -429,7 +436,8 @@ public final class SqlStorage implements Storage {
         ps.setString(i++, snap.cosmetics);
         ps.setString(i++, snap.settings);
         ps.setString(i++, snap.pendingItems);
-        ps.setInt(i, snap.quiverBonus);
+        ps.setInt(i++, snap.quiverBonus);
+        ps.setLong(i, snap.deliveredBatch);
     }
 
     /**

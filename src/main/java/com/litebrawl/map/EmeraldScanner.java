@@ -19,7 +19,15 @@ import java.util.List;
 public final class EmeraldScanner {
 
     public interface Callback {
-        void done(List<int[]> points);
+        /**
+         * 扫描完成。
+         *
+         * @param map    **正在扫描的那张图**。回调必须写回这张图（N8）：
+         *               不要用「回调时刻的当前图」—— 扫描期间切图或自动轮换，
+         *               会把 A 的坐标写进 B，玩家被传到 B 世界里不存在的坐标卡墙掉虚空。
+         * @param points 找到的出生方块坐标
+         */
+        void done(LiteMap map, List<int[]> points);
 
         void failed(String reason);
     }
@@ -137,7 +145,8 @@ public final class EmeraldScanner {
                     cancel();
                     running = false;
                     plugin.getLogger().info("扫描完成：" + found.size() + " 个 " + target.name() + " 出生点");
-                    callback.done(found);
+                    // 把「正在扫描的那张图」交给回调：写回哪张图由扫描器说了算（N8）
+                    callback.done(map, found);
                 }
             }
         }.runTaskTimer(plugin, 1L, 1L);

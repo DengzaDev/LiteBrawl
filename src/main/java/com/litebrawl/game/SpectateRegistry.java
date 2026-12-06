@@ -45,7 +45,13 @@ public final class SpectateRegistry {
         return uuid == null ? null : deadlines.get(uuid);
     }
 
-    /** 取出所有已经到期的观战者，并把他们从表里移除（调用方负责把人送回大厅）。 */
+    /**
+     * 取出所有已经到期的观战者，并把他们从表里移除（调用方负责把人送回大厅）。
+     *
+     * <p>目前生产路径**没有**调用它：观战超时走的是 {@code SpectateService} 里的定时任务。
+     * 这里保留是因为它是 registry 的完整语义（到期即出局），而且有单测守着
+     * 「没到期的不能被踢出」「同一批不会被重复挑出」这两条 —— 真要用批量清扫时直接接上即可。</p>
+     */
     public List<UUID> expired(long nowMillis) {
         List<UUID> out = new ArrayList<>();
         for (Map.Entry<UUID, Long> entry : deadlines.entrySet()) {

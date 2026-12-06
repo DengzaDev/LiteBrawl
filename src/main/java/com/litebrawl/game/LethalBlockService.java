@@ -15,8 +15,6 @@ import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerRespawnEvent;
 import org.bukkit.scheduler.BukkitTask;
 
-import java.util.HashMap;
-import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -36,9 +34,10 @@ public final class LethalBlockService implements Listener {
     /**
      * 为了吃伤害而临时切成生存的玩家，记住他原来的模式，死亡/重生后要还回去。
      *
-     * <p>原来切完就不管了：管理员用创造模式做地图时踩到竹马赛克，会被永久降成生存（D14）。</p>
+     * <p>原来切完就不管了：管理员用创造模式做地图时踩到竹马赛克，会被永久降成生存（D14）。
+     * 纯逻辑在 {@link LethalRestoreLedger} 里（不依赖服务端，可直接单测）。</p>
      */
-    private final Map<UUID, GameMode> restoreMode = new HashMap<>();
+    private final LethalRestoreLedger restoreMode = new LethalRestoreLedger();
 
     public LethalBlockService(LiteBrawlPlugin plugin) {
         this.plugin = plugin;
@@ -53,9 +52,16 @@ public final class LethalBlockService implements Listener {
             task.cancel();
             task = null;
         }
+        // N11：停服/插件卸载时把所有人的模式还回去，别把创造模式落在别人身上
+        for (UUID uuid : java.util.List.copyOf(restoreMode.all())) {
+            restore(uuid);
+        }
+        restoreMode.clear();
     }
 
     private void tick() {
+        // N11：过期记录顺手清掉，别让陈年记录在玩家下次死亡时把他变回创造模式
+        restoreMode.purgeExpired(System.currentTimeMillis());
         if (plugin.settings().lethalBlocks().isEmpty()) {
             return;
         }
@@ -116,13 +122,13 @@ public final class LethalBlockService implements Listener {
         }
         // 创造模式对伤害免疫，这里临时切回生存再判定，否则这条规则对被 op 的测试账号永远无效
         if (player.getGameMode() == GameMode.CREATIVE) {
-            restoreMode.put(player.getUniqueId(), GameMode.CREATIVE);
+            restoreMode.remember(player.getUniqueId(), GameMode.CREATIVE, System.currentTimeMillis());
             player.setGameMode(GameMode.SURVIVAL);
         }
         player.damage(1.0E9D);
         // 兜底：万一本 tick 没死（被别的插件取消了伤害），2 tick 后还活着就把模式还回去
         Bukkit.getScheduler().runTaskLater(plugin, () -> {
-            if (!restoreMode.containsKey(player.getUniqueId())) {
+            if (!restoreMode.contains(player.getUniqueId())) {
                 return;
             }
             if (player.isOnline() && !player.isDead()) {
@@ -135,7 +141,7 @@ public final class LethalBlockService implements Listener {
     @EventHandler(priority = EventPriority.MONITOR)
     public void onRespawn(PlayerRespawnEvent event) {
         Player player = event.getPlayer();
-        if (!restoreMode.containsKey(player.getUniqueId())) {
+        if (!restoreMode.contains(player.getUniqueId())) {
             return;
         }
         // 重生事件期间改模式会被服务端覆盖，放到下一 tick
@@ -147,9 +153,48 @@ public final class LethalBlockService implements Listener {
     }
 
     private void restoreGameMode(Player player) {
-        GameMode original = restoreMode.remove(player.getUniqueId());
+        GameMode original = restoreMode.take(player.getUniqueId());
         if (original != null && player.getGameMode() != original) {
             player.setGameMode(original);
         }
+    }
+
+    /** 把某个玩家的模式还回去（离线就只清记录）。 */
+    private void restore(UUID uuid) {
+        GameMode original = restoreMode.take(uuid);
+        if (original == null) {
+            return;
+        }
+        Player player = Bukkit.getPlayer(uuid);
+        if (player != null && player.isOnline() && player.getGameMode() != original) {
+            player.setGameMode(original);
+        }
+    }
+
+    /**
+     * 清掉某个玩家的模式记录（N11）。
+     *
+     * <p>玩家退出时调用：在线就把模式还回去，不在线就只删记录。
+     * 原来退出不清这条记录，于是「创造模式踩即死方块 → 死亡 → 重生前掉线」
+     * 会把残留留到下一次正常死亡，把玩家变回创造模式（竞技场里免伤 + 飞行）。</p>
+     */
+    public void clearRestore(UUID uuid) {
+        if (uuid == null) {
+            return;
+        }
+        GameMode original = restoreMode.take(uuid);
+        if (original == null) {
+            return;
+        }
+        Player player = Bukkit.getPlayer(uuid);
+        if (player != null && player.isOnline() && player.getGameMode() != original) {
+            player.setGameMode(original);
+        }
+    }
+
+    /** 当前有多少条待还原的模式记录（过期的不算）。 */
+    public int restoreCount() {
+        restoreMode.purgeExpired(System.currentTimeMillis());
+        return restoreMode.size();
     }
 }

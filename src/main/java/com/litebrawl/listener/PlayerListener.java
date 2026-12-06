@@ -49,10 +49,14 @@ public final class PlayerListener implements Listener {
         // 按玩家维度保存的状态都要一起清：原来只清了上面四家，反刷分历史、赏金连杀、
         // 战斗标签、地图投票都会对离线玩家永久保留（票还会继续计入轮换，D6）。
         plugin.antiFarm().clear(player.getUniqueId());
-        plugin.bounty().reset(player.getUniqueId());
-        plugin.combatTag().clear(player.getUniqueId());
+        // N5：退出**不能**清战斗标签和赏金 —— 拔线重连跑掉、赏金被洗掉都是现成的漏洞。
+        // 战斗标签保留 30 秒的重连窗口；赏金只清连杀，赏金本身由内存治理兜底。
+        plugin.bounty().markQuit(player.getUniqueId());
+        plugin.combatTag().markQuit(player.getUniqueId());
         plugin.votes().remove(player.getUniqueId());
         plugin.profiles().unload(player);
+        // N11：即死方块临时切过去的创造模式要还回去，否则下次正常死亡会把他变回创造
+        plugin.lethalBlocks().clearRestore(player.getUniqueId());
     }
 
     /** 即死方块改由 LethalBlockService 轮询判定（站桩不移动时事件不会触发）。 */

@@ -128,8 +128,24 @@ public final class MapService {
         }
     }
 
+    /**
+     * 全部已注册地图。
+     *
+     * <p>返回**不可变副本**（N12）：原来返回 {@code maps.values()}，那是内部注册表的活视图 ——
+     * 外部拿到它就能增删元素，甚至在遍历时把注册表改掉。现在每次调用复制一份，
+     * 调用方拿到的是快照。</p>
+     */
     public Collection<LiteMap> all() {
-        return maps.values();
+        return snapshot(maps.values());
+    }
+
+    /**
+     * 地图列表的不可变快照（N12）。
+     *
+     * <p>抽成静态方法是为了能直接单测「返回的是副本、且不可修改」。</p>
+     */
+    static Collection<LiteMap> snapshot(Collection<LiteMap> values) {
+        return List.copyOf(values);
     }
 
     /**

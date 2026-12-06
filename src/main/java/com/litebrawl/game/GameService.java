@@ -138,21 +138,24 @@ public final class GameService {
         attribute.setBaseValue(faster ? plugin.settings().combatAttackSpeed() : 4.0D);
     }
 
-    /** 把商店里买好、等着下场发放的东西放进背包。 */
+    /**
+     * 把商店里买好、等着下场发放的东西放进背包。
+     *
+     * <p>取件与落库都在后台线程完成（R3），主线程只在最后把物品交到背包里，
+     * 所以进战场不会被慢库按住。</p>
+     */
     private void givePendingPurchases(Player player) {
-        java.util.List<ItemStack> pending = plugin.shop().consumePending(player);
-        if (pending.isEmpty()) {
-            return;
-        }
-        for (ItemStack item : pending) {
-            Map<Integer, ItemStack> leftover = player.getInventory().addItem(item);
-            for (ItemStack rest : leftover.values()) {
-                player.getWorld().dropItemNaturally(player.getLocation(), rest);
+        plugin.shop().consumePending(player, pending -> {
+            for (ItemStack item : pending) {
+                Map<Integer, ItemStack> leftover = player.getInventory().addItem(item);
+                for (ItemStack rest : leftover.values()) {
+                    player.getWorld().dropItemNaturally(player.getLocation(), rest);
+                }
             }
-        }
-        Msg.info(player, plugin.settings().prefix(),
-                "<green>已发放 %count% 件商店购买的道具。</green>",
-                "count", String.valueOf(pending.size()));
+            Msg.info(player, plugin.settings().prefix(),
+                    "<green>已发放 %count% 件商店购买的道具。</green>",
+                    "count", String.valueOf(pending.size()));
+        });
     }
 
     /** 死亡结算：奖励、死亡数、死亡信息。 */
@@ -167,6 +170,18 @@ public final class GameService {
         event.getDrops().clear();
         event.setDroppedExp(0);
 
+        try {
+            handleDeathBody(event, victim, killer);
+        } finally {
+            // 死亡收尾：victim 不再算「在战场」。
+            // 这条 remove 必须放在最后：观战与自动再进场要靠 isPlaying 判断
+            // 「是不是死在战场上」（R4），中途摘掉会让大厅里的死亡也被当成战场死亡。
+            playing.remove(victim.getUniqueId());
+        }
+    }
+
+    /** 死亡结算的主体（{@link #handleDeath} 负责收尾时摘掉「在战场」标记）。 */
+    private void handleDeathBody(PlayerDeathEvent event, Player victim, Player killer) {
         String distance = "-";
         if (killer != null && victim.getWorld().equals(killer.getWorld())) {
             distance = String.valueOf(Math.round(killer.getLocation().distance(victim.getLocation())));
@@ -199,7 +214,6 @@ public final class GameService {
         plugin.profiles().recordDeath(victimProfile);
 
         List<UUID> assists = plugin.combat().consumeAssists(victim, killer);
-        playing.remove(victim.getUniqueId());
         plugin.quivers().clear(victim.getUniqueId());
         // 箭袋扩容不再随死亡清空：那是花硬币买的解锁，清了又不退款等于反复收费（D1）。
 
@@ -276,7 +290,9 @@ public final class GameService {
             int streak = plugin.bounty().streak(killer.getUniqueId());
             plugin.boost().onKillStreak(killer, streak);
             // 连杀阶梯（S1）：自己的计数器，和赏金的连杀解耦，所以关了赏金也有阶梯播报。
-            // `killstreak.enabled` 关闭时退回旧行为（每 streak.every 杀一句全服广播）。
+            // `killstreak.enabled` 与 messages.yml 的 `streak.every` **互斥**：
+            // 开着 → 走阶梯（streak.every 不再生效）；关掉 → 退回旧行为
+            //（每累计 streak.every 次击杀全服广播一次）。
             if (plugin.settings().killstreakEnabled()) {
                 plugin.killstreak().onKill(killer);
             } else if (plugin.messages().streakEnabled()

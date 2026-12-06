@@ -80,7 +80,8 @@ class SqlStorageMigrationTest {
 
             try (Statement st = connection.createStatement();
                  ResultSet rs = st.executeQuery("SELECT name,coins,experience,cosmetics,settings,"
-                         + "pending_items,quiver_bonus FROM " + TABLE + " WHERE uuid = '" + uuid + "'")) {
+                         + "pending_items,quiver_bonus,delivered_batch FROM " + TABLE
+                         + " WHERE uuid = '" + uuid + "'")) {
                 assertTrue(rs.next(), "老数据行必须还在");
                 assertEquals("老玩家", rs.getString("name"));
                 assertEquals(500, rs.getLong("coins"), "硬币不能被迁移清掉");
@@ -89,12 +90,13 @@ class SqlStorageMigrationTest {
                 assertEquals("sidebar=true", rs.getString("settings"));
                 assertEquals("", rs.getString("pending_items"), "新列默认应为空");
                 assertEquals(0, rs.getInt("quiver_bonus"), "新列默认应为 0");
+                assertEquals(0, rs.getLong("delivered_batch"), "发放批次号默认应为 0（还没发过）");
             }
         }
     }
 
     @Test
-    @DisplayName("迁移后用生产写入语句更新：12 个参数对得上，新列能写进去")
+    @DisplayName("迁移后用生产写入语句更新：13 个参数对得上，新列能写进去")
     void productionInsertSqlWritesNewColumns() throws Exception {
         UUID uuid = UUID.randomUUID();
         try (Connection connection = DriverManager.getConnection("jdbc:sqlite::memory:")) {
@@ -115,17 +117,19 @@ class SqlStorageMigrationTest {
                 ps.setString(i++, "title_tycoon");
                 ps.setString(i++, "tab=false");
                 ps.setString(i++, "apple|APPLE|3|-|0|0");
-                ps.setInt(i, 2);
+                ps.setInt(i++, 2);
+                ps.setLong(i, 7L);
                 assertEquals(1, ps.executeUpdate());
             }
 
             try (Statement st = connection.createStatement();
-                 ResultSet rs = st.executeQuery("SELECT coins,pending_items,quiver_bonus FROM "
+                 ResultSet rs = st.executeQuery("SELECT coins,pending_items,quiver_bonus,delivered_batch FROM "
                          + TABLE + " WHERE uuid = '" + uuid + "'")) {
                 assertTrue(rs.next());
                 assertEquals(900, rs.getLong("coins"));
                 assertEquals("apple|APPLE|3|-|0|0", rs.getString("pending_items"));
                 assertEquals(2, rs.getInt("quiver_bonus"));
+                assertEquals(7L, rs.getLong("delivered_batch"), "发放批次号必须能写进去");
             }
 
             // 再写一次（同一个 uuid）走的是 UPSERT 分支，不能插出第二行
@@ -142,7 +146,8 @@ class SqlStorageMigrationTest {
                 ps.setString(i++, "");
                 ps.setString(i++, "");
                 ps.setString(i++, "");
-                ps.setInt(i, 0);
+                ps.setInt(i++, 0);
+                ps.setLong(i, 9L);
                 assertEquals(1, ps.executeUpdate());
             }
             try (Statement st = connection.createStatement();
@@ -151,25 +156,48 @@ class SqlStorageMigrationTest {
                 assertEquals(1, rs.getInt("n"), "同一个 uuid 只能有一行");
             }
             try (Statement st = connection.createStatement();
-                 ResultSet rs = st.executeQuery("SELECT coins,pending_items,quiver_bonus FROM "
+                 ResultSet rs = st.executeQuery("SELECT coins,pending_items,quiver_bonus,delivered_batch FROM "
                          + TABLE + " WHERE uuid = '" + uuid + "'")) {
                 assertTrue(rs.next());
                 assertEquals(800, rs.getLong("coins"), "UPSERT 必须覆盖成新值");
                 assertEquals("", rs.getString("pending_items"), "发完货后队列要能被清空");
                 assertEquals(0, rs.getInt("quiver_bonus"));
+                assertEquals(9L, rs.getLong("delivered_batch"), "UPSERT 必须覆盖成新批次号");
             }
         }
     }
 
     @Test
-    @DisplayName("列清单与写入占位符一一对应（12 列 = 12 个 ?）")
+    @DisplayName("列清单与写入占位符一一对应（13 列 = 13 个 ?）")
     void columnCountMatchesPlaceholders() {
         String sql = SqlStorage.insertSql(TABLE, false);
         int start = sql.indexOf("VALUES (") + "VALUES (".length();
         // 从占位符列表起点往后找闭合括号，别被后面的 ON CONFLICT(uuid) 干扰
         String values = sql.substring(start, sql.indexOf(')', start));
-        assertEquals(12, values.split("\\?", -1).length - 1,
+        assertEquals(13, values.split("\\?", -1).length - 1,
                 "COLUMNS 加了列但占位符没跟上会直接写库失败");
+    }
+
+    @Test
+    @DisplayName("R3：发放批次号列存在，老库补列后默认 0")
+    void deliveredBatchColumnExists() throws Exception {
+        try (Connection connection = DriverManager.getConnection("jdbc:sqlite::memory:")) {
+            createLegacyTable(connection);
+            migrate(connection);
+            migrate(connection);
+
+            String type = null;
+            try (Statement st = connection.createStatement();
+                 ResultSet rs = st.executeQuery("PRAGMA table_info(" + TABLE + ")")) {
+                while (rs.next()) {
+                    if ("delivered_batch".equalsIgnoreCase(rs.getString("name"))) {
+                        type = rs.getString("type");
+                    }
+                }
+            }
+            assertEquals("BIGINT", type == null ? null : type.toUpperCase(java.util.Locale.ROOT),
+                    "发放批次号列必须存在（老库靠 ADD COLUMN 补上）");
+        }
     }
 
     @Test

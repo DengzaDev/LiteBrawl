@@ -45,13 +45,18 @@ public final class AutoRespawnService {
     /**
      * 给刚死亡的玩家排一条自动再进场。
      *
+     * <p><b>只有战场上死的人才排</b>（R4）：大厅就建在地图世界里，
+     * 原来只看「是不是地图世界」，于是大厅里 /kill 也会被直接送进战场。</p>
+     *
      * @return true = 已排程（调用方可以据此提示玩家）
      */
     public boolean schedule(Player player) {
         if (!enabled() || player == null) {
             return false;
         }
-        if (!plugin.maps().isMapWorld(player.getWorld())) {
+        if (!BattleDeathRules.diedInBattle(plugin.game().isPlaying(player),
+                plugin.maps().isMapWorld(player.getWorld()))) {
+            // 不在战场里（大厅 / 观战位）：不排自动再进场
             return false;
         }
         UUID id = player.getUniqueId();

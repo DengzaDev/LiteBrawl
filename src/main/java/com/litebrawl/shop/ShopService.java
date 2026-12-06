@@ -190,75 +190,82 @@ public final class ShopService {
      * <p><b>先落库、再发放</b>（N13）：队列清空后的那一版数据必须落库成功，才把物品交给调用方。
      * 原来是 {@code saveAsync} 排队 + 立刻 decode 发放，异步落库前进程被杀就会重复发放。</p>
      *
-     * <p>落库失败（库不可用 / 只能降级写数值列）时把队列放回内存并返回空列表：
+     * <p><b>主线程零等待</b>（R3）：原来这里是「丢到异步线程 + 主线程等一下（最多 5 秒）」，
+     * 库慢或库挂时每个进战场的玩家都把主线程按住最多 5 秒。
+     * 现在取件与落库都在后台线程做，主线程只在最后把物品交到背包里。</p>
+     *
+     * <p>落库失败（库不可用）时把队列放回内存并且**不发件**：
      * 玩家这一局少拿几件、日志里有一条 warning，比"每局都重复发"安全得多。</p>
+     *
+     * @param deliver 物品到手后的回调（主线程）
      */
-    public List<ItemStack> consumePending(Player player) {
+    public void consumePending(Player player, java.util.function.Consumer<List<ItemStack>> deliver) {
         Profile profile = plugin.profiles().get(player);
         if (!profile.isHydrated()) {
             // 数据还没载入：这时候既不能发（可能发的是别人的存档）也不能清队列
             plugin.getLogger().warning("玩家数据未载入，跳过待发放物品: " + player.getName());
-            return List.of();
+            return;
         }
-        PendingDelivery.Outcome outcome =
-                PendingDelivery.take(profile, this::persistBeforeDelivery);
-        if (outcome.saveFailed()) {
-            plugin.getLogger().warning("待发放物品落库失败，已放回队列稍后重试: " + player.getName());
-            Msg.info(player, plugin.settings().prefix(),
-                    "<red>商店购买的道具暂时无法发放</red> <gray>· 数据保存失败，已保留，请稍后再进一次战场。</gray>");
-            return List.of();
-        }
-        if (outcome.items().isEmpty()) {
-            return List.of();
-        }
-        List<ItemStack> items = new ArrayList<>(outcome.items().size());
-        for (String raw : outcome.items()) {
-            ItemStack stack = decodePending(raw);
-            if (stack == null) {
-                plugin.getLogger().warning("待发放物品无法还原，已跳过: " + raw);
-                continue;
+        Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
+            // 批次号：与清空队列在同一次落库里写进去，重复批次直接丢弃
+            long batch = profile.nextDeliveryBatch();
+            PendingDelivery.Outcome outcome =
+                    PendingDelivery.takeWithBatch(profile, batch, this::persistBeforeDelivery);
+            if (outcome.saveFailed()) {
+                plugin.getLogger().warning("待发放物品落库失败，已放回队列稍后重试: " + player.getName());
+                Bukkit.getScheduler().runTask(plugin, () -> {
+                    if (!player.isOnline()) {
+                        return;
+                    }
+                    Msg.info(player, plugin.settings().prefix(),
+                            "<red>商店购买的道具暂时无法发放</red> <gray>· 数据保存失败，已保留，请稍后再进一次战场。</gray>");
+                });
+                return;
             }
-            items.add(stack);
-        }
-        return items;
+            if (outcome.items().isEmpty()) {
+                return;
+            }
+            List<ItemStack> items = new ArrayList<>(outcome.items().size());
+            for (String raw : outcome.items()) {
+                ItemStack stack = decodePending(raw);
+                if (stack == null) {
+                    plugin.getLogger().warning("待发放物品无法还原，已跳过: " + raw);
+                    continue;
+                }
+                items.add(stack);
+            }
+            if (items.isEmpty()) {
+                return;
+            }
+            Bukkit.getScheduler().runTask(plugin, () -> {
+                if (!player.isOnline()) {
+                    return;
+                }
+                // 重复批次直接丢弃：已经有更新的批次提交了，这一批不能再发一遍
+                if (!profile.isCurrentBatch(batch)) {
+                    plugin.getLogger().warning("待发放批次 " + batch
+                            + " 已被更新的批次取代，丢弃: " + player.getName());
+                    return;
+                }
+                deliver.accept(items);
+            });
+        });
     }
 
-    /** 进战场时等待落库的上限：库挂掉时宁可这一局少发几件，也不能把主线程卡到 TCP 超时。 */
-    private static final long DELIVERY_SAVE_TIMEOUT_MS = 5_000L;
-
     /**
-     * 在交付前把档案写进库，并等它真的写完（带超时）。
+     * 在交付前把档案写进库。
      *
-     * <p>写法是"丢到异步线程 + 主线程等一下"而不是直接在主线程 JDBC：远端 MySQL
-     * 建连失败时 JDBC 会一直阻塞到操作系统的 TCP 超时（可能几十秒），
-     * 那份卡顿会落在所有玩家身上。这里把等待封顶在 5 秒，超时按失败处理（不发件、队列放回）。</p>
+     * <p>调用方已经在后台线程上，这里直接写库即可：远端 MySQL 建连失败时
+     * JDBC 会阻塞到操作系统的 TCP 超时（可能几十秒），但那条卡顿落在后台线程上，
+     * 不会拖住所有玩家（原来这条等待落在主线程，每个进战场的玩家都中招）。</p>
      */
     private boolean persistBeforeDelivery(Profile profile) {
-        java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
-        java.util.concurrent.atomic.AtomicBoolean ok = new java.util.concurrent.atomic.AtomicBoolean(false);
         try {
-            Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
-                try {
-                    ok.set(plugin.storage().save(profile));
-                } finally {
-                    done.countDown();
-                }
-            });
-        } catch (RuntimeException ex) {
-            // 调度器已关闭（关服/卸载）：退回直接写，至少不把队列丢了
             return plugin.storage().save(profile);
-        }
-        try {
-            if (!done.await(DELIVERY_SAVE_TIMEOUT_MS, java.util.concurrent.TimeUnit.MILLISECONDS)) {
-                plugin.getLogger().warning("待发放物品落库超时（" + DELIVERY_SAVE_TIMEOUT_MS
-                        + " ms），本次不发放: " + profile.getUuid());
-                return false;
-            }
-        } catch (InterruptedException ex) {
-            Thread.currentThread().interrupt();
+        } catch (RuntimeException ex) {
+            plugin.getLogger().warning("待发放物品落库异常: " + ex.getMessage());
             return false;
         }
-        return ok.get();
     }
 
     public int pendingCount(Player player) {
