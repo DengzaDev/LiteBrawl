@@ -36,7 +36,7 @@ src/main/java/com/litebrawl/
 ├── util/                    原子写盘等小工具
 ```
 
-> 本版本**不支持热更新**，`hotfix/` 已在 v1.0.5 移除。
+> 本版本**不支持热更新**，`hotfix/` 已在 v1.1.0 移除。
 > 改动要生效只能**停服 → 换 jar → 起服**；`/lb reload` 只重读 config.yml / messages.yml。
 
 约定：
