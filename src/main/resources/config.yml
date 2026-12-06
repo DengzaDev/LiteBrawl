@@ -524,64 +524,65 @@ hotfix:
 
 # ---------------- 外观（击杀/死亡播报、特效、聊天） ----------------
 # 用特殊商品在商店出售：special: cosmetic + cosmetic: <这里的 id>
+# 注意：外观的售价只认 shop.items.<商品>.price，这里不再写 price
+#      （原来这里也有一份 price，但代码从来没用它，改这里不会生效）
 cosmetics:
   items:
     kill_blood:
       type: KILL_MESSAGE
       name: "<red>撕裂播报</red>"
-      price: 60
       message: "<dark_red>☠ %killer%</dark_red> <gray>撕碎了</gray> <dark_red>%victim%</dark_red>"
     death_soul:
       type: DEATH_MESSAGE
       name: "<gray>灵魂播报</gray>"
-      price: 40
       message: "<gray>%victim% 的灵魂飘走了…</gray>"
     effect_totem:
       type: KILL_EFFECT
       name: "<gold>不死图腾特效</gold>"
-      price: 80
       particle: TOTEM_OF_UNDYING
       count: 40
     chat_gold:
       type: CHAT_EFFECT
       name: "<gold>金色聊天前缀</gold>"
-      price: 40
       prefix: "<gold>✦ </gold>"
     # ---- 名字样式：message 是 Tab/聊天的渲染（%name% 替换成玩家名），
     #      color 是头顶铭牌的纯色（渐变色头顶做不到，客户端限制）
     name_gold:
       type: NAME_STYLE
       name: "<gold>金色名字</gold>"
-      price: 50
       message: "<gold>%name%</gold>"
       color: GOLD
     name_rainbow:
       type: NAME_STYLE
       name: "<rainbow>渐变名字</rainbow>"
-      price: 120
       message: "<gradient:#ff7eb3:#7afcff>%name%</gradient>"
       color: LIGHT_PURPLE
     # ---- 称号：显示在名字后面的 [称号]
     title_slayer:
       type: TITLE
       name: "<red>称号：杀戮之王</red>"
-      price: 80
       message: "<red>杀戮之王</red>"
     title_tycoon:
       type: TITLE
       name: "<gold>称号：富可敌国</gold>"
-      price: 60
       message: "<gold>富可敌国</gold>"
 
 # ---------------- 网页配置管理 ----------------
 # 浏览器打开 http://127.0.0.1:8787/?token=<下面的 token> 即可在线改配置
 web:
   enabled: true
-  # 只监听本机；要外网访问改成 0.0.0.0 并自己做好防护
+  # 只监听本机；要远程访问改成 0.0.0.0
+  # 远程访问还需要两项配合，否则请求会被 403（Host 不受信任）：
+  #   1) allowed-hosts 里写上你实际访问用的域名或公网 IP（经过 NAT/反向代理时尤其必须）
+  #   2) 用 http://<公网IP>:8787/?token=<token> 访问
+  # 安全提示：后台等于服务器控制面，务必只在内网/隧道里开，并给 token 设长随机值
   bind: 127.0.0.1
   port: 8787
   # 首次启动自动生成，所有 /api 请求都要带它
   token: ""
+  # 额外允许的 Host（域名或 IP，可带端口）。
+  # 默认空 = 只允许本机回环；bind 0.0.0.0 时本机的局域网 IP 也自动允许。
+  allowed-hosts: []
   # 首次启动是否自动打开浏览器
   open-browser: true
 

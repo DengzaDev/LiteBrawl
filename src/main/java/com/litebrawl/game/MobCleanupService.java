@@ -19,6 +19,9 @@ import org.bukkit.scheduler.BukkitTask;
  * <p>光取消 EntitySpawnEvent 只能挡住「新生成」，从存档区块里读出来的旧怪不会触发那个事件，
  * 所以这里再加两道：启动时全量扫一遍、区块加载时扫该区块，外加一个定时兜底。</p>
  *
+ * <p>只清理插件注册的地图世界：原来遍历 {@code Bukkit.getWorlds()} 会每 10 秒
+ * 把同一台服务器上生存世界的动物、村民、宠物一起删掉（D3）。</p>
+ *
  * <p>假人（tag = litebrawl:bot）和 NPC 盔甲架会被跳过。</p>
  */
 public final class MobCleanupService implements Listener {
@@ -63,6 +66,9 @@ public final class MobCleanupService implements Listener {
         }
         int removed = 0;
         for (World world : Bukkit.getWorlds()) {
+            if (!plugin.maps().isMapWorld(world)) {
+                continue;
+            }
             removed += sweep(world);
         }
         if (removed > 0) {
@@ -87,6 +93,9 @@ public final class MobCleanupService implements Listener {
             return;
         }
         Chunk chunk = event.getChunk();
+        if (!plugin.maps().isMapWorld(chunk.getWorld())) {
+            return;
+        }
         for (Entity entity : chunk.getEntities()) {
             if (shouldRemove(entity)) {
                 entity.remove();

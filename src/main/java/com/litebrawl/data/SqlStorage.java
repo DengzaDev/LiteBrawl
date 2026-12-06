@@ -30,7 +30,8 @@ import java.util.UUID;
  */
 public final class SqlStorage implements Storage {
 
-    private static final String COLUMNS = "uuid,name,coins,experience,kills,deaths,assists,updated_at,cosmetics,settings";
+    private static final String COLUMNS = "uuid,name,coins,experience,kills,deaths,assists,updated_at,"
+            + "cosmetics,settings,pending_items,quiver_bonus";
 
     private final LiteBrawlPlugin plugin;
     private final Settings settings;
@@ -83,33 +84,61 @@ public final class SqlStorage implements Storage {
     }
 
     private void createTable() throws SQLException {
-        String ddl = "CREATE TABLE IF NOT EXISTS " + table + " ("
-                + "uuid VARCHAR(36) NOT NULL PRIMARY KEY,"
-                + "name VARCHAR(32) NOT NULL,"
-                + "coins BIGINT NOT NULL DEFAULT 0,"
-                + "experience BIGINT NOT NULL DEFAULT 0,"
-                + "kills INT NOT NULL DEFAULT 0,"
-                + "deaths INT NOT NULL DEFAULT 0,"
-                + "assists INT NOT NULL DEFAULT 0,"
-                + "cosmetics VARCHAR(512) NOT NULL DEFAULT '',"
-                + "settings VARCHAR(512) NOT NULL DEFAULT '',"
-                + "updated_at BIGINT NOT NULL DEFAULT 0)";
-        try (Statement st = connection.createStatement()) {
-            st.executeUpdate(ddl);
+        for (String sql : schemaStatements(table)) {
+            try (Statement st = connection.createStatement()) {
+                st.executeUpdate(sql);
+            } catch (SQLException ignored) {
+                // ADD COLUMN 的列已经存在；CREATE TABLE IF NOT EXISTS 不会走到这里
+            }
         }
-        // 老版本数据库补列（已经存在会抛错，忽略即可）
-        try (Statement st = connection.createStatement()) {
-            st.executeUpdate("ALTER TABLE " + table
-                    + " ADD COLUMN cosmetics VARCHAR(512) NOT NULL DEFAULT ''");
-        } catch (SQLException ignored) {
-            // 列已存在
-        }
-        try (Statement st = connection.createStatement()) {
-            st.executeUpdate("ALTER TABLE " + table
-                    + " ADD COLUMN settings VARCHAR(512) NOT NULL DEFAULT ''");
-        } catch (SQLException ignored) {
-            // 列已存在
-        }
+    }
+
+    /**
+     * 建表 + 补列的全部 SQL（按顺序执行）。
+     *
+     * <p>抽成静态方法是为了能对着真 SQLite 做迁移测试：老库（1.0.4 及更早）只有前 10 列，
+     * 补列后必须能直接读写新列，且不动已有数据。MySQL 用同一套语句（ADD COLUMN 语法通用）。</p>
+     */
+    static java.util.List<String> schemaStatements(String table) {
+        return java.util.List.of(
+                "CREATE TABLE IF NOT EXISTS " + table + " ("
+                        + "uuid VARCHAR(36) NOT NULL PRIMARY KEY,"
+                        + "name VARCHAR(32) NOT NULL,"
+                        + "coins BIGINT NOT NULL DEFAULT 0,"
+                        + "experience BIGINT NOT NULL DEFAULT 0,"
+                        + "kills INT NOT NULL DEFAULT 0,"
+                        + "deaths INT NOT NULL DEFAULT 0,"
+                        + "assists INT NOT NULL DEFAULT 0,"
+                        + "cosmetics VARCHAR(512) NOT NULL DEFAULT '',"
+                        + "settings VARCHAR(512) NOT NULL DEFAULT '',"
+                        + "pending_items VARCHAR(4096) NOT NULL DEFAULT '',"
+                        + "quiver_bonus INT NOT NULL DEFAULT 0,"
+                        + "updated_at BIGINT NOT NULL DEFAULT 0)",
+                // 老版本数据库补列
+                "ALTER TABLE " + table + " ADD COLUMN cosmetics VARCHAR(512) NOT NULL DEFAULT ''",
+                "ALTER TABLE " + table + " ADD COLUMN settings VARCHAR(512) NOT NULL DEFAULT ''",
+                // 已付费内容落盘（D1）。老库补列后默认值就是「没买过 / 没有待发放」，
+                // 玩家已有的硬币、外观、设置不受影响，不需要清库。
+                "ALTER TABLE " + table + " ADD COLUMN pending_items VARCHAR(4096) NOT NULL DEFAULT ''",
+                "ALTER TABLE " + table + " ADD COLUMN quiver_bonus INT NOT NULL DEFAULT 0");
+    }
+
+    /** 保存语句（SQLite 用 UPSERT 模拟 MySQL 的 ON DUPLICATE KEY）。 */
+    static String insertSql(String table, boolean mysql) {
+        String values = "(" + COLUMNS + ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?)";
+        return mysql
+                ? "INSERT INTO " + table + " " + values
+                + " ON DUPLICATE KEY UPDATE name=VALUES(name),coins=VALUES(coins),"
+                + "experience=VALUES(experience),kills=VALUES(kills),deaths=VALUES(deaths),"
+                + "assists=VALUES(assists),cosmetics=VALUES(cosmetics),settings=VALUES(settings),"
+                + "pending_items=VALUES(pending_items),quiver_bonus=VALUES(quiver_bonus),"
+                + "updated_at=VALUES(updated_at)"
+                : "INSERT INTO " + table + " " + values
+                + " ON CONFLICT(uuid) DO UPDATE SET name=excluded.name,coins=excluded.coins,"
+                + "experience=excluded.experience,kills=excluded.kills,deaths=excluded.deaths,"
+                + "assists=excluded.assists,cosmetics=excluded.cosmetics,settings=excluded.settings,"
+                + "pending_items=excluded.pending_items,quiver_bonus=excluded.quiver_bonus,"
+                + "updated_at=excluded.updated_at";
     }
 
     /**
@@ -275,7 +304,8 @@ public final class SqlStorage implements Storage {
 
     @Override
     public synchronized Optional<Profile> find(UUID uuid) {
-        String sql = "SELECT name,coins,experience,kills,deaths,assists,cosmetics,settings FROM " + table + " WHERE uuid = ?";
+        String sql = "SELECT name,coins,experience,kills,deaths,assists,cosmetics,settings,"
+                + "pending_items,quiver_bonus FROM " + table + " WHERE uuid = ?";
         try {
             ensureOpen();
             try (PreparedStatement ps = connection.prepareStatement(sql)) {
@@ -292,7 +322,9 @@ public final class SqlStorage implements Storage {
                     profile.setAssists(rs.getInt("assists"));
                     profile.loadCosmetics(rs.getString("cosmetics"));
                     profile.loadSettings(rs.getString("settings"));
-                    profile.setDirty(false);
+                    profile.loadPendingItems(rs.getString("pending_items"));
+                    profile.setQuiverBonus(rs.getInt("quiver_bonus"));
+                    profile.markHydrated();
                     return Optional.of(profile);
                 }
             }
@@ -304,15 +336,7 @@ public final class SqlStorage implements Storage {
 
     @Override
     public synchronized void save(Profile profile) {
-        String sql = mysql
-                ? "INSERT INTO " + table + " (" + COLUMNS + ") VALUES (?,?,?,?,?,?,?,?,?,?)"
-                + " ON DUPLICATE KEY UPDATE name=VALUES(name),coins=VALUES(coins),"
-                + "experience=VALUES(experience),kills=VALUES(kills),deaths=VALUES(deaths),"
-                + "assists=VALUES(assists),cosmetics=VALUES(cosmetics),settings=VALUES(settings),updated_at=VALUES(updated_at)"
-                : "INSERT INTO " + table + " (" + COLUMNS + ") VALUES (?,?,?,?,?,?,?,?,?,?)"
-                + " ON CONFLICT(uuid) DO UPDATE SET name=excluded.name,coins=excluded.coins,"
-                + "experience=excluded.experience,kills=excluded.kills,deaths=excluded.deaths,"
-                + "assists=excluded.assists,cosmetics=excluded.cosmetics,settings=excluded.settings,updated_at=excluded.updated_at";
+        String sql = insertSql(table, mysql);
         // 先取一致快照：保存线程不再触碰可变的 Profile 本体，
         // 避免保存途中主线程改钱/换外观读到撕裂的数据或抛 ConcurrentModificationException
         Profile.Snapshot snap = profile.snapshot();
@@ -327,10 +351,12 @@ public final class SqlStorage implements Storage {
                 ps.setInt(i++, snap.kills);
                 ps.setInt(i++, snap.deaths);
                 ps.setInt(i++, snap.assists);
-                // 顺序必须和 COLUMNS 完全一致：assists -> updated_at -> cosmetics -> settings
+                // 顺序必须和 COLUMNS 完全一致：assists -> updated_at -> cosmetics -> settings -> 新列
                 ps.setLong(i++, System.currentTimeMillis());
                 ps.setString(i++, snap.cosmetics);
-                ps.setString(i, snap.settings);
+                ps.setString(i++, snap.settings);
+                ps.setString(i++, snap.pendingItems);
+                ps.setInt(i, snap.quiverBonus);
                 ps.executeUpdate();
                 // 只在快照之后没人改过时才清脏标记，否则那次修改会丢
                 profile.markSaved(snap.revision);

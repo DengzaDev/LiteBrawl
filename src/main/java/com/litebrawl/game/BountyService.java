@@ -74,6 +74,16 @@ public final class BountyService {
         return amount == null || amount <= 0L ? 0L : amount;
     }
 
+    /**
+     * 只清连杀、保留赏金。
+     *
+     * <p>没有击杀者的死亡（掉岩浆、摔死、被假人打死）走这条：赏金还在尸体上，
+     * 下一个人杀掉他仍然能领到，不会凭空蒸发。</p>
+     */
+    public void clearStreak(UUID uuid) {
+        streaks.remove(uuid);
+    }
+
     /** 手动清零（例如被管理员踢出对局）。 */
     public void reset(UUID uuid) {
         streaks.remove(uuid);

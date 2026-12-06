@@ -89,7 +89,20 @@ public final class BoardPanelGui implements Listener {
         if (!stat.periodEnabled) {
             period = Period.ALL;
         }
+        final Stat shownStat = stat;
+        final Period shownPeriod = period;
+        // 榜单数据要查库：放到异步线程，查完再回主线程开界面（原来是点一下就主线程查库，D2）
+        Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
+            List<Profile> top = plugin.profiles().topPeriod(shownPeriod, shownStat.column, LIST_SIZE);
+            Bukkit.getScheduler().runTask(plugin, () -> {
+                if (player.isOnline()) {
+                    render(player, shownStat, shownPeriod, top);
+                }
+            });
+        });
+    }
 
+    private void render(Player player, Stat stat, Period period, List<Profile> top) {
         Holder holder = new Holder();
         String title = stat.label + " · " + period.label();
         Inventory inventory = Bukkit.createInventory(holder, SIZE,
@@ -97,7 +110,6 @@ public final class BoardPanelGui implements Listener {
                         + title + "</white>"));
         holder.inventory = inventory;
 
-        List<Profile> top = plugin.profiles().topPeriod(period, stat.column, LIST_SIZE);
         int rank = 1;
         for (Profile profile : top) {
             inventory.setItem(LIST_START + rank - 1, entry(rank, profile, stat));

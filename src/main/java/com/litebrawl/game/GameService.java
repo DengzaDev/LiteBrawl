@@ -189,8 +189,17 @@ public final class GameService {
         List<UUID> assists = plugin.combat().consumeAssists(victim, killer);
         playing.remove(victim.getUniqueId());
         plugin.quivers().clear(victim.getUniqueId());
-        plugin.quivers().resetBonus(victim.getUniqueId());
-        long stolenBounty = plugin.bounty().claim(victim);
+        // 箭袋扩容不再随死亡清空：那是花硬币买的解锁，清了又不退款等于反复收费（D1）。
+
+        // 赏金只在真的有击杀者时才「被领走」；没人杀（掉岩浆/摔死/被假人打死）时
+        // 只清连杀、保留赏金，否则 claim 先把赏金摘掉却没人领取，玩家的悬赏凭空蒸发（D9）。
+        long stolenBounty;
+        if (killer != null && killer.isOnline()) {
+            stolenBounty = plugin.bounty().claim(victim);
+        } else {
+            stolenBounty = 0L;
+            plugin.bounty().clearStreak(victim.getUniqueId());
+        }
 
         if (killer != null && killer.isOnline()) {
             Profile killerProfile = plugin.profiles().get(killer);

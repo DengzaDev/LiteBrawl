@@ -85,7 +85,7 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
         msg(sender, "<gray>—— <white>LiteBrawl</white> ——</gray>"
                 + "<newline><white>/maps create <目录名> <显示名></white> <dark_gray>创建地图</dark_gray>"
                 + "<newline><white>/maps list|select|delete</white> <dark_gray>地图列表/切换/删除</dark_gray>"
-                + "<newline><white>/map setspawn</white> <dark_gray>把脚下设为出生点</dark_gray>"
+                + "<newline><white>/map setspawn [地图id]</white> <dark_gray>把脚下设为出生点（同世界多图时指定 id）</dark_gray>"
                 + "<newline><white>/map scan [半径]</white> <dark_gray>扫描地图里已有的出生方块（默认用配置半径）</dark_gray>"
                 + "<newline><white>/map info</white> <dark_gray>当前地图信息</dark_gray>"
                 + "<newline><white>/map bar set|remove|list <榜单></white> <dark_gray>全息排行榜</dark_gray>"
@@ -171,18 +171,29 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
                     return;
                 }
                 String displayName = String.join(" ", Arrays.copyOfRange(args, 2, args.length));
-                String error = plugin.maps().create(args[1], displayName);
-                if (error != null) {
-                    msg(sender, "<red>%error%</red>", "error", error);
+                var result = plugin.maps().create(args[1], displayName);
+                if (result.error() != null) {
+                    msg(sender, "<red>%error%</red>", "error", result.error());
                     return;
                 }
+                LiteMap createdMap = result.map();
                 msg(sender, "<green>地图已创建: <white>%id%</white></green>"
-                                + "<newline><gray>下一步：站到出生点执行 </gray><white>/map setspawn</white>"
-                                + "<newline><gray>然后执行 </gray><white>/map scan</white><gray> 扫描绿宝石出生点</gray>",
-                        "id", args[1]);
-                // 顺带说明它不是当前地图时怎么切过去（否则玩家会以为"创建了却没生效"）
-                var createdMap = plugin.maps().byId(args[1]).orElse(null);
-                if (createdMap != null && !createdMap.id().equals(plugin.maps().activeId())) {
+                                + "<newline><gray>世界: <white>%world%</white></gray>",
+                        "id", createdMap.id(), "world", createdMap.worldName());
+                if (!createdMap.id().equalsIgnoreCase(args[1])) {
+                    // 同一世界注册第二张图：id 会自动加后缀，说清楚否则管理员以为建错了
+                    msg(sender, "<gray>这个世界已经有一张图，这张的 id 自动设为 <white>%id%</white>"
+                                    + "（世界仍是 <white>%world%</white>）</gray>",
+                            "id", createdMap.id(), "world", createdMap.worldName());
+                }
+                // 新建世界要补上时间/天气规则，否则新图会是默认的昼夜循环（D3）
+                plugin.applyWorldRules();
+                // 原来创建完只是发消息，创建者还站在原世界（用户报的第 10 条）
+                teleportToCreatedMap(sender, createdMap);
+                msg(sender, "<gray>下一步：站到出生点执行 </gray><white>/map setspawn "
+                        + createdMap.id() + "</white>"
+                        + "<newline><gray>然后执行 </gray><white>/map scan</white><gray> 扫描绿宝石出生点</gray>");
+                if (!createdMap.id().equals(plugin.maps().activeId())) {
                     msg(sender, "<gray>它还不是当前地图，切换过去用</gray> <white>/maps select "
                             + createdMap.id() + "</white> <gray>（会把所有人送到那张图）</gray>");
                 }
@@ -240,6 +251,37 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
         }
     }
 
+    /**
+     * 把创建者送到刚建好的地图。
+     *
+     * <p>有出生点就传到出生点；还没设出生点时传到世界的默认出生点并明确提示，
+     * 不静默失败（原来创建完创建者还站在原世界，用户报的第 10 条）。</p>
+     */
+    private void teleportToCreatedMap(CommandSender sender, LiteMap map) {
+        if (!(sender instanceof Player player)) {
+            return;
+        }
+        org.bukkit.Location spawn = map.spawn();
+        if (spawn != null) {
+            player.teleportAsync(spawn);
+            msg(sender, "<green>已把你传送到该地图的出生点。</green>");
+            return;
+        }
+        org.bukkit.World world = map.world();
+        if (world == null) {
+            msg(sender, "<yellow>世界还没加载完，暂时无法传送；加载好后用 </yellow><white>/maps select "
+                    + map.id() + "</white>");
+            return;
+        }
+        org.bukkit.Location fallback = world.getSpawnLocation();
+        player.teleportAsync(fallback);
+        msg(sender, "<yellow>这张图还没有设置出生点，先把你放在世界的默认出生点</yellow> <gray>(%x%, %y%, %z%)</gray>",
+                "x", String.valueOf(fallback.getBlockX()),
+                "y", String.valueOf(fallback.getBlockY()),
+                "z", String.valueOf(fallback.getBlockZ()));
+        msg(sender, "<gray>站到想当出生点的位置后执行 </gray><white>/map setspawn</white>");
+    }
+
     // ---------------- /map ----------------
 
     private void map(CommandSender sender, String[] args) {
@@ -257,8 +299,30 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
                     msg(sender, "<red>没有激活的地图，先执行 /maps create。</red>");
                     return;
                 }
+                if (args.length >= 2) {
+                    // /map setspawn <地图id>：同一世界有多张图时必须能指定写哪一张
+                    String error = plugin.maps().setSpawn(args[1], player.getLocation());
+                    if (error != null) {
+                        msg(sender, "<red>%error%</red>", "error", error);
+                        return;
+                    }
+                    msg(sender, "<green>地图 <white>%id%</white> 的出生点已设置为当前位置。</green>",
+                            "id", args[1]);
+                    return;
+                }
                 plugin.maps().setSpawn(player.getLocation());
                 msg(sender, "<green>出生点已设置为当前位置。</green>");
+                int sameWorld = 0;
+                for (LiteMap m : plugin.maps().all()) {
+                    if (player.getWorld().getName().equals(m.worldName())) {
+                        sameWorld++;
+                    }
+                }
+                if (sameWorld > 1) {
+                    msg(sender, "<gray>这个世界里有 %count% 张图，这次写的是当前激活的那张；"
+                                    + "要改别的用</gray> <white>/map setspawn <地图id></white>",
+                            "count", String.valueOf(sameWorld));
+                }
             }
             case "scan" -> scan(sender, args);
             case "info" -> {
@@ -462,7 +526,15 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
         com.litebrawl.data.Period period = args.length > 1
                 ? com.litebrawl.data.Period.byId(args[1])
                 : type.period();
-        List<Profile> top = plugin.profiles().topPeriod(period, type.column(), 10);
+        // 榜单要查库：异步查完再回主线程发消息，避免 /top 卡主线程（D2）
+        Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
+            List<Profile> top = plugin.profiles().topPeriod(period, type.column(), 10);
+            Bukkit.getScheduler().runTask(plugin, () -> sendLeaderboard(sender, type, period, top));
+        });
+    }
+
+    private void sendLeaderboard(CommandSender sender, BoardType type,
+                                 com.litebrawl.data.Period period, List<Profile> top) {
         if (top.isEmpty()) {
             msg(sender, "<gray>%label% 暂无数据。</gray>",
                     "label", type.defaultLabel() + (period == type.period() ? "" : " · " + period.label()));
@@ -1175,6 +1247,10 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
             }
             if (args.length == 2 && args[0].equalsIgnoreCase("bar")) {
                 return filter(List.of("set", "remove", "list"), args[1]);
+            }
+            if (args.length == 2 && args[0].equalsIgnoreCase("setspawn")) {
+                // 同一世界有多张图时，出生点要能指定写到哪张
+                return filter(mapIds(), args[1]);
             }
             if (args.length == 3 && args[0].equalsIgnoreCase("bar")) {
                 return filter(boardIds(), args[2]);

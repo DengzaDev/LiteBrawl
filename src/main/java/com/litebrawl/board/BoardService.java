@@ -149,15 +149,27 @@ public final class BoardService implements Listener {
     public void reload() {
         removeAllEntities();
         load();
-        refreshAll();
+        // 周期改了要重建定时器，否则 boards.update-seconds 改完不生效（D10）
+        restartTimer();
     }
 
     // ---------------- 生命周期 ----------------
 
     public void start() {
-        refreshAll();
+        restartTimer();
+    }
+
+    private void restartTimer() {
+        if (task != null) {
+            task.cancel();
+            task = null;
+        }
+        // 先出一次内容，不用等第一个周期（异步：启动/重载时也不该在主线程查库）
+        Bukkit.getScheduler().runTaskAsynchronously(plugin, this::refreshAllAsync);
         long ticks = plugin.settings().boardUpdateSeconds() * 20L;
-        task = Bukkit.getScheduler().runTaskTimer(plugin, this::refreshAll, ticks, ticks);
+        // 异步查库：buildText 会读 4 张榜，原来在主线程每 30 秒查 4 次，
+        // 与后台存档抢 SqlStorage 的同一把锁（D2）。这里只在后台算文本，主线程只负责改实体。
+        task = Bukkit.getScheduler().runTaskTimerAsynchronously(plugin, this::refreshAllAsync, ticks, ticks);
     }
 
     public void shutdown() {
@@ -193,7 +205,7 @@ public final class BoardService implements Listener {
         }
         panels.put(family, new Panel(type, location));
         save();
-        refresh(family);
+        refreshAll();
     }
 
     public boolean remove(BoardType type) {
@@ -223,24 +235,67 @@ public final class BoardService implements Listener {
         int next = Math.floorMod(index + direction, cycle.size());
         panel.type = cycle.get(next);
         save();
-        refresh(family);
+        refreshAll();
     }
 
     // ---------------- 刷新 ----------------
 
+    /**
+     * 刷新全部榜单。
+     *
+     * <p>必须在主线程调用（{@code place}/{@code cycle} 都在主线程）：这里只抓一份
+     * family -> type 快照，真正的查库与拼文本丢到异步线程，拼好的 Component 再回主线程贴到实体上。</p>
+     */
     public void refreshAll() {
-        for (String family : panels.keySet()) {
-            refresh(family);
+        Map<String, BoardType> types = new LinkedHashMap<>();
+        for (Map.Entry<String, Panel> entry : panels.entrySet()) {
+            types.put(entry.getKey(), entry.getValue().type);
         }
+        if (types.isEmpty()) {
+            return;
+        }
+        Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
+            Map<String, Component> texts = new LinkedHashMap<>();
+            for (Map.Entry<String, BoardType> entry : types.entrySet()) {
+                texts.put(entry.getKey(), buildText(entry.getValue()));
+            }
+            Bukkit.getScheduler().runTask(plugin, () -> {
+                if (!plugin.isEnabled()) {
+                    return;
+                }
+                for (Map.Entry<String, Component> entry : texts.entrySet()) {
+                    apply(entry.getKey(), entry.getValue());
+                }
+            });
+        });
     }
 
-    private void refresh(String family) {
+    /** 定时器/文件重载走这条：已经不在主线程，直接建快照。 */
+    private void refreshAllAsync() {
+        Map<String, BoardType> types = new LinkedHashMap<>();
+        for (Map.Entry<String, Panel> entry : panels.entrySet()) {
+            types.put(entry.getKey(), entry.getValue().type);
+        }
+        Map<String, Component> texts = new LinkedHashMap<>();
+        for (Map.Entry<String, BoardType> entry : types.entrySet()) {
+            texts.put(entry.getKey(), buildText(entry.getValue()));
+        }
+        Bukkit.getScheduler().runTask(plugin, () -> {
+            if (!plugin.isEnabled()) {
+                return;
+            }
+            for (Map.Entry<String, Component> entry : texts.entrySet()) {
+                apply(entry.getKey(), entry.getValue());
+            }
+        });
+    }
+
+    /** 主线程：把文本贴到实体上（必要时生成实体）。 */
+    private void apply(String family, Component text) {
         Panel panel = panels.get(family);
         if (panel == null || panel.location.getWorld() == null) {
             return;
         }
-        Component text = buildText(panel.type);
-
         TextDisplay display = findEntity(panel.location, DISPLAY_TAG + family, TextDisplay.class);
         if (display == null) {
             display = panel.location.getWorld().spawn(panel.location, TextDisplay.class);

@@ -75,8 +75,9 @@ public final class TeamService implements Listener {
             return leader;
         }
 
+        /** 只读视图：外面拿不到内部集合，避免异步遍历时被改出 ConcurrentModificationException。 */
         public Set<UUID> members() {
-            return members;
+            return java.util.Collections.unmodifiableSet(members);
         }
 
         public int size() {
@@ -84,12 +85,20 @@ public final class TeamService implements Listener {
         }
     }
 
+    /**
+     * 待接受的邀请。
+     *
+     * <p>除了队伍名还记下**队长 UUID**：队伍名就是队长玩家名，队长解散后重建同名队伍、
+     * 或者同名账号出现时，只按名字反查会解析到另一支队伍（D4）。</p>
+     */
     private static final class Invite {
         private final String teamName;
+        private final UUID leader;
         private final long expiresAt;
 
-        private Invite(String teamName, long expiresAt) {
+        private Invite(String teamName, UUID leader, long expiresAt) {
             this.teamName = teamName;
+            this.leader = leader;
             this.expiresAt = expiresAt;
         }
     }
@@ -164,8 +173,10 @@ public final class TeamService implements Listener {
             return "对方已经有队伍了";
         }
 
-        invites.put(target.getUniqueId(), new Invite(team.name,
+        invites.put(target.getUniqueId(), new Invite(team.name, team.leader,
                 System.currentTimeMillis() + plugin.settings().teamInviteSeconds() * 1000L));
+        // 顺带清掉过期邀请：没人接受的那些原来会一直留在 map 里（D15）
+        pruneExpiredInvites();
 
         Msg.info(from, plugin.settings().prefix(), "<gray>已邀请</gray> <white>%target%</white>",
                 "target", target.getName());
@@ -180,6 +191,7 @@ public final class TeamService implements Listener {
     }
 
     public String accept(Player player) {
+        pruneExpiredInvites();
         Invite invite = invites.get(player.getUniqueId());
         if (invite == null) {
             return "没有待处理的邀请";
@@ -189,9 +201,11 @@ public final class TeamService implements Listener {
             return "邀请已过期";
         }
         Team team = findByName(invite.teamName);
-        if (team == null) {
+        // 名字只是显示用：真正校验的是「队长还是当初邀请你的那个人」，
+        // 否则同名队伍会让玩家加入陌生人的队（D4）
+        if (team == null || !team.leader.equals(invite.leader)) {
             invites.remove(player.getUniqueId());
-            return "该队伍已经不存在了";
+            return "该邀请已失效";
         }
         if (team.size() >= plugin.settings().teamMaxSize()) {
             invites.remove(player.getUniqueId());
@@ -532,5 +546,11 @@ public final class TeamService implements Listener {
                 online.sendMessage(component);
             }
         }
+    }
+
+    /** 清掉已经过期的邀请，避免 Map 长服上只增不减（D15）。 */
+    private void pruneExpiredInvites() {
+        long now = System.currentTimeMillis();
+        invites.entrySet().removeIf(entry -> entry.getValue().expiresAt < now);
     }
 }

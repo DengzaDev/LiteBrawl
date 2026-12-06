@@ -246,8 +246,9 @@ public final class BoostService {
 
     // ---------------- 定时计划 ----------------
 
+    /** 只读快照：外部拿不到内部 List，避免调用方顺手增删（D12）。 */
     public List<Schedule> schedules() {
-        return schedules;
+        return List.copyOf(schedules);
     }
 
     public String addSchedule(String time, int durationSeconds, double multiplier,

@@ -9,7 +9,15 @@ import org.bukkit.World;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
+import org.bukkit.event.Listener;
+import org.bukkit.event.player.PlayerRespawnEvent;
 import org.bukkit.scheduler.BukkitTask;
+
+import java.util.HashMap;
+import java.util.Map;
+import java.util.UUID;
 
 /**
  * 即死方块（默认竹马赛克）。
@@ -19,12 +27,18 @@ import org.bukkit.scheduler.BukkitTask;
  * 事件驱动的写法在这些情况下会静默失效。轮询的代价是每个在线玩家每 0.25 秒
  * 两次 getBlockAt，可以忽略。</p>
  */
-public final class LethalBlockService {
+public final class LethalBlockService implements Listener {
 
     private static final int CHECK_TICKS = 5;
 
     private final LiteBrawlPlugin plugin;
     private BukkitTask task;
+    /**
+     * 为了吃伤害而临时切成生存的玩家，记住他原来的模式，死亡/重生后要还回去。
+     *
+     * <p>原来切完就不管了：管理员用创造模式做地图时踩到竹马赛克，会被永久降成生存（D14）。</p>
+     */
+    private final Map<UUID, GameMode> restoreMode = new HashMap<>();
 
     public LethalBlockService(LiteBrawlPlugin plugin) {
         this.plugin = plugin;
@@ -102,8 +116,40 @@ public final class LethalBlockService {
         }
         // 创造模式对伤害免疫，这里临时切回生存再判定，否则这条规则对被 op 的测试账号永远无效
         if (player.getGameMode() == GameMode.CREATIVE) {
+            restoreMode.put(player.getUniqueId(), GameMode.CREATIVE);
             player.setGameMode(GameMode.SURVIVAL);
         }
         player.damage(1.0E9D);
+        // 兜底：万一本 tick 没死（被别的插件取消了伤害），2 tick 后还活着就把模式还回去
+        Bukkit.getScheduler().runTaskLater(plugin, () -> {
+            if (!restoreMode.containsKey(player.getUniqueId())) {
+                return;
+            }
+            if (player.isOnline() && !player.isDead()) {
+                restoreGameMode(player);
+            }
+        }, 2L);
+    }
+
+    /** 重生后把临时切成生存的创造模式玩家还原（死亡时兜底那条不会执行）。 */
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onRespawn(PlayerRespawnEvent event) {
+        Player player = event.getPlayer();
+        if (!restoreMode.containsKey(player.getUniqueId())) {
+            return;
+        }
+        // 重生事件期间改模式会被服务端覆盖，放到下一 tick
+        Bukkit.getScheduler().runTask(plugin, () -> {
+            if (player.isOnline()) {
+                restoreGameMode(player);
+            }
+        });
+    }
+
+    private void restoreGameMode(Player player) {
+        GameMode original = restoreMode.remove(player.getUniqueId());
+        if (original != null && player.getGameMode() != original) {
+            player.setGameMode(original);
+        }
     }
 }

@@ -45,6 +45,12 @@ public final class PlayerListener implements Listener {
         plugin.game().quit(player);
         plugin.teams().quit(player);
         plugin.sidebar().remove(player);
+        // 按玩家维度保存的状态都要一起清：原来只清了上面四家，反刷分历史、赏金连杀、
+        // 战斗标签、地图投票都会对离线玩家永久保留（票还会继续计入轮换，D6）。
+        plugin.antiFarm().clear(player.getUniqueId());
+        plugin.bounty().reset(player.getUniqueId());
+        plugin.combatTag().clear(player.getUniqueId());
+        plugin.votes().remove(player.getUniqueId());
         plugin.profiles().unload(player);
     }
 

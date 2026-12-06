@@ -40,6 +40,15 @@ public final class VoteService {
         return votes.get(player.getUniqueId());
     }
 
+    /**
+     * 清掉某个玩家的票。
+     *
+     * <p>退出时要调：原来离线玩家的票继续计入轮换结果，等于「投完就下线」的票永远有效（D6）。</p>
+     */
+    public void remove(UUID uuid) {
+        votes.remove(uuid);
+    }
+
     /** 票数统计（按票数降序）。 */
     public List<Map.Entry<String, Integer>> tally() {
         Map<String, Integer> counts = new LinkedHashMap<>();

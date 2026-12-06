@@ -94,6 +94,8 @@ public final class NpcService implements Listener {
     private final LiteBrawlPlugin plugin;
     private final File file;
     private final Map<String, Npc> npcs = new LinkedHashMap<>();
+    /** 已分配过的最大序号，保证删掉 NPC 后重建不会复用旧 id（D5）。 */
+    private int npcSeq;
 
     public NpcService(LiteBrawlPlugin plugin) {
         this.plugin = plugin;
@@ -104,6 +106,7 @@ public final class NpcService implements Listener {
 
     public void load() {
         npcs.clear();
+        npcSeq = 0;
         if (!file.exists()) {
             return;
         }
@@ -127,8 +130,47 @@ public final class NpcService implements Listener {
                     (float) section.getDouble("yaw"), 0.0F);
             npcs.put(id, new Npc(id, type, location,
                     section.getString("skin", ""), section.getString("name", "")));
+            // 重启后序号要接着已有 id 的最大后缀，否则又会从 1 开始覆盖
+            npcSeq = Math.max(npcSeq, trailingNumber(id));
         }
         spawnAll();
+    }
+
+    /** 取 id 里最后一个 '_' 后面的数字；不是这个格式返回 0。 */
+    static int trailingNumber(String id) {
+        if (id == null) {
+            return 0;
+        }
+        int underscore = id.lastIndexOf('_');
+        if (underscore < 0 || underscore == id.length() - 1) {
+            return 0;
+        }
+        try {
+            return Math.max(0, Integer.parseInt(id.substring(underscore + 1)));
+        } catch (NumberFormatException ex) {
+            return 0;
+        }
+    }
+
+    /**
+     * 生成一个没被占用的 id。
+     *
+     * <p>原来用 {@code npcs.size() + 1}：建两个、删一个、再建一个就会复用已有 id，
+     * {@code npcs.put} 直接覆盖旧 NPC 的坐标，存档里也丢一条（D5）。</p>
+     *
+     * @param from 从哪个序号之后开始找
+     */
+    static GeneratedId nextId(String prefix, int from, java.util.function.Predicate<String> taken) {
+        int seq = Math.max(0, from);
+        String id;
+        do {
+            id = prefix + "_" + (++seq);
+        } while (taken.test(id));
+        return new GeneratedId(seq, id);
+    }
+
+    /** 生成结果：新序号 + 新 id。 */
+    record GeneratedId(int seq, String id) {
     }
 
     public void save() {
@@ -157,7 +199,9 @@ public final class NpcService implements Listener {
     // ---------------- 创建 / 删除 ----------------
 
     public String create(NpcType type, Location location, Player creator) {
-        String id = type.id() + "_" + (npcs.size() + 1);
+        GeneratedId generated = nextId(type.id(), npcSeq, npcs::containsKey);
+        npcSeq = generated.seq();
+        String id = generated.id();
         String skin = creator == null ? "" : creator.getName();
         Npc npc = new Npc(id, type, location.clone(), skin, type.label());
         npcs.put(id, npc);

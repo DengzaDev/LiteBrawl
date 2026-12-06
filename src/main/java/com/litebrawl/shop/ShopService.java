@@ -22,11 +22,9 @@ import org.bukkit.potion.PotionEffectType;
 import org.bukkit.potion.PotionType;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
-import java.util.UUID;
 import java.util.Map;
 
 /**
@@ -41,8 +39,6 @@ public final class ShopService {
     private final NamespacedKey priceKey;
 
     private final Map<String, ShopItem> byKey = new LinkedHashMap<>();
-    /** 已买但还没发放的物品（进战场时统一给） */
-    private final Map<UUID, List<ItemStack>> pending = new HashMap<>();
     private final Map<Integer, ShopItem> bySlot = new LinkedHashMap<>();
     private int rows = 3;
 
@@ -75,6 +71,14 @@ public final class ShopService {
             int slot = Math.max(0, Math.min(size - 1, entry.getInt("slot", 0)));
             if (bySlot.containsKey(slot)) {
                 plugin.getLogger().warning("shop.items." + key + " 的 slot " + slot + " 已被占用，已跳过");
+                continue;
+            }
+            // YAML 键区分大小写，但查找时统一转小写：Apple / apple 会映射到同一个 map key，
+            // 后写入的会覆盖前一个，玩家点 A 却买到 B 的货（D11）。直接跳过并告警。
+            String lookupKey = key.toLowerCase(Locale.ROOT);
+            if (byKey.containsKey(lookupKey)) {
+                plugin.getLogger().warning("shop.items." + key + " 与已有商品仅大小写不同，已跳过"
+                        + "（商品 key 不区分大小写）");
                 continue;
             }
 
@@ -110,7 +114,7 @@ public final class ShopService {
                     entry.getInt("amplifier", 0),
                     special,
                     cosmeticId);
-            byKey.put(key.toLowerCase(Locale.ROOT), item);
+            byKey.put(lookupKey, item);
             bySlot.put(slot, item);
         }
     }
@@ -157,7 +161,9 @@ public final class ShopService {
             lore.add(Msg.mini(line.replace("%price%", String.valueOf(item.price()))));
         }
         meta.lore(lore);
-        meta.getPersistentDataContainer().set(priceKey, PersistentDataType.STRING, item.key());
+        // 存小写，和 byKey 的查找键保持一致（旧物品里可能是原始大小写，itemOf 仍然兼容）
+        meta.getPersistentDataContainer().set(priceKey, PersistentDataType.STRING,
+                item.key().toLowerCase(Locale.ROOT));
         meta.addItemFlags(ItemFlag.HIDE_ATTRIBUTES);
         stack.setItemMeta(meta);
         return stack;
@@ -178,15 +184,99 @@ public final class ShopService {
         return stack;
     }
 
-    /** 取走待发放物品（进战场时调用）。 */
+    /**
+     * 取走待发放物品（进战场时调用）。
+     *
+     * <p>队列存在玩家数据里（重启不丢），这里取出来的同时就清空并异步落库：
+     * 即使发完立刻崩服，也不会重复发第二遍。</p>
+     */
     public List<ItemStack> consumePending(Player player) {
-        List<ItemStack> items = pending.remove(player.getUniqueId());
-        return items == null ? List.of() : items;
+        Profile profile = plugin.profiles().get(player);
+        List<String> encoded = profile.drainPendingItems();
+        if (encoded.isEmpty()) {
+            return List.of();
+        }
+        plugin.profiles().saveAsync(profile);
+        List<ItemStack> items = new ArrayList<>(encoded.size());
+        for (String raw : encoded) {
+            ItemStack stack = decodePending(raw);
+            if (stack == null) {
+                plugin.getLogger().warning("待发放物品无法还原，已跳过: " + raw);
+                continue;
+            }
+            items.add(stack);
+        }
+        return items;
     }
 
     public int pendingCount(Player player) {
-        List<ItemStack> items = pending.get(player.getUniqueId());
-        return items == null ? 0 : items.size();
+        return plugin.profiles().get(player).pendingItems().size();
+    }
+
+    /**
+     * 待发放物品的存储编码：{@code key|MATERIAL|amount|effect|duration|amplifier}。
+     *
+     * <p>不直接序列化 ItemStack：那串二进制依赖 Bukkit 内部注册表，跨版本/跨端容易炸；
+     * 这里只存「还原一件物品真正需要的字段」，配置文件改了商品也能按材质还原。</p>
+     */
+    private String encodePending(ShopItem item) {
+        String effect = item.potionEffect() == null ? "-" : item.potionEffect().getKey().getKey();
+        return item.key().toLowerCase(Locale.ROOT) + "|"
+                + item.material().name() + "|"
+                + item.amount() + "|"
+                + effect + "|"
+                + item.duration() + "|"
+                + item.amplifier();
+    }
+
+    private ItemStack decodePending(String encoded) {
+        String[] parts = encoded.split("\\|", -1);
+        if (parts.length < 3) {
+            return null;
+        }
+        ShopItem configItem = byKey.get(parts[0]);
+        Material material = configItem != null
+                ? configItem.material() : Material.matchMaterial(parts[1].toUpperCase(Locale.ROOT));
+        if (material == null || material.isAir()) {
+            return null;
+        }
+        int amount = 1;
+        try {
+            amount = Math.max(1, Integer.parseInt(parts[2].trim()));
+        } catch (NumberFormatException ignored) {
+            // 用默认值 1
+        }
+        ItemStack stack = new ItemStack(material, amount);
+        ItemMeta rawMeta = stack.getItemMeta();
+        if (rawMeta == null) {
+            return stack;
+        }
+        ItemMeta meta = rawMeta;
+        PotionEffectType effectType = parts.length > 3 && !"-".equals(parts[3])
+                ? PotionEffectType.getByName(parts[3].toUpperCase(Locale.ROOT)) : null;
+        if (effectType != null && rawMeta instanceof PotionMeta potionMeta) {
+            potionMeta.setBasePotionType(PotionType.WATER);
+            potionMeta.addCustomEffect(new PotionEffect(effectType,
+                    parseInt(parts, 4, 200, 1), parseInt(parts, 5, 0, 0)), true);
+            meta = potionMeta;
+        }
+        if (configItem != null) {
+            meta.displayName(Msg.mini(configItem.name()));
+        }
+        meta.addItemFlags(ItemFlag.HIDE_ATTRIBUTES);
+        stack.setItemMeta(meta);
+        return stack;
+    }
+
+    private static int parseInt(String[] parts, int index, int fallback, int min) {
+        if (parts.length <= index) {
+            return fallback;
+        }
+        try {
+            return Math.max(min, Integer.parseInt(parts[index].trim()));
+        } catch (NumberFormatException ex) {
+            return fallback;
+        }
     }
 
     public ShopItem itemOf(ItemStack stack) {
@@ -204,6 +294,11 @@ public final class ShopService {
     /** @return 是否购买成功 */
     public boolean purchase(Player player, ShopItem item) {
         Profile profile = plugin.profiles().get(player);
+        // 数据还在异步载入时不要扣钱：载入完成会整体覆盖这个占位对象，刚扣的款和刚买的东西都会消失
+        if (!profile.isHydrated()) {
+            Msg.info(player, plugin.settings().prefix(), "<yellow>数据还在加载，请稍后再试。</yellow>");
+            return false;
+        }
 
         if (item.special() == ShopItem.Special.COSMETIC) {
             var cosmetic = plugin.cosmetics().get(item.cosmeticId());
@@ -230,7 +325,10 @@ public final class ShopService {
             }
         }
 
-        if (profile.getCoins() < item.price()) {
+        // 扣款结果直接决定后续：takeCoins 在余额不足时返回 false 且不扣钱。
+        // 原来是「先 getCoins() 预检 + 再 takeCoins() 丢掉返回值」，两次加锁之间有空窗，
+        // 任何把经济挪到异步线程的改动都会立刻变成免费购买（D7）。
+        if (!profile.takeCoins(item.price())) {
             Msg.info(player, plugin.settings().prefix(),
                     "<red>硬币不足</red> <dark_gray>·</dark_gray> <gray>需要 <gold>%price%</gold>，你有 <gold>%have%</gold></gray>",
                     "price", String.valueOf(item.price()),
@@ -239,39 +337,32 @@ public final class ShopService {
             return false;
         }
 
-        profile.takeCoins(item.price());
-        plugin.profiles().saveAsync(profile);
-
         if (item.special() == ShopItem.Special.COSMETIC) {
             var cosmetic = plugin.cosmetics().get(item.cosmeticId());
             plugin.cosmetics().unlockAndEquip(player, cosmetic);
+            plugin.profiles().saveAsync(profile);
             Msg.info(player, plugin.settings().prefix(),
                     "<green>已解锁并装备</green> <white>%name%</white> <dark_gray>·</dark_gray> <gold>-%price%</gold> <gray>硬币</gray>",
                     "name", Msg.plain(Msg.mini(cosmetic.name())),
                     "price", String.valueOf(item.price()));
         } else if (item.special() == ShopItem.Special.QUIVER) {
             int newMax = plugin.quivers().upgrade(player);
+            if (newMax < 0) {
+                // 理论上预检已经挡住；真发生了就退款，绝不吞硬币
+                profile.addCoins(item.price());
+                plugin.profiles().saveAsync(profile);
+                Msg.info(player, plugin.settings().prefix(), "<red>箭袋已经到上限了，硬币已退回。</red>");
+                return false;
+            }
+            // upgrade() 内部已经把扩容写进 Profile 并异步保存，这里不再重复保存
             Msg.info(player, plugin.settings().prefix(),
                     "<green>箭袋上限提升到</green> <white>%max%</white> <gray>支</gray> <dark_gray>·</dark_gray> <gold>-%price%</gold> <gray>硬币</gray>",
                     "max", String.valueOf(newMax),
                     "price", String.valueOf(item.price()));
         } else {
-            ItemStack stack = new ItemStack(item.material(), item.amount());
-            ItemMeta rawMeta = stack.getItemMeta();
-            if (rawMeta != null) {
-                ItemMeta meta = rawMeta;
-                if (item.potionEffect() != null && rawMeta instanceof PotionMeta potionMeta) {
-                    potionMeta.setBasePotionType(PotionType.WATER);
-                    potionMeta.addCustomEffect(
-                            new PotionEffect(item.potionEffect(), item.duration(), item.amplifier()), true);
-                    meta = potionMeta;
-                }
-                meta.displayName(Msg.mini(item.name()));
-                meta.addItemFlags(ItemFlag.HIDE_ATTRIBUTES);
-                stack.setItemMeta(meta);
-            }
-            // 不立刻发放：进待发放队列，下一次进战场时由 giveKit 一起给
-            pending.computeIfAbsent(player.getUniqueId(), key -> new ArrayList<>()).add(stack);
+            // 不立刻发放：进玩家数据里的待发放队列（重启不丢），下一次进战场时由 giveKit 一起给
+            profile.addPendingItem(encodePending(item));
+            plugin.profiles().saveAsync(profile);
             Msg.info(player, plugin.settings().prefix(),
                     "<green>已购买</green> <white>%name%</white> <dark_gray>·</dark_gray> <gold>-%price%</gold> <gray>硬币</gray>",
                     "name", Msg.plain(Msg.mini(item.name())),

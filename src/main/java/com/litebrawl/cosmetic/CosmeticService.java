@@ -72,6 +72,11 @@ public final class CosmeticService {
                     plugin.getLogger().warning("cosmetics.items." + id + " 的 color 无效: " + rawColor);
                 }
             }
+            if (section.isSet("price")) {
+                // 老模板里每个外观都带 price，但代码从没用过它：真实售价在 shop.items.<商品>.price
+                plugin.getLogger().warning("cosmetics.items." + id + ".price 不生效"
+                        + "（外观售价以 shop.items 里对应商品的 price 为准），可以删掉这一行");
+            }
             byId.put(id.toLowerCase(Locale.ROOT), new Cosmetic(id, type,
                     section.getString("name", id),
                     section.getLong("price", 0L),

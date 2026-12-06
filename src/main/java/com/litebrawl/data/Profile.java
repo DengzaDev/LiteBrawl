@@ -1,7 +1,9 @@
 package com.litebrawl.data;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -29,12 +31,24 @@ public final class Profile {
     private volatile boolean dirty;
     /** 每次修改自增，用于判断异步保存期间是否又被改过。 */
     private long revision;
+    /**
+     * 是否已经从数据库读到过真实数据。
+     *
+     * <p>主线程 {@code ProfileService.get()} 不再读库，缓存未命中时先建一个空占位对象并异步载入。
+     * 在载入完成前这个标记是 false：此时保存会把库里的真实余额覆盖成 0，必须跳过。
+     * 库里没有这行（新玩家）时也要显式标记，否则永远存不进去。</p>
+     */
+    private volatile boolean hydrated;
 
     /** 已购买的外观 id 与「类别 -> 已装备 id」 */
     private final Set<String> ownedCosmetics = new LinkedHashSet<>();
     private final Map<String, String> equippedCosmetics = new LinkedHashMap<>();
     /** 个人设置：sidebar/tab/combat-notify/sounds/layout ... */
     private final Map<String, String> settings = new LinkedHashMap<>();
+    /** 商店已买、还没在进战场时发放的物品（编码后的字符串，见 ShopService 的编解码） */
+    private final List<String> pendingItems = new ArrayList<>();
+    /** 商店买的箭袋扩容格数（永久解锁，上限由 kit.max-arrow-bonus 限制） */
+    private int quiverBonus;
 
     public Profile(UUID uuid, String name) {
         this.uuid = uuid;
@@ -55,6 +69,8 @@ public final class Profile {
         public final int assists;
         public final String cosmetics;
         public final String settings;
+        public final String pendingItems;
+        public final int quiverBonus;
         /** 生成快照时的版本号，保存完成后用它判断要不要清 dirty。 */
         public final long revision;
 
@@ -68,6 +84,8 @@ public final class Profile {
             this.assists = profile.assists;
             this.cosmetics = profile.serializeCosmeticsLocked();
             this.settings = profile.serializeSettingsLocked();
+            this.pendingItems = profile.serializePendingItemsLocked();
+            this.quiverBonus = profile.quiverBonus;
             this.revision = profile.revision;
         }
     }
@@ -75,6 +93,42 @@ public final class Profile {
     /** 取一份一致快照（序列化也在锁内完成）。 */
     public synchronized Snapshot snapshot() {
         return new Snapshot(this);
+    }
+
+    /** 是否已经拿到库里的真实数据；false 时禁止保存（否则会把真实余额覆盖成 0）。 */
+    public boolean isHydrated() {
+        return hydrated;
+    }
+
+    /** 库里没有这行：当前这些 0 就是正确值，可以入库了。 */
+    public synchronized void markHydrated() {
+        this.hydrated = true;
+        this.dirty = false;
+    }
+
+    /**
+     * 把刚读到的那份数据灌进**同一个实例**，而不是换掉缓存里的对象。
+     *
+     * <p>这样即使有别的服务已经拿到了这个 Profile 的引用（侧边栏、展示名），
+     * 载入完成后它们看到的也是真实数据，不会拿着一个已经作废的对象。</p>
+     */
+    public synchronized void hydrateFrom(Profile other) {
+        this.coins = other.coins;
+        this.experience = other.experience;
+        this.kills = other.kills;
+        this.deaths = other.deaths;
+        this.assists = other.assists;
+        this.quiverBonus = other.quiverBonus;
+        this.ownedCosmetics.clear();
+        this.ownedCosmetics.addAll(other.ownedCosmetics);
+        this.equippedCosmetics.clear();
+        this.equippedCosmetics.putAll(other.equippedCosmetics);
+        this.settings.clear();
+        this.settings.putAll(other.settings);
+        this.pendingItems.clear();
+        this.pendingItems.addAll(other.pendingItems);
+        this.hydrated = true;
+        this.dirty = false;
     }
 
     /**
@@ -348,5 +402,66 @@ public final class Profile {
             }
         }
         dirty = false;
+    }
+
+    // ---------------- 商店待发放物品 ----------------
+
+    /** 记一件已付费、等进战场时再发的物品（参数是 {@code ShopService} 的编码串）。 */
+    public synchronized void addPendingItem(String encoded) {
+        if (encoded == null || encoded.isBlank()) {
+            return;
+        }
+        pendingItems.add(encoded);
+        touch();
+    }
+
+    public synchronized List<String> pendingItems() {
+        return new ArrayList<>(pendingItems);
+    }
+
+    /** 取走全部待发放物品并清空（发放一次就没了）。 */
+    public synchronized List<String> drainPendingItems() {
+        if (pendingItems.isEmpty()) {
+            return List.of();
+        }
+        List<String> drained = new ArrayList<>(pendingItems);
+        pendingItems.clear();
+        touch();
+        return drained;
+    }
+
+    /** 序列化成 {@code a;b;c} 存一列；分号只做分隔，编码里不允许出现。 */
+    public synchronized String serializePendingItems() {
+        return serializePendingItemsLocked();
+    }
+
+    private String serializePendingItemsLocked() {
+        return String.join(";", pendingItems);
+    }
+
+    public synchronized void loadPendingItems(String raw) {
+        pendingItems.clear();
+        if (raw != null && !raw.isBlank()) {
+            for (String item : raw.split(";")) {
+                if (!item.isBlank()) {
+                    pendingItems.add(item.trim());
+                }
+            }
+        }
+    }
+
+    // ---------------- 箭袋扩容 ----------------
+
+    public synchronized int quiverBonus() {
+        return quiverBonus;
+    }
+
+    public synchronized void setQuiverBonus(int bonus) {
+        int next = Math.max(0, bonus);
+        if (next == quiverBonus) {
+            return;
+        }
+        this.quiverBonus = next;
+        touch();
     }
 }

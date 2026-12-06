@@ -19,6 +19,8 @@ public final class RotationService {
 
     private final LiteBrawlPlugin plugin;
     private int remainingSeconds;
+    /** 上一次生效的周期；用来判断 reload 时该不该重置倒计时（D10）。 */
+    private int configuredSeconds = -1;
     private BukkitTask task;
 
     public RotationService(LiteBrawlPlugin plugin) {
@@ -26,16 +28,7 @@ public final class RotationService {
     }
 
     public void start() {
-        if (!plugin.settings().rotationEnabled()) {
-            return;
-        }
-        if (plugin.maps().all().size() < 2) {
-            plugin.getLogger().info("注册地图少于 2 张，自动轮换不启用（加了第二张图重启即可生效）。");
-            return;
-        }
-        remainingSeconds = plugin.settings().rotationSeconds();
-        task = Bukkit.getScheduler().runTaskTimer(plugin, this::tick, 20L, 20L);
-        plugin.getLogger().info("地图轮换已启用：每 " + remainingSeconds + " 秒切换一次");
+        startInternal(-1);
     }
 
     public void stop() {
@@ -45,9 +38,39 @@ public final class RotationService {
         }
     }
 
+    /**
+     * 重启定时器。
+     *
+     * <p>{@code /lb reload} 与网页保存都会走这里：把还没走完的倒计时带过去，
+     * 只有 {@code rotation.seconds} 真的改了才重置，否则玩家会看到
+     * 「提示 30 秒后轮换」然后倒计时被打回满值（D10）。</p>
+     */
     public void restart() {
+        int carried = task == null ? -1 : remainingSeconds;
         stop();
-        start();
+        startInternal(carried);
+    }
+
+    /**
+     * @param carried 需要沿用的剩余秒数；&lt;= 0 表示重置为配置值
+     */
+    private void startInternal(int carried) {
+        if (!plugin.settings().rotationEnabled()) {
+            return;
+        }
+        if (plugin.maps().all().size() < 2) {
+            plugin.getLogger().info("注册地图少于 2 张，自动轮换不启用（加了第二张图 reload 即可生效）。");
+            return;
+        }
+        int configured = plugin.settings().rotationSeconds();
+        if (carried > 0 && configuredSeconds == configured) {
+            remainingSeconds = Math.min(carried, configured);
+        } else {
+            remainingSeconds = configured;
+        }
+        configuredSeconds = configured;
+        task = Bukkit.getScheduler().runTaskTimer(plugin, this::tick, 20L, 20L);
+        plugin.getLogger().info("地图轮换已启用：每 " + configured + " 秒切换一次");
     }
 
     /** 距离下一次轮换还剩多少秒（未启用时返回 -1）。 */

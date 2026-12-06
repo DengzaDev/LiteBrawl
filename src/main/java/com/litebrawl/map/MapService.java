@@ -132,8 +132,31 @@ public final class MapService {
         return maps.values();
     }
 
+    /**
+     * 这个世界是不是插件注册过的地图世界。
+     *
+     * <p>世界级副作用（时间天气、禁止着火/生成、清生物、方块保护）只允许作用在这里
+     * 返回 true 的世界，否则装在一台还有生存世界的服务器上会把别人的玩法一起接管（D3）。</p>
+     */
+    public boolean isMapWorld(World world) {
+        return world != null && isMapWorldName(world.getName());
+    }
+
+    public boolean isMapWorldName(String worldName) {
+        if (worldName == null) {
+            return false;
+        }
+        for (LiteMap map : maps.values()) {
+            if (worldName.equals(map.worldName())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 只读视图：命令补全/网页只读它，返回不可变 Map 防止外部改到注册表（D12）。 */
     public Map<String, LiteMap> byIdView() {
-        return maps;
+        return java.util.Collections.unmodifiableMap(maps);
     }
 
     public Optional<LiteMap> byId(String id) {
@@ -168,18 +191,19 @@ public final class MapService {
     /**
      * 创建地图。
      *
-     * @return null 表示成功，否则为给管理员的错误说明
+     * <p>「一个世界一张图」的限制已经去掉：同一个世界文件夹里可以注册多张地图
+     * （不同出生点 / 不同玩法），id 会自动加后缀，{@code world} 仍指向同一个世界。
+     * 原来用 {@code byId(dir)} 直接拒绝第二次创建，等于同一世界无法配置第二张图。</p>
+     *
+     * @return 成功时 {@code error == null}；失败时 {@code map == null}
      */
-    public String create(String dir, String displayName) {
+    public CreateResult create(String dir, String displayName) {
         if (dir == null || dir.isBlank()) {
-            return "目录名不能为空";
+            return new CreateResult("目录名不能为空", null);
         }
         File folder = new File(Bukkit.getWorldContainer(), dir);
         if (!folder.isDirectory()) {
-            return "服务器目录下没有这个世界文件夹: " + dir;
-        }
-        if (byId(dir).isPresent()) {
-            return "该世界已经创建过地图了: " + dir;
+            return new CreateResult("服务器目录下没有这个世界文件夹: " + dir, null);
         }
 
         World world = Bukkit.getWorld(dir);
@@ -187,21 +211,43 @@ public final class MapService {
             try {
                 world = Bukkit.createWorld(WorldCreator.name(dir));
             } catch (RuntimeException ex) {
-                return "加载世界失败: " + ex.getMessage();
+                return new CreateResult("加载世界失败: " + ex.getMessage(), null);
             }
         }
         if (world == null) {
-            return "加载世界失败，可能不是有效的 Bukkit 世界: " + dir;
+            return new CreateResult("加载世界失败，可能不是有效的 Bukkit 世界: " + dir, null);
         }
 
-        LiteMap map = new LiteMap(dir, displayName == null || displayName.isBlank() ? dir : displayName,
+        String id = uniqueId(dir);
+        LiteMap map = new LiteMap(id, displayName == null || displayName.isBlank() ? id : displayName,
                 world.getName());
         maps.put(map.id(), map);
         if (activeId == null) {
             activeId = map.id();
         }
         save();
-        return null;
+        return new CreateResult(null, map);
+    }
+
+    /** 地图创建结果。 */
+    public record CreateResult(String error, LiteMap map) {
+    }
+
+    /**
+     * 生成不重复的地图 id。
+     *
+     * <p>第一张图仍然用世界目录名当 id（老配置、老命令不受影响），
+     * 同一世界的第二张起自动变成 {@code <目录>_2}、{@code _3}…</p>
+     */
+    private String uniqueId(String base) {
+        if (byId(base).isEmpty()) {
+            return base;
+        }
+        int suffix = 2;
+        while (byId(base + "_" + suffix).isPresent()) {
+            suffix++;
+        }
+        return base + "_" + suffix;
     }
 
     public String delete(String id) {
@@ -225,13 +271,57 @@ public final class MapService {
         return null;
     }
 
+    /**
+     * 把玩家脚下设为出生点。
+     *
+     * <p>优先写到「当前所在地图世界」那张图：创建完新图会立刻把管理员传送到那个世界，
+     * 紧跟的 {@code /map setspawn} 必须落到同一张图上，否则会写到还在生效的旧图（出生点互相覆盖）。
+     * 同一世界注册了多张图时无法从位置区分，回落到 active 地图。</p>
+     */
     public void setSpawn(Location location) {
-        LiteMap map = active().orElse(null);
-        if (map == null || location == null) {
+        if (location == null) {
+            return;
+        }
+        LiteMap map = mapAt(location.getWorld());
+        if (map == null || location.getWorld() == null) {
             return;
         }
         map.setSpawn(location);
         save();
+    }
+
+    /** 按地图 id 设出生点（同一世界有多张图时用它明确指定，避免写到别人身上）。 */
+    public String setSpawn(String id, Location location) {
+        LiteMap map = byId(id).orElse(null);
+        if (map == null) {
+            return "找不到地图: " + id;
+        }
+        if (location == null) {
+            return "位置无效";
+        }
+        map.setSpawn(location);
+        save();
+        return null;
+    }
+
+    /** 落在某个世界里的那张图；多张时优先 active，其次第一张。 */
+    private LiteMap mapAt(World world) {
+        if (world == null) {
+            return active().orElse(null);
+        }
+        LiteMap first = null;
+        for (LiteMap map : maps.values()) {
+            if (!world.getName().equals(map.worldName())) {
+                continue;
+            }
+            if (map.id().equals(activeId)) {
+                return map;
+            }
+            if (first == null) {
+                first = map;
+            }
+        }
+        return first != null ? first : active().orElse(null);
     }
 
     public Location activeSpawn() {

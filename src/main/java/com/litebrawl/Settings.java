@@ -1357,6 +1357,17 @@ public final class Settings {
         return plugin.getConfig().getString("web.token", "");
     }
 
+    /**
+     * 显式允许的 Host 头（域名或 IP）。
+     *
+     * <p>远程访问走域名、或者服务器在 NAT/反向代理后面时，Host 不会落在本机网卡上，
+     * 必须在这里列出来，否则请求会被 {@code hostAllowed} 拒掉（403）。</p>
+     */
+    public List<String> webAllowedHosts() {
+        List<String> configured = plugin.getConfig().getStringList("web.allowed-hosts");
+        return configured == null ? List.of() : configured;
+    }
+
     public boolean webOpenBrowser() {
         return plugin.getConfig().getBoolean("web.open-browser", true);
     }

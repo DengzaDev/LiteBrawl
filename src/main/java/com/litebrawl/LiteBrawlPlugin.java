@@ -388,6 +388,9 @@ public final class LiteBrawlPlugin extends JavaPlugin {
         messages.load();
         cosmetics.load();
         shop.load();
+        // 直接改 maps.yml 后 /lb reload 原来不生效（只有网页保存那条路会额外 load），
+        // 同一个文件两条路径行为不同（D10）
+        maps.load();
         boards.reload();
         sidebar.restart();
         rotation.restart();
@@ -414,15 +417,20 @@ public final class LiteBrawlPlugin extends JavaPlugin {
     }
 
     /**
-     * 把 {@code world.*} 配置应用到所有已加载世界。
+     * 把 {@code world.*} 配置应用到**插件注册的地图世界**。
      *
      * <p>昼夜更替 = {@code doDaylightCycle}，天气轮换 = {@code doWeatherCycle}；
-     * 两个都默认关闭，让地图保持静态（时间不走、天气不变），保证每局环境一致。</p>
+     * 两个都默认关闭，让地图保持静态（时间不走、天气不变），保证每局环境一致。
+     * 只作用于 {@link MapService#all()} 里登记过的世界：原来遍历 {@code getWorlds()}
+     * 会把同一台服务器上的生存世界一起冻住时间（D3）。</p>
      */
     public void applyWorldRules() {
         boolean dayNight = settings.dayNightCycle();
         boolean weather = settings.weatherCycle();
         for (org.bukkit.World world : getServer().getWorlds()) {
+            if (!maps.isMapWorld(world)) {
+                continue;
+            }
             world.setGameRule(org.bukkit.GameRule.DO_DAYLIGHT_CYCLE, dayNight);
             world.setGameRule(org.bukkit.GameRule.DO_WEATHER_CYCLE, weather);
         }
@@ -443,6 +451,8 @@ public final class LiteBrawlPlugin extends JavaPlugin {
         manager.registerEvents(new CombatListener(this), this);
         manager.registerEvents(new ChatListener(this), this);
         manager.registerEvents(new ShopListener(this), this);
+        // 即死方块换回原游戏模式要听重生事件（D14）
+        manager.registerEvents(lethalBlocks, this);
         manager.registerEvents(teams, this);
         manager.registerEvents(cosmeticGui, this);
         manager.registerEvents(npcs, this);

@@ -14,24 +14,35 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * 玩家数据缓存 + 等级换算。
  *
+ * <p><b>线程模型</b>：{@link #get(Player)} 只读内存缓存，**绝不在主线程读库**
+ * （原来缓存未命中时会直接 JDBC，进服 5 tick 就被侧边栏触发，数据库稍慢就是卡顿）。
+ * 未命中时先放一个占位对象进缓存并触发异步载入，载入完成后把数据灌进同一个实例。
+ * 占位对象在载入前禁止保存（见 {@link #save(Profile)}），否则会把真实余额覆盖成 0。</p>
+ *
  * <p>等级由累计经验纯函数计算，不入库，避免两处数值漂移。</p>
  */
 public final class ProfileService {
 
     private final LiteBrawlPlugin plugin;
     private final Map<UUID, Profile> cache = new ConcurrentHashMap<>();
+    /** 正在异步载入的玩家，避免 join 与 get() 各触发一次读库。 */
+    private final java.util.Set<UUID> loading = ConcurrentHashMap.newKeySet();
     private BukkitTask autoSaveTask;
 
     public ProfileService(LiteBrawlPlugin plugin) {
         this.plugin = plugin;
     }
 
+    /** 主线程安全：只读缓存，未命中时建占位 + 异步载入。 */
     public Profile get(Player player) {
-        Profile profile = cache.get(player.getUniqueId());
+        UUID uuid = player.getUniqueId();
+        Profile profile = cache.get(uuid);
         if (profile == null) {
-            profile = load(player.getUniqueId(), player.getName());
-        } else {
-            profile.setName(player.getName());
+            profile = cache.computeIfAbsent(uuid, id -> new Profile(id, player.getName()));
+        }
+        profile.setName(player.getName());
+        if (!profile.isHydrated()) {
+            loadAsync(player);
         }
         return profile;
     }
@@ -40,21 +51,26 @@ public final class ProfileService {
         return cache.get(uuid);
     }
 
+    /**
+     * 读库并把数据灌进缓存里的那个实例（同一对象，引用不会失效）。
+     * 只允许在异步线程调用。
+     */
     public Profile load(UUID uuid, String name) {
         // 已有缓存就以缓存为准：loadAsync 与主线程 get() 可能并发，
         // 直接 cache.put 会把内存里的最新数据（刚加的硬币/经验）覆盖成库里的旧值。
-        Profile existing = cache.get(uuid);
-        if (existing != null) {
-            existing.setName(name);
-            return existing;
+        Profile profile = cache.computeIfAbsent(uuid, id -> new Profile(id, name));
+        if (profile.isHydrated()) {
+            profile.setName(name);
+            return profile;
         }
-        Profile profile = plugin.storage().find(uuid).orElseGet(() -> new Profile(uuid, name));
+        Profile stored = plugin.storage().find(uuid).orElse(null);
+        if (stored == null) {
+            // 库里没有这行：新玩家，当前的 0 就是正确值
+            profile.markHydrated();
+        } else {
+            profile.hydrateFrom(stored);
+        }
         profile.setName(name);
-        Profile prev = cache.putIfAbsent(uuid, profile);
-        if (prev != null) {
-            prev.setName(name);
-            return prev;
-        }
         return profile;
     }
 
@@ -62,11 +78,21 @@ public final class ProfileService {
     public void loadAsync(Player player) {
         UUID uuid = player.getUniqueId();
         String name = player.getName();
-        Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> load(uuid, name));
+        if (!loading.add(uuid)) {
+            return;
+        }
+        Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
+            try {
+                load(uuid, name);
+            } finally {
+                loading.remove(uuid);
+            }
+        });
     }
 
     public void save(Profile profile) {
-        if (profile == null) {
+        // 还没读到库的占位对象不能写：否则 INSERT/UPDATE 会把真实余额、外观覆盖成空值
+        if (profile == null || !profile.isHydrated()) {
             return;
         }
         plugin.storage().save(profile);
@@ -79,9 +105,29 @@ public final class ProfileService {
         Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> save(profile));
     }
 
+    /**
+     * 下线：先保存、成功后再移出缓存。
+     *
+     * <p>原来是「先移出再异步保存」：退出后立刻重连时，{@link #load} 会从库里读到旧值，
+     * 随后旧对象那次异步保存又把旧值写回去，玩家看到「刚赚的硬币回退了」。
+     * 顺序调过来以后，重连读到的一定是已落库的数据。</p>
+     */
     public void unload(Player player) {
-        Profile profile = cache.remove(player.getUniqueId());
-        saveAsync(profile);
+        UUID uuid = player.getUniqueId();
+        Profile profile = cache.get(uuid);
+        if (profile == null) {
+            return;
+        }
+        Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
+            save(profile);
+            // 保存期间玩家可能已经重连：此时缓存里还是这个对象，不能删，否则要重新读库
+            Bukkit.getScheduler().runTask(plugin, () -> {
+                Player online = Bukkit.getPlayer(uuid);
+                if (online == null || !online.isOnline()) {
+                    cache.remove(uuid, profile);
+                }
+            });
+        });
     }
 
     public void startAutoSave() {
@@ -89,7 +135,7 @@ public final class ProfileService {
         autoSaveTask = Bukkit.getScheduler().runTaskTimerAsynchronously(plugin, () -> {
             for (Profile profile : cache.values()) {
                 if (profile.isDirty()) {
-                    plugin.storage().save(profile);
+                    save(profile);
                 }
             }
         }, ticks, ticks);
@@ -101,7 +147,7 @@ public final class ProfileService {
             autoSaveTask = null;
         }
         for (Profile profile : new ArrayList<>(cache.values())) {
-            plugin.storage().save(profile);
+            save(profile);
         }
         cache.clear();
     }

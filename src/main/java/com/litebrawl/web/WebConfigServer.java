@@ -49,6 +49,11 @@ public final class WebConfigServer {
 
     private final LiteBrawlPlugin plugin;
     private HttpServer server;
+    /** 请求线程池：stop() 里要关掉，否则 reload 会一轮一轮累积 daemon 线程（V6）。 */
+    private java.util.concurrent.ExecutorService executor;
+    /** token 为空时的告警限频：最近一次打日志的时间。 */
+    private volatile long lastEmptyTokenWarn;
+    private static final long EMPTY_TOKEN_WARN_INTERVAL_MS = 60_000L;
 
     public WebConfigServer(LiteBrawlPlugin plugin) {
         this.plugin = plugin;
@@ -85,11 +90,12 @@ public final class WebConfigServer {
         server.createContext("/api/status", this::handleStatus);
         // setExecutor(null) 会让所有请求排在同一个调度线程上串行处理，
         // 一个慢速连接就能让整个后台无响应；改成固定大小线程池。
-        server.setExecutor(java.util.concurrent.Executors.newFixedThreadPool(4, r -> {
+        executor = java.util.concurrent.Executors.newFixedThreadPool(4, r -> {
             Thread thread = new Thread(r, "LiteBrawl-Web");
             thread.setDaemon(true);
             return thread;
-        }));
+        });
+        server.setExecutor(executor);
         server.start();
         plugin.getLogger().info("网页管理已启动: " + baseUrl() + " （token 见 config.yml 的 web.token）");
         // 绑定码 5 分钟、玩家令牌 12 小时，过期后只要没人再访问就永远留在内存里；
@@ -137,9 +143,15 @@ public final class WebConfigServer {
         }
     }
 
-    public void stop() {        if (server != null) {
+    public void stop() {
+        if (server != null) {
             server.stop(0);
             server = null;
+        }
+        // 线程池里的 4 个 daemon 线程不关就一直在；reload 时 start/stop 配对才会不累积
+        if (executor != null) {
+            executor.shutdownNow();
+            executor = null;
         }
     }
 
@@ -295,52 +307,77 @@ public final class WebConfigServer {
     /**
      * 读取请求体（UTF-8）。
      *
-     * @return 正文；超过 {@link #MAX_BODY_BYTES} 时返回 null，由调用方回 413
+     * <p>按 {@code Content-Length} 精确读满：原来用 {@code available() > 0} 判断流结束，
+     * 而它只是「当前可读字节数」，网络停顿 1 秒就会被当成 EOF，把半份 YAML 当成完整正文
+     * 写进 config.yml（V4）。现在长度不符一律拒绝，绝不半份落盘。</p>
+     *
+     * @return 正文；读取失败（超时 / 长度不符 / 超过上限）返回 null，由调用方回 400
      */
     private String readBody(HttpExchange exchange) throws IOException {
-        // 带超时地读：原来直接读裸流，一个慢速连接（一直不发完）就能占住线程。
-        // 配合线程池后这里再超时，剩下的线程不会被拖死。
-        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        long declared = contentLength(exchange);
+        if (declared < -1 || declared > MAX_BODY_BYTES) {
+            return null;
+        }
+        byte[] bytes;
+        try {
+            bytes = readExactly(exchange.getRequestBody(), declared, MAX_BODY_BYTES,
+                    System.nanoTime() + BODY_TIMEOUT_NANOS);
+        } catch (IOException ex) {
+            return null;
+        }
+        return bytes == null ? null : new String(bytes, StandardCharsets.UTF_8);
+    }
+
+    /** @return 声明的长度；没有这个头返回 -1；值非法返回 -2 */
+    private static long contentLength(HttpExchange exchange) {
+        String raw = exchange.getRequestHeaders().getFirst("Content-Length");
+        if (raw == null || raw.isBlank()) {
+            return -1;
+        }
+        try {
+            long value = Long.parseLong(raw.trim());
+            return value < 0 ? -2 : value;
+        } catch (NumberFormatException ex) {
+            return -2;
+        }
+    }
+
+    /**
+     * 从流里读正文：声明了长度就必须读满，读不满返回 null（半份正文不交给调用方）。
+     *
+     * @param declared  {@code Content-Length}；-1 表示没有声明（读到 EOF 为止）
+     * @param maxBytes  上限
+     * @param deadlineNanos 软超时（{@link System#nanoTime()} 基准），&lt;= 0 表示不限
+     */
+    static byte[] readExactly(InputStream in, long declared, int maxBytes, long deadlineNanos)
+            throws IOException {
+        if (declared > maxBytes || declared < -1) {
+            return null;
+        }
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream(
+                declared > 0 ? (int) Math.min(declared, 8192L) : 8192);
         byte[] buffer = new byte[8192];
         int total = 0;
-        InputStream in = exchange.getRequestBody();
-        long deadline = System.nanoTime() + BODY_TIMEOUT_NANOS;
-        while (true) {
-            if (System.nanoTime() > deadline) {
+        while (declared < 0 || total < declared) {
+            if (deadlineNanos > 0 && System.nanoTime() > deadlineNanos) {
                 return null;
             }
-            int read;
-            try {
-                read = in.available() > 0 ? in.read(buffer) : readWithWait(in, buffer);
-            } catch (IOException ex) {
-                return null;
-            }
+            int want = declared < 0 ? buffer.length : (int) Math.min(buffer.length, declared - total);
+            int read = in.read(buffer, 0, want);
             if (read == -1) {
                 break;
             }
             total += read;
-            if (total > MAX_BODY_BYTES) {
+            if (total > maxBytes) {
                 return null;
             }
             out.write(buffer, 0, read);
         }
-        return new String(out.toByteArray(), StandardCharsets.UTF_8);
-    }
-
-    /** 没有数据可读时稍等一下再试，避免忙等，同时不会无限阻塞。 */
-    private static int readWithWait(InputStream in, byte[] buffer) throws IOException {
-        for (int i = 0; i < 20; i++) {
-            try {
-                Thread.sleep(50L);
-            } catch (InterruptedException ex) {
-                Thread.currentThread().interrupt();
-                return -1;
-            }
-            if (in.available() > 0) {
-                return in.read(buffer);
-            }
+        // 声明了长度却读不满（连接中断/被截断）→ 拒绝，不能把半份正文当真
+        if (declared >= 0 && total != declared) {
+            return null;
         }
-        return -1;
+        return total == 0 ? new byte[0] : out.toByteArray();
     }
 
     /** 表单提交：path=value&path2=value2，类型按原配置值推断。 */
@@ -348,13 +385,13 @@ public final class WebConfigServer {
         if (!guard(exchange)) {
             return;
         }
-        if (!"POST".equalsIgnoreCase(exchange.getRequestMethod())) {
-            send(exchange, 405, "text/plain; charset=utf-8", "只接受 POST");
+        // 与 /api/action、/api/reload、/api/file POST 一致：POST + 拒绝跨站来源（V3）
+        if (!requirePost(exchange)) {
             return;
         }
         String body = readBody(exchange);
         if (body == null) {
-            send(exchange, 413, "text/plain; charset=utf-8", "请求体过大（上限 1 MB）");
+            send(exchange, 400, "text/plain; charset=utf-8", "请求体不完整、长度不符或超过 1 MB，已拒绝");
             return;
         }
         Map<String, String> values = parseForm(body);
@@ -408,23 +445,62 @@ public final class WebConfigServer {
      * 把 YAML 文本里的敏感值替换成掩码。
      *
      * <p>网页编辑器要看到完整结构才能编辑，但数据库密码和 web.token 不该明文回显：
-     * 截图、录屏、共享屏幕都会外泄。行首键名命中敏感词的整行值会被替换成 {@code ***}。</p>
+     * 截图、录屏、共享屏幕都会外泄。</p>
+     *
+     * <p>只替换「值」这一段：缩进、键名、以及行内注释都原样保留，否则保存一次
+     * config.yml 里那一行的中文注释就永久消失了（V5）。</p>
      */
-    private static String maskSecrets(String yaml) {
+    static String maskSecrets(String yaml) {
+        return rewriteSecretValues(yaml, null);
+    }
+
+    /**
+     * 保存时把仍是掩码的敏感行还原成磁盘上的原值。
+     *
+     * <p>读取走 {@link #maskSecrets(String)}，所以编辑器里的密码显示为 {@code ***}；
+     * 用户没改它就直接保存时，必须把真值写回去，否则密码会被掩码覆盖掉。</p>
+     *
+     * <p>匹配键是 **YAML 路径**（父级 key + 自己的 key），不是裸键名：
+     * 将来出现两个 {@code password}（多数据源）时，不会把 A 段的密码写进 B 段。</p>
+     */
+    static String restoreMaskedSecrets(String body, String original) {
+        if (body == null || !body.contains(SECRET_MASK) || original == null) {
+            return body;
+        }
+        Map<String, String> real = new java.util.HashMap<>();
+        for (ParsedLine parsed : parseYaml(original)) {
+            if (parsed.yaml != null && isSecretKey(parsed.path)) {
+                real.put(parsed.path, parsed.yaml.value);
+            }
+        }
+        if (real.isEmpty()) {
+            return body;
+        }
+        return rewriteSecretValues(body, real);
+    }
+
+    /**
+     * 按行改写敏感值。
+     *
+     * @param restore 为 null 时把值换成掩码；否则查表还原（查不到就保持原样）
+     */
+    private static String rewriteSecretValues(String yaml, Map<String, String> restore) {
         StringBuilder out = new StringBuilder();
-        for (String line : yaml.split("\n", -1)) {
-            int colon = line.indexOf(':');
-            if (colon > 0) {
-                String key = line.substring(0, colon).trim();
-                // 只处理最内层的键名（不带缩进层级判断，key 本身已足够）
-                if (isSecretKey(key)) {
-                    String indent = line.substring(0, line.length() - line.stripLeading().length());
-                    out.append(indent).append(key).append(": ").append(SECRET_MASK);
+        for (ParsedLine parsed : parseYaml(yaml)) {
+            String line = parsed.raw;
+            if (parsed.yaml == null) {
+                out.append(line);
+            } else {
+                boolean secret = isSecretKey(parsed.path);
+                boolean masked = SECRET_MASK.equals(parsed.yaml.value);
+                if (secret && (restore == null || (masked && restore.containsKey(parsed.path)))) {
+                    String value = restore == null ? SECRET_MASK : restore.get(parsed.path);
+                    out.append(line, 0, parsed.yaml.valueStart)
+                            .append(value)
+                            .append(line, parsed.yaml.commentStart, line.length());
                 } else {
                     out.append(line);
                 }
-            } else {
-                out.append(line);
             }
             out.append('\n');
         }
@@ -435,53 +511,125 @@ public final class WebConfigServer {
         return out.toString();
     }
 
-    /**
-     * 保存时把仍是掩码的敏感行还原成磁盘上的原值。
-     *
-     * <p>读取走 {@link #maskSecrets(String)}，所以编辑器里的密码显示为 {@code ***}；
-     * 用户没改它就直接保存时，必须把真值写回去，否则密码会被掩码覆盖掉。</p>
-     */
-    private static String restoreMaskedSecrets(String body, File existing) {
-        if (body == null || !body.contains(SECRET_MASK)) {
-            return body;
+    /** 一行原文 + 解析结果（注释行/列表项为 null）+ 它的 YAML 路径。 */
+    private static final class ParsedLine {
+        private final String raw;
+        private final YamlLine yaml;
+        private final String path;
+
+        private ParsedLine(String raw, YamlLine yaml, String path) {
+            this.raw = raw;
+            this.yaml = yaml;
+            this.path = path;
         }
-        String original;
+    }
+
+    /** 逐行解析并拼出每行的 YAML 路径（父级 key 用 '.' 连接）。 */
+    private static List<ParsedLine> parseYaml(String yaml) {
+        List<ParsedLine> result = new ArrayList<>();
+        java.util.Deque<Integer> indents = new java.util.ArrayDeque<>();
+        java.util.Deque<String> parents = new java.util.ArrayDeque<>();
+        for (String line : yaml.split("\n", -1)) {
+            YamlLine parsed = parseYamlLine(line);
+            if (parsed == null) {
+                result.add(new ParsedLine(line, null, null));
+                continue;
+            }
+            // 同缩进或更深的旧父级都要弹出
+            while (!indents.isEmpty() && indents.peek() >= parsed.indent) {
+                indents.pop();
+                parents.pop();
+            }
+            String path = parents.isEmpty() ? parsed.key
+                    : String.join(".", parents) + "." + parsed.key;
+            result.add(new ParsedLine(line, parsed, path));
+            // 值是空的说明这是个块（下面还有子键），压栈作为后续键的父路径
+            if (parsed.value.isEmpty()) {
+                indents.push(parsed.indent);
+                parents.push(parsed.key);
+            }
+        }
+        return result;
+    }
+
+    /** 读磁盘上的原文；读不到返回 null（此时不做还原，宁可用用户提交的内容）。 */
+    private static String readFileQuietly(File file) {
         try {
-            original = Files.readString(existing.toPath(), StandardCharsets.UTF_8);
+            return Files.readString(file.toPath(), StandardCharsets.UTF_8);
         } catch (IOException ex) {
-            return body;
+            return null;
         }
-        Map<String, String> real = new java.util.HashMap<>();
-        for (String line : original.split("\n", -1)) {
-            int colon = line.indexOf(':');
-            if (colon > 0) {
-                String key = line.substring(0, colon).trim();
-                if (isSecretKey(key)) {
-                    real.put(key, line.substring(colon + 1).trim());
-                }
+    }
+
+    /** 一行 YAML 的解析结果：缩进、键、值、值的起点、行内注释的起点。 */
+    private static final class YamlLine {
+        private final int indent;
+        private final String key;
+        private final String value;
+        /** 值在原始行里的起始位置（跳过了冒号后的空白） */
+        private final int valueStart;
+        /** 行内注释的起点；没有注释时等于行尾 */
+        private final int commentStart;
+
+        private YamlLine(int indent, String key, String value, int valueStart, int commentStart) {
+            this.indent = indent;
+            this.key = key;
+            this.value = value;
+            this.valueStart = valueStart;
+            this.commentStart = commentStart;
+        }
+    }
+
+    /**
+     * 解析一行 {@code key: value  # 注释}。
+     *
+     * <p>注释行的键、列表项（{@code - xxx}）、以及没有冒号的行都返回 null，保持原样。</p>
+     */
+    private static YamlLine parseYamlLine(String line) {
+        int colon = line.indexOf(':');
+        if (colon <= 0) {
+            return null;
+        }
+        String before = line.substring(0, colon);
+        int indent = before.length() - before.stripLeading().length();
+        String key = before.trim();
+        if (key.isEmpty() || key.startsWith("#") || key.startsWith("-")) {
+            return null;
+        }
+        String rest = line.substring(colon + 1);
+        int hash = commentStart(rest);
+        // 值段的结束位置（行内注释之前）
+        int valueEnd = hash < 0 ? line.length() : colon + 1 + hash;
+        String value = line.substring(colon + 1, valueEnd).trim();
+        // 值前面跳过空白：重写时用「前缀 + 新值 + 注释」拼回去
+        int valueStart = colon + 1;
+        while (valueStart < valueEnd && Character.isWhitespace(line.charAt(valueStart))) {
+            valueStart++;
+        }
+        // 注释连它前面的空白一起保留，否则 `token: ***# 注释` 会粘在一起
+        int commentStart = valueEnd;
+        while (commentStart > colon + 1 && Character.isWhitespace(line.charAt(commentStart - 1))) {
+            commentStart--;
+        }
+        return new YamlLine(indent, key, value, valueStart, commentStart);
+    }
+
+    /** 找到行内注释的起点（只认不在引号里、前面是空白的 #）。 */
+    private static int commentStart(String text) {
+        boolean single = false;
+        boolean dbl = false;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c == '\'' && !dbl) {
+                single = !single;
+            } else if (c == '"' && !single) {
+                dbl = !dbl;
+            } else if (c == '#' && !single && !dbl
+                    && (i == 0 || Character.isWhitespace(text.charAt(i - 1)))) {
+                return i;
             }
         }
-        StringBuilder out = new StringBuilder();
-        for (String line : body.split("\n", -1)) {
-            int colon = line.indexOf(':');
-            if (colon > 0) {
-                String key = line.substring(0, colon).trim();
-                String value = line.substring(colon + 1).trim();
-                if (isSecretKey(key) && SECRET_MASK.equals(value) && real.containsKey(key)) {
-                    String indent = line.substring(0, line.length() - line.stripLeading().length());
-                    out.append(indent).append(key).append(": ").append(real.get(key));
-                } else {
-                    out.append(line);
-                }
-            } else {
-                out.append(line);
-            }
-            out.append('\n');
-        }
-        if (out.length() > 0) {
-            out.setLength(out.length() - 1);
-        }
-        return out.toString();
+        return -1;
     }
 
     private void handleConfig(HttpExchange exchange) throws IOException {
@@ -501,13 +649,13 @@ public final class WebConfigServer {
         if (!guard(exchange)) {
             return;
         }
-        if (!"POST".equalsIgnoreCase(exchange.getRequestMethod())) {
-            send(exchange, 405, "text/plain; charset=utf-8", "只接受 POST");
+        // 写文件的两个入口（/api/set、/api/save）都要走同一套 POST + 跨站校验（V3）
+        if (!requirePost(exchange)) {
             return;
         }
         String body = readBody(exchange);
         if (body == null) {
-            send(exchange, 413, "text/plain; charset=utf-8", "请求体过大（上限 1 MB）");
+            send(exchange, 400, "text/plain; charset=utf-8", "请求体不完整、长度不符或超过 1 MB，已拒绝");
             return;
         }
         try {
@@ -652,11 +800,11 @@ public final class WebConfigServer {
             }
             String body = readBody(exchange);
             if (body == null) {
-                send(exchange, 413, "text/plain; charset=utf-8", "请求体过大（上限 1 MB）");
+                send(exchange, 400, "text/plain; charset=utf-8", "请求体不完整、长度不符或超过 1 MB，已拒绝");
                 return;
             }
             // 读取时敏感值是掩码，这里把原值还原，否则保存一次就把真实密码/token 写成 ***
-            body = restoreMaskedSecrets(body, file);
+            body = restoreMaskedSecrets(body, readFileQuietly(file));
             if (name.endsWith(".yml")) {
                 try {
                     YamlConfiguration yaml = new YamlConfiguration();
@@ -706,28 +854,27 @@ public final class WebConfigServer {
             limit = 20;
         }
         final int finalLimit = limit;
-        String json = callSync(() -> {
-            StringBuilder sb = new StringBuilder("{\"column\":").append(q(column))
-                    .append(",\"rows\":[");
-            boolean first = true;
-            for (var profile : plugin.storage().top(column, finalLimit)) {
-                if (!first) {
-                    sb.append(',');
-                }
-                first = false;
-                sb.append('{')
-                        .append("\"name\":").append(q(profile.getName())).append(',')
-                        .append("\"coins\":").append(profile.getCoins()).append(',')
-                        .append("\"experience\":").append(profile.getExperience()).append(',')
-                        .append("\"level\":").append(plugin.profiles().levelOf(profile.getExperience())).append(',')
-                        .append("\"kills\":").append(profile.getKills()).append(',')
-                        .append("\"deaths\":").append(profile.getDeaths()).append(',')
-                        .append("\"assists\":").append(profile.getAssists())
-                        .append('}');
+        // 直接在 HTTP 线程查：SqlStorage 的方法本身 synchronized，线程安全。
+        // 原来用 callSync 丢回主线程，等于让后台请求把 TPS 拖住（D2）。
+        StringBuilder sb = new StringBuilder("{\"column\":").append(q(column))
+                .append(",\"rows\":[");
+        boolean first = true;
+        for (var profile : plugin.storage().top(column, finalLimit)) {
+            if (!first) {
+                sb.append(',');
             }
-            return sb.append("]}").toString();
-        });
-        send(exchange, 200, "application/json; charset=utf-8", json == null ? "{\"rows\":[]}" : json);
+            first = false;
+            sb.append('{')
+                    .append("\"name\":").append(q(profile.getName())).append(',')
+                    .append("\"coins\":").append(profile.getCoins()).append(',')
+                    .append("\"experience\":").append(profile.getExperience()).append(',')
+                    .append("\"level\":").append(plugin.profiles().levelOf(profile.getExperience())).append(',')
+                    .append("\"kills\":").append(profile.getKills()).append(',')
+                    .append("\"deaths\":").append(profile.getDeaths()).append(',')
+                    .append("\"assists\":").append(profile.getAssists())
+                    .append('}');
+        }
+        send(exchange, 200, "application/json; charset=utf-8", sb.append("]}").toString());
     }
 
     // ---------------- 玩家面板 ----------------
@@ -815,57 +962,56 @@ public final class WebConfigServer {
             send(exchange, 401, "text/plain; charset=utf-8", "未绑定，先在游戏里打 /link");
             return;
         }
-        String json = callSync(() -> {
-            com.litebrawl.data.Profile profile = profileOf(uuid);
-            if (profile == null) {
-                return "{\"error\":\"没有数据\"}";
+        // 数据查询留在 HTTP 线程（SqlStorage 已 synchronized），不占主线程（D2）
+        com.litebrawl.data.Profile profile = profileOf(uuid);
+        if (profile == null) {
+            send(exchange, 200, "application/json; charset=utf-8", "{\"error\":\"没有数据\"}");
+            return;
+        }
+        Player online = Bukkit.getPlayer(uuid);
+        StringBuilder sb = new StringBuilder("{");
+        sb.append("\"name\":").append(q(profile.getName()))
+                .append(",\"online\":").append(online != null)
+                .append(",\"coins\":").append(profile.getCoins())
+                .append(",\"experience\":").append(profile.getExperience())
+                .append(",\"level\":").append(plugin.profiles().levelOf(profile.getExperience()))
+                .append(",\"kills\":").append(profile.getKills())
+                .append(",\"deaths\":").append(profile.getDeaths())
+                .append(",\"assists\":").append(profile.getAssists());
+        sb.append(",\"owned\":[");
+        boolean first = true;
+        for (String id : profile.ownedCosmetics()) {
+            if (!first) {
+                sb.append(',');
             }
-            Player online = Bukkit.getPlayer(uuid);
-            StringBuilder sb = new StringBuilder("{");
-            sb.append("\"name\":").append(q(profile.getName()))
-                    .append(",\"online\":").append(online != null)
-                    .append(",\"coins\":").append(profile.getCoins())
-                    .append(",\"experience\":").append(profile.getExperience())
-                    .append(",\"level\":").append(plugin.profiles().levelOf(profile.getExperience()))
-                    .append(",\"kills\":").append(profile.getKills())
-                    .append(",\"deaths\":").append(profile.getDeaths())
-                    .append(",\"assists\":").append(profile.getAssists());
-            sb.append(",\"owned\":[");
-            boolean first = true;
-            for (String id : profile.ownedCosmetics()) {
-                if (!first) {
-                    sb.append(',');
-                }
-                first = false;
-                var cosmetic = plugin.cosmetics().get(id);
-                if (cosmetic == null) {
-                    sb.append('{').append("\"id\":").append(q(id))
-                            .append(",\"name\":").append(q(plain(id)))
-                            .append(",\"type\":").append(q("?")).append('}');
-                } else {
-                    sb.append('{').append("\"id\":").append(q(cosmetic.id()))
-                            .append(",\"name\":").append(q(plain(cosmetic.name())))
-                            .append(",\"type\":").append(q(cosmetic.type().name())).append('}');
-                }
+            first = false;
+            var cosmetic = plugin.cosmetics().get(id);
+            if (cosmetic == null) {
+                sb.append('{').append("\"id\":").append(q(id))
+                        .append(",\"name\":").append(q(plain(id)))
+                        .append(",\"type\":").append(q("?")).append('}');
+            } else {
+                sb.append('{').append("\"id\":").append(q(cosmetic.id()))
+                        .append(",\"name\":").append(q(plain(cosmetic.name())))
+                        .append(",\"type\":").append(q(cosmetic.type().name())).append('}');
             }
-            sb.append(']');
-            sb.append(",\"equipped\":{");
-            first = true;
-            for (var type : com.litebrawl.cosmetic.CosmeticType.values()) {
-                String id = profile.equippedCosmetic(type.name());
-                if (id == null) {
-                    continue;
-                }
-                if (!first) {
-                    sb.append(',');
-                }
-                first = false;
-                sb.append(q(type.name())).append(':').append(q(id));
+        }
+        sb.append(']');
+        sb.append(",\"equipped\":{");
+        first = true;
+        for (var type : com.litebrawl.cosmetic.CosmeticType.values()) {
+            String id = profile.equippedCosmetic(type.name());
+            if (id == null) {
+                continue;
             }
-            sb.append('}');
-            return sb.append('}').toString();
-        });
-        send(exchange, 200, "application/json; charset=utf-8", json == null ? "{}" : json);
+            if (!first) {
+                sb.append(',');
+            }
+            first = false;
+            sb.append(q(type.name())).append(':').append(q(id));
+        }
+        sb.append('}');
+        send(exchange, 200, "application/json; charset=utf-8", sb.append('}').toString());
     }
 
     private void handleEquip(HttpExchange exchange) throws IOException {
@@ -878,20 +1024,20 @@ public final class WebConfigServer {
             return;
         }
         String id = parseQuery(exchange.getRequestURI().getRawQuery()).getOrDefault("id", "");
-        String result = callSync(() -> {
-            var cosmetic = plugin.cosmetics().get(id);
-            if (cosmetic == null) {
-                return "外观不存在: " + id;
-            }
-            com.litebrawl.data.Profile profile = profileOf(uuid);
-            if (profile == null || !profile.ownsCosmetic(cosmetic.id())) {
-                return "你还没有购买这个外观";
-            }
-            profile.equipCosmetic(cosmetic.type().name(), cosmetic.id());
-            saveProfile(uuid, profile);
-            return "已装备 " + cosmetic.id();
-        });
-        send(exchange, 200, "text/plain; charset=utf-8", result == null ? "超时" : result);
+        // 只动玩家数据（纯内存 + JDBC），不需要回主线程；原来 callSync 会让主线程等库（D2）
+        var cosmetic = plugin.cosmetics().get(id);
+        if (cosmetic == null) {
+            send(exchange, 200, "text/plain; charset=utf-8", "外观不存在: " + id);
+            return;
+        }
+        com.litebrawl.data.Profile profile = profileOf(uuid);
+        if (profile == null || !profile.ownsCosmetic(cosmetic.id())) {
+            send(exchange, 200, "text/plain; charset=utf-8", "你还没有购买这个外观");
+            return;
+        }
+        profile.equipCosmetic(cosmetic.type().name(), cosmetic.id());
+        saveProfile(uuid, profile);
+        send(exchange, 200, "text/plain; charset=utf-8", "已装备 " + cosmetic.id());
     }
 
     private void handleUnequip(HttpExchange exchange) throws IOException {
@@ -904,30 +1050,36 @@ public final class WebConfigServer {
             return;
         }
         String typeName = parseQuery(exchange.getRequestURI().getRawQuery()).getOrDefault("type", "");
-        String result = callSync(() -> {
-            var type = com.litebrawl.cosmetic.CosmeticType.byName(typeName);
-            if (type == null) {
-                return "未知类型: " + typeName;
-            }
-            com.litebrawl.data.Profile profile = profileOf(uuid);
-            if (profile == null) {
-                return "没有数据";
-            }
-            profile.equipCosmetic(type.name(), null);
-            saveProfile(uuid, profile);
-            return "已卸下 " + type.label();
-        });
-        send(exchange, 200, "text/plain; charset=utf-8", result == null ? "超时" : result);
+        var type = com.litebrawl.cosmetic.CosmeticType.byName(typeName);
+        if (type == null) {
+            send(exchange, 200, "text/plain; charset=utf-8", "未知类型: " + typeName);
+            return;
+        }
+        com.litebrawl.data.Profile profile = profileOf(uuid);
+        if (profile == null) {
+            send(exchange, 200, "text/plain; charset=utf-8", "没有数据");
+            return;
+        }
+        profile.equipCosmetic(type.name(), null);
+        saveProfile(uuid, profile);
+        send(exchange, 200, "text/plain; charset=utf-8", "已卸下 " + type.label());
     }
 
     private void unauthorizedPlayer(HttpExchange exchange) throws IOException {
         send(exchange, 401, "text/plain; charset=utf-8", "未绑定，先在游戏里打 /link");
     }
 
+    /**
+     * 取玩家数据：内存里已载入的优先，否则直接查库。
+     *
+     * <p>调用方是 HTTP 线程，所以这里读库没问题（{@code SqlStorage} 本身 synchronized）；
+     * 关键是不能回主线程读（D2）。</p>
+     */
     private com.litebrawl.data.Profile profileOf(UUID uuid) {
-        Player online = Bukkit.getPlayer(uuid);
-        if (online != null) {
-            return plugin.profiles().get(online);
+        com.litebrawl.data.Profile cached = plugin.profiles().getIfLoaded(uuid);
+        // 缓存里可能是刚进服、还没从库里载入完的占位对象（余额全是 0），这种情况以库为准
+        if (cached != null && cached.isHydrated()) {
+            return cached;
         }
         return plugin.storage().find(uuid).orElse(null);
     }
@@ -943,6 +1095,12 @@ public final class WebConfigServer {
 
     // ---------------- 工具 ----------------
 
+    /**
+     * 回主线程执行并等结果。
+     *
+     * <p>只给「必须碰 Bukkit 对象」的动作（切图、开扫描、reload 配置）用；
+     * 纯数据库查询已经在 HTTP 线程直接做，不要再包进来（D2）。</p>
+     */
     private String callSync(java.util.function.Supplier<String> supplier) {
         try {
             Future<String> future = Bukkit.getScheduler().callSyncMethod(plugin, supplier::get);
@@ -958,8 +1116,13 @@ public final class WebConfigServer {
         // 关键：token 为空时必须拒绝。原来这里 return true，
         // 而 config.yml 模板默认就是 token: ""，等于后台对任何人敞开。
         if (token == null || token.isBlank()) {
-            plugin.getLogger().warning("web.token 为空，网页管理接口全部拒绝；"
-                    + "请在 config.yml 填一个随机值后 reload");
+            // 每个请求都打日志会被刷满磁盘（V6），一分钟最多一次
+            long now = System.currentTimeMillis();
+            if (now - lastEmptyTokenWarn > EMPTY_TOKEN_WARN_INTERVAL_MS) {
+                lastEmptyTokenWarn = now;
+                plugin.getLogger().warning("web.token 为空，网页管理接口全部拒绝；"
+                        + "请在 config.yml 填一个随机值后 reload");
+            }
             return false;
         }
         Map<String, String> query = parseQuery(exchange.getRequestURI().getRawQuery());
@@ -981,24 +1144,88 @@ public final class WebConfigServer {
     }
 
     /**
-     * 只允许本机 Host，防止 DNS rebinding。
+     * 只允许本机 / 显式白名单 / bind 所在网卡的 Host，防止 DNS rebinding。
      *
      * <p>bind 127.0.0.1 只保证「连接来自本机」，而 DNS rebinding 能让外部网页
      * 用攻击者域名解析到 127.0.0.1 再请求本机服务，此时 Host 头是外部域名。</p>
+     *
+     * <p>原来把 bind 的字面值当白名单：「按文档改成 0.0.0.0 做远程管理」时，
+     * 浏览器发出的 Host 是 {@code <服务器IP>:8787}，永远不等于 {@code 0.0.0.0}，
+     * 于是每个请求都 403（V2）。现在按「绑定的网卡」判断，并用
+     * {@code web.allowed-hosts} 覆盖域名 / NAT 后的地址。</p>
      */
     private boolean hostAllowed(HttpExchange exchange) {
         String host = exchange.getRequestHeaders().getFirst("Host");
         if (host == null || host.isBlank()) {
             return false;
         }
-        String h = host.toLowerCase(Locale.ROOT);
-        int colon = h.lastIndexOf(':');
-        if (colon > 0 && h.indexOf(']') < colon) {
-            h = h.substring(0, colon);
+        String h = stripHostPort(host.toLowerCase(Locale.ROOT));
+        if (h.equals("localhost") || h.equals("127.0.0.1") || h.equals("::1") || h.equals("0:0:0:0:0:0:0:1")) {
+            return true;
         }
-        h = h.replace("[", "").replace("]", "");
-        return h.equals("localhost") || h.equals("127.0.0.1") || h.equals("::1")
-                || h.equals("0.0.0.0") || h.equals(plugin.settings().webBind().toLowerCase(Locale.ROOT));
+        for (String allowed : plugin.settings().webAllowedHosts()) {
+            if (allowed != null && !allowed.isBlank()
+                    && h.equals(stripHostPort(allowed.trim().toLowerCase(Locale.ROOT)))) {
+                return true;
+            }
+        }
+        String bind = plugin.settings().webBind();
+        if (bind == null || bind.isBlank()) {
+            bind = "127.0.0.1";
+        }
+        bind = bind.toLowerCase(Locale.ROOT);
+        // 绑定全部网卡时，Host 是本机任意一块网卡的地址都算合法（局域网 IP 直连）
+        if (bind.equals("0.0.0.0") || bind.equals("::") || bind.equals("0:0:0:0:0:0:0:0")) {
+            return isLocalInterfaceAddress(h);
+        }
+        return h.equals(bind);
+    }
+
+    /** 去掉 Host 里的端口；IPv6 形如 [::1]:8787 要整体处理。 */
+    private static String stripHostPort(String host) {
+        String value = host;
+        int colon = value.lastIndexOf(':');
+        if (colon > 0 && value.indexOf(']') < colon) {
+            value = value.substring(0, colon);
+        }
+        return value.replace("[", "").replace("]", "");
+    }
+
+    /**
+     * Host 是否是本机某块网卡上的地址。
+     *
+     * <p>只认字面量 IP：绝不能对域名做 DNS 解析后信任结果，否则攻击者把
+     * {@code evil.example.com} 解析到 127.0.0.1 就能绕过 DNS rebinding 防护。
+     * 用域名访问请显式写进 {@code web.allowed-hosts}。</p>
+     */
+    private static boolean isLocalInterfaceAddress(String host) {
+        if (!isLiteralIp(host)) {
+            return false;
+        }
+        try {
+            for (java.net.InetAddress address : java.net.InetAddress.getAllByName(host)) {
+                if (address.isLoopbackAddress() || address.isAnyLocalAddress()) {
+                    return true;
+                }
+                if (java.net.NetworkInterface.getByInetAddress(address) != null) {
+                    return true;
+                }
+            }
+        } catch (java.net.UnknownHostException | java.net.SocketException ex) {
+            return false;
+        }
+        return false;
+    }
+
+    /** 是否是字面量 IP（IPv4 点分 / 含冒号的 IPv6），不是域名。 */
+    static boolean isLiteralIp(String host) {
+        if (host == null || host.isBlank()) {
+            return false;
+        }
+        if (host.matches("\\d{1,3}(\\.\\d{1,3}){3}")) {
+            return true;
+        }
+        return host.indexOf(':') >= 0 && host.matches("[0-9a-fA-F:.]+");
     }
 
     /** 所有 /api/* 的统一入口：Host 校验 + 鉴权。 */
