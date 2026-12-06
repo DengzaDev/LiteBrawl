@@ -1,7 +1,6 @@
 package com.litebrawl.combat;
 
 import com.litebrawl.LiteBrawlPlugin;
-import com.litebrawl.util.Msg;
 import org.bukkit.entity.Player;
 
 import java.util.UUID;
@@ -34,8 +33,7 @@ public final class CombatTagService {
         boolean wasInCombat = inCombat(player);
         ledger.tag(uuid, System.currentTimeMillis() + seconds * 1000L);
         if (!wasInCombat && notify(player)) {
-            Msg.info(player, plugin.settings().prefix(),
-                    "<red>进入战斗模式</red> <dark_gray>·</dark_gray> <gray>%seconds% 秒内无法回城</gray>",
+            plugin.messages().send(player, "combat.tagged",
                     "seconds", String.valueOf(seconds));
         }
     }
@@ -45,7 +43,7 @@ public final class CombatTagService {
         long now = System.currentTimeMillis();
         CombatTagLedger.TagState state = ledger.tagState(uuid, now);
         if (state == CombatTagLedger.TagState.JUST_EXPIRED && notify(player)) {
-            Msg.info(player, plugin.settings().prefix(), "<green>已脱离战斗模式。</green>");
+            plugin.messages().send(player, "combat.untagged");
         }
         return ledger.inCombat(uuid, now);
     }

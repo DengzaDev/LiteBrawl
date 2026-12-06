@@ -147,7 +147,7 @@ public final class TeamService implements Listener {
      */
     public String create(Player player) {
         if (byPlayer.containsKey(player.getUniqueId())) {
-            return error(player, "team.error.already-in-team");
+            return langText(player, "team.error.already-in-team");
         }
         String name = player.getName();
         if (findByName(name) != null) {
@@ -161,19 +161,19 @@ public final class TeamService implements Listener {
     public String invite(Player from, Player target) {
         Team team = byPlayer.get(from.getUniqueId());
         if (team == null) {
-            return error(from, "team.error.no-team");
+            return langText(from, "team.error.no-team");
         }
         if (!team.leader.equals(from.getUniqueId())) {
-            return error(from, "team.error.leader-only-invite");
+            return langText(from, "team.error.leader-only-invite");
         }
         if (team.size() >= plugin.settings().teamMaxSize()) {
-            return error(from, "team.error.full", "max", String.valueOf(plugin.settings().teamMaxSize()));
+            return langText(from, "team.error.full", "max", String.valueOf(plugin.settings().teamMaxSize()));
         }
         if (team.members.contains(target.getUniqueId())) {
-            return error(from, "team.error.target-in-your-team");
+            return langText(from, "team.error.target-in-your-team");
         }
         if (byPlayer.containsKey(target.getUniqueId())) {
-            return error(from, "team.error.target-has-team");
+            return langText(from, "team.error.target-has-team");
         }
 
         invites.put(target.getUniqueId(), new Invite(team.name, team.leader,
@@ -197,25 +197,25 @@ public final class TeamService implements Listener {
         pruneExpiredInvites();
         Invite invite = invites.get(player.getUniqueId());
         if (invite == null) {
-            return error(player, "team.error.no-invite");
+            return langText(player, "team.error.no-invite");
         }
         if (System.currentTimeMillis() > invite.expiresAt) {
             invites.remove(player.getUniqueId());
-            return error(player, "team.error.invite-expired");
+            return langText(player, "team.error.invite-expired");
         }
         Team team = findByName(invite.teamName);
         // 名字只是显示用：真正校验的是「队长还是当初邀请你的那个人」，
         // 否则同名队伍会让玩家加入陌生人的队（D4）
         if (team == null || !team.leader.equals(invite.leader)) {
             invites.remove(player.getUniqueId());
-            return error(player, "team.error.invite-stale");
+            return langText(player, "team.error.invite-stale");
         }
         if (team.size() >= plugin.settings().teamMaxSize()) {
             invites.remove(player.getUniqueId());
-            return error(player, "team.error.full", "max", String.valueOf(plugin.settings().teamMaxSize()));
+            return langText(player, "team.error.full", "max", String.valueOf(plugin.settings().teamMaxSize()));
         }
         if (byPlayer.containsKey(player.getUniqueId())) {
-            return error(player, "team.error.already-in-team");
+            return langText(player, "team.error.already-in-team");
         }
         team.members.add(player.getUniqueId());
         byPlayer.put(player.getUniqueId(), team);
@@ -227,7 +227,7 @@ public final class TeamService implements Listener {
     public String leave(Player player) {
         Team team = byPlayer.get(player.getUniqueId());
         if (team == null) {
-            return error(player, "team.error.not-in-team");
+            return langText(player, "team.error.not-in-team");
         }
         team.members.remove(player.getUniqueId());
         byPlayer.remove(player.getUniqueId());
@@ -348,13 +348,13 @@ public final class TeamService implements Listener {
     public String kick(Player leader, UUID target) {
         Team team = teamOf(leader.getUniqueId());
         if (team == null) {
-            return error(leader, "team.error.no-team");
+            return langText(leader, "team.error.no-team");
         }
         if (!team.leader.equals(leader.getUniqueId())) {
-            return error(leader, "team.error.leader-only-kick");
+            return langText(leader, "team.error.leader-only-kick");
         }
         if (!team.members.contains(target)) {
-            return error(leader, "team.error.target-not-in-team");
+            return langText(leader, "team.error.target-not-in-team");
         }
         team.members.remove(target);
         byPlayer.remove(target);
@@ -370,10 +370,10 @@ public final class TeamService implements Listener {
     public String disband(Player leader) {
         Team team = teamOf(leader.getUniqueId());
         if (team == null) {
-            return error(leader, "team.error.no-team");
+            return langText(leader, "team.error.no-team");
         }
         if (!team.leader.equals(leader.getUniqueId())) {
-            return error(leader, "team.error.leader-only-disband");
+            return langText(leader, "team.error.leader-only-disband");
         }
         for (UUID member : new ArrayList<>(team.members)) {
             byPlayer.remove(member);
@@ -386,7 +386,7 @@ public final class TeamService implements Listener {
     }
 
     /** 失败原因：按玩家自己的语言渲染（不含前缀）。 */
-    private String error(Player player, String key, String... placeholders) {
+    private String langText(Player player, String key, String... placeholders) {
         return plugin.messages().text(player, key, placeholders);
     }
 

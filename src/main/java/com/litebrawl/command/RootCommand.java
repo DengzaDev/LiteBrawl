@@ -534,24 +534,20 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
         if (args.length > 0) {
             target = Bukkit.getPlayerExact(args[0]);
             if (target == null) {
-                msg(sender, "<red>找不到在线玩家: %target%</red>", "target", args[0]);
+                msg(sender, plugin.messages().text(sender, "cmd.stats.player-not-found", "target", args[0]));
                 return;
             }
         } else if (sender instanceof Player player) {
             target = player;
         } else {
-            msg(sender, "<red>控制台请指定玩家: /stats <玩家></red>");
+            msg(sender, plugin.messages().text(sender, "cmd.stats.console-needs-player"));
             return;
         }
 
         Profile profile = plugin.profiles().get(target);
         int level = plugin.profiles().levelOf(profile.getExperience());
-        msg(sender, "<gray>—— <white>%player%</white> 的战绩 ——</gray>"
-                        + "<newline><gray>等级: <yellow>Lv.%level%</yellow> <dark_gray>(经验 %exp%)</dark_gray></gray>"
-                        + "<newline><gray>硬币: <gold>%coins%</gold></gray>"
-                        + "<newline><gray>击杀: <white>%kills%</white> 死亡: <white>%deaths%</white> 助杀: <white>%assists%</white></gray>"
-                        + "<newline><gray>K/D: <white>%kd%</white></gray>",
-                "player", target.getName(),
+        msg(sender, plugin.messages().text(sender, "cmd.stats.header", "player", target.getName()));
+        plugin.messages().sendLines(sender, "cmd.stats.lines",
                 "level", String.valueOf(level),
                 "exp", String.valueOf(profile.getExperience()),
                 "coins", String.valueOf(profile.getCoins()),
@@ -563,14 +559,12 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
 
     private void leaderboard(CommandSender sender, String[] args) {
         if (args.length == 0) {
-            msg(sender, "<gray>/top <kills|deaths> [day|week|month|year] <dark_gray>|</dark_gray> /top <level|coins></gray>");
+            msg(sender, plugin.messages().text(sender, "cmd.top.usage"));
             return;
         }
         BoardType type = BoardType.byId(args[0]);
         if (type == null) {
-            msg(sender, "<red>未知榜单，可用: kills / deaths / level / coins</red>"
-                    + "<newline><gray>时间维度：kills_day / kills_week / kills_month / kills_year，"
-                    + "或 /top kills week</gray>");
+            msg(sender, plugin.messages().text(sender, "cmd.top.unknown"));
             return;
         }
         com.litebrawl.data.Period period = args.length > 1
@@ -585,13 +579,14 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
 
     private void sendLeaderboard(CommandSender sender, BoardType type,
                                  com.litebrawl.data.Period period, List<Profile> top) {
+        String label = plugin.messages().textFor(plugin.messages().code(sender), type.labelKey())
+                + (period == type.period() ? ""
+                : " · " + plugin.messages().textFor(plugin.messages().code(sender), period.labelKey()));
         if (top.isEmpty()) {
-            msg(sender, "<gray>%label% 暂无数据。</gray>",
-                    "label", type.defaultLabel() + (period == type.period() ? "" : " · " + period.label()));
+            msg(sender, plugin.messages().text(sender, "cmd.top.empty", "label", label));
             return;
         }
-        StringBuilder builder = new StringBuilder("<gold><bold>%s</bold></gold>".formatted(
-                type.defaultLabel() + (period == type.period() ? "" : " · " + period.label())));
+        StringBuilder builder = new StringBuilder(plugin.messages().text(sender, "cmd.top.title", "label", label));
         int rank = 1;
         for (Profile profile : top) {
             String value = switch (type.column()) {
@@ -600,9 +595,10 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
                 case "deaths" -> String.valueOf(profile.getDeaths());
                 default -> String.valueOf(profile.getKills());
             };
-            builder.append("<newline><gray>").append(rank++).append(". </gray><white>")
-                    .append(profile.getName()).append("</white> <dark_gray>-</dark_gray> <yellow>")
-                    .append(value).append("</yellow>");
+            builder.append("<newline>").append(plugin.messages().text(sender, "cmd.top.line",
+                    "rank", String.valueOf(rank++),
+                    "player", profile.getName(),
+                    "value", value));
         }
         msg(sender, builder.toString());
     }
@@ -614,14 +610,14 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
             return;
         }
         if (plugin.combatTag().inCombat(player)) {
-            msg(sender, "<red>战斗中无法返回出生点</red> <dark_gray>·</dark_gray> <gray>%seconds% 秒后可以</gray>",
-                    "seconds", String.valueOf(plugin.combatTag().remainingSeconds(player)));
+            msg(sender, plugin.messages().text(sender, "cmd.spawn.combat-blocked",
+                    "seconds", String.valueOf(plugin.combatTag().remainingSeconds(player))));
             return;
         }
         // 主动回大厅 = 放弃自动再进场（观战状态由 prepareLobby 统一收口）
         plugin.autoRespawn().cancel(player.getUniqueId());
         plugin.game().prepareLobby(player);
-        msg(sender, "<green>已返回出生点。</green>");
+        msg(sender, plugin.messages().text(sender, "cmd.spawn.returned"));
     }
 
     /** /board：一个面板里看 击杀/死亡/等级/硬币 × 总日周月年。 */
@@ -640,29 +636,30 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
             return;
         }
         if (!plugin.settings().rotationVoteMode()) {
-            msg(sender, "<red>当前不是票选模式（config.yml 的 rotation.mode 改成 VOTE）</red>");
+            msg(sender, plugin.messages().text(sender, "cmd.vote.not-enabled"));
             return;
         }
         if (args.length > 0) {
             String error = plugin.votes().vote(player, args[0]);
             if (error != null) {
-                msg(sender, "<red>%error%</red>", "error", error);
+                plugin.messages().sendText(sender, error);
                 return;
             }
-            msg(sender, "<green>已投票给</green> <white>%map%</white>", "map", args[0]);
+            msg(sender, plugin.messages().text(sender, "cmd.vote.voted", "map", args[0]));
             return;
         }
         var tally = plugin.votes().tally();
         if (tally.isEmpty()) {
-            msg(sender, "<gray>还没有地图可以投票。</gray>");
+            msg(sender, plugin.messages().text(sender, "cmd.vote.empty"));
             return;
         }
-        StringBuilder builder = new StringBuilder("<gray>—— 地图票数 ——</gray>");
+        StringBuilder builder = new StringBuilder(plugin.messages().text(sender, "cmd.vote.tally-header"));
         for (var entry : tally) {
-            builder.append("<newline><white>").append(entry.getKey()).append("</white>")
-                    .append(" <yellow>").append(entry.getValue()).append("</yellow> 票");
+            builder.append("<newline>").append(plugin.messages().text(sender, "cmd.vote.tally-line",
+                    "map", entry.getKey(),
+                    "votes", String.valueOf(entry.getValue())));
         }
-        builder.append("<newline><gray>投票：<white>/vote <地图id></white></gray>");
+        builder.append("<newline>").append(plugin.messages().text(sender, "cmd.vote.hint"));
         msg(sender, builder.toString());
     }
 
@@ -673,17 +670,13 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
             return;
         }
         if (!plugin.settings().webEnabled()) {
-            msg(sender, "<red>网页面板没开启（config.yml 的 web.enabled）</red>");
+            msg(sender, plugin.messages().text(sender, "cmd.link.disabled"));
             return;
         }
         String code = plugin.web().issueLinkCode(player);
         String base = "http://" + plugin.settings().webBind() + ":" + plugin.settings().webPort();
-        Msg.info(player, plugin.settings().prefix(),
-                "<gray>网页面板绑定码：</gray><gradient:#7ee8fa:#80ff72><bold>%code%</bold></gradient>",
-                "code", code);
-        Msg.info(player, plugin.settings().prefix(),
-                "<gray>打开 </gray><white>%url%</white> <gray>输这个码，5 分钟内有效</gray>",
-                "url", base + "/me");
+        plugin.messages().send(player, "cmd.link.code", "code", code);
+        plugin.messages().send(player, "cmd.link.hint", "url", base + "/me");
     }
 
     /** /litebrawl link <玩家名>：管理员代发网页面板绑定码（玩家不在线也能发）。 */
@@ -768,13 +761,13 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
             return;
         }
         if (!plugin.proxy().enabled()) {
-            msg(sender, "<red>跨服未开启（config.yml 的 proxy.mode 改成 BUNGEE）</red>");
+            msg(sender, plugin.messages().text(sender, "proxy.error.disabled"));
             return;
         }
         String server = args.length > 0 ? args[0] : plugin.proxy().defaultServer();
         String error = plugin.proxy().connect(player, server);
         if (error != null) {
-            msg(sender, "<red>%error%</red>", "error", error);
+            plugin.messages().sendText(sender, error);
         }
     }
 
@@ -839,44 +832,48 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
         if (args.length == 0 || args[0].equalsIgnoreCase("list")) {
             var owned = plugin.cosmetics().ownedOf(player);
             if (owned.isEmpty()) {
-                msg(sender, "<gray>你还没有任何外观，去 <white>/shop</white> 看看。</gray>");
+                msg(sender, plugin.messages().text(sender, "cmd.cosmetic.empty"));
                 return;
             }
-            StringBuilder builder = new StringBuilder("<gray>—— 我的外观 ——</gray>");
+            StringBuilder builder = new StringBuilder(plugin.messages().text(sender, "cmd.cosmetic.list-header"));
             for (var cosmetic : owned) {
-                builder.append("<newline><white>").append(cosmetic.id()).append("</white>")
-                        .append(" <gray>(").append(cosmetic.type().label()).append(")</gray>")
-                        .append(" <dark_gray>").append(cosmetic.name()).append("</dark_gray>");
+                builder.append("<newline>").append(plugin.messages().text(sender, "cmd.cosmetic.list-line",
+                        "id", cosmetic.id(),
+                        "type", plugin.messages().text(sender, "cosmetic.type." + cosmetic.type().name()),
+                        "name", cosmetic.name()));
             }
-            builder.append("<newline><gray>装备：<white>/cosmetic equip <id></white>"
-                    + " · 卸下：<white>/cosmetic off <类型></white></gray>");
+            builder.append("<newline>").append(plugin.messages().text(sender, "cmd.cosmetic.list-hint"));
             msg(sender, builder.toString());
             return;
         }
         switch (args[0].toLowerCase(Locale.ROOT)) {
             case "equip" -> {
                 if (args.length < 2) {
-                    msg(sender, "<red>用法: /cosmetic equip <id></red>");
+                    msg(sender, plugin.messages().text(sender, "cmd.cosmetic.equip-usage"));
                     return;
                 }
                 String error = plugin.cosmetics().equip(player, args[1]);
-                msg(sender, error == null ? "<green>已装备</green>" : "<red>%error%</red>",
-                        "error", error == null ? "" : error);
+                if (error == null) {
+                    plugin.messages().send(sender, "cmd.cosmetic.equipped");
+                } else {
+                    plugin.messages().sendText(sender, error);
+                }
             }
             case "off" -> {
                 if (args.length < 2) {
-                    msg(sender, "<red>用法: /cosmetic off <KILL_MESSAGE|DEATH_MESSAGE|KILL_EFFECT|CHAT_EFFECT></red>");
+                    msg(sender, plugin.messages().text(sender, "cmd.cosmetic.off-usage"));
                     return;
                 }
                 var type = com.litebrawl.cosmetic.CosmeticType.byName(args[1]);
                 if (type == null) {
-                    msg(sender, "<red>未知类型。</red>");
+                    msg(sender, plugin.messages().text(sender, "cmd.cosmetic.unknown-type"));
                     return;
                 }
                 plugin.cosmetics().unequip(player, type);
-                msg(sender, "<gray>已卸下 %type%</gray>", "type", type.label());
+                msg(sender, plugin.messages().text(sender, "cmd.cosmetic.unequipped",
+                        "type", plugin.messages().text(sender, "cosmetic.type." + type.name())));
             }
-            default -> msg(sender, "<gray>/cosmetic <list|equip <id>|off <类型>></gray>");
+            default -> msg(sender, plugin.messages().text(sender, "cmd.cosmetic.usage"));
         }
     }
 

@@ -48,11 +48,52 @@ cmd:
     console: "<gray>控制台没有自己的语言，服务器默认是 <white>%default%</white>；玩家用 <white>/lb lang <代码></white> 切换。</gray>"
     usage: "<gray>用法：<white>/lb lang <语言代码></white> 切换 · <white>/lb lang list</white> 查看可用语言</gray>"
     list-header: "<gray>—— 可用语言 ——</gray>"
-    list-line: "<newline><white>%code%</white> <dark_gray>(%name%)</dark_gray>"
+    list-line: "<white>%code%</white> <dark_gray>(%name%)</dark_gray>"
+    list-default: "<dark_gray>· 服务器默认</dark_gray>"
     list-hint: "<gray>切换：<white>/lb lang %code%</white>（也可以写语言文件名或不带 .yml）</gray>"
     switched: "<green>语言已切换为 <white>%lang%</white></green> <dark_gray>·</dark_gray> <gray>已保存，下次登录仍是这门语言</gray>"
     unknown: "<red>没有这门语言：</red> <white>%input%</white>"
     available: "<gray>可用：<white>%list%</white></gray>"
+  stats:
+    player-not-found: "<red>找不到在线玩家: %target%</red>"
+    console-needs-player: "<red>控制台请指定玩家: /stats <玩家></red>"
+    header: "<gray>—— <white>%player%</white> 的战绩 ——</gray>"
+    lines:
+      - "<gray>等级: <yellow>Lv.%level%</yellow> <dark_gray>(经验 %exp%)</dark_gray></gray>"
+      - "<gray>硬币: <gold>%coins%</gold></gray>"
+      - "<gray>击杀: <white>%kills%</white> 死亡: <white>%deaths%</white> 助杀: <white>%assists%</white></gray>"
+      - "<gray>K/D: <white>%kd%</white></gray>"
+  top:
+    usage: "<gray>/top <kills|deaths> [day|week|month|year] <dark_gray>|</dark_gray> /top <level|coins></gray>"
+    unknown: "<red>未知榜单，可用: kills / deaths / level / coins</red><newline><gray>时间维度：kills_day / kills_week / kills_month / kills_year，或 /top kills week</gray>"
+    empty: "<gray>%label% 暂无数据。</gray>"
+    title: "<gold><bold>%label%</bold></gold>"
+    line: "<gray>%rank%. </gray><white>%player%</white> <dark_gray>-</dark_gray> <yellow>%value%</yellow>"
+  spawn:
+    combat-blocked: "<red>战斗中无法返回出生点</red> <dark_gray>·</dark_gray> <gray>%seconds% 秒后可以</gray>"
+    returned: "<green>已返回出生点。</green>"
+  vote:
+    not-enabled: "<red>当前不是票选模式（config.yml 的 rotation.mode 改成 VOTE）</red>"
+    voted: "<green>已投票给</green> <white>%map%</white>"
+    empty: "<gray>还没有地图可以投票。</gray>"
+    tally-header: "<gray>—— 地图票数 ——</gray>"
+    tally-line: "<white>%map%</white> <yellow>%votes%</yellow> 票"
+    hint: "<gray>投票：<white>/vote <地图id></white></gray>"
+  link:
+    disabled: "<red>网页面板没开启（config.yml 的 web.enabled）</red>"
+    code: "<gray>网页面板绑定码：</gray><gradient:#7ee8fa:#80ff72><bold>%code%</bold></gradient>"
+    hint: "<gray>打开 </gray><white>%url%</white> <gray>输这个码，5 分钟内有效</gray>"
+  cosmetic:
+    empty: "<gray>你还没有任何外观，去 <white>/shop</white> 看看。</gray>"
+    list-header: "<gray>—— 我的外观 ——</gray>"
+    list-line: "<white>%id%</white> <gray>(%type%)</gray> <dark_gray>%name%</dark_gray>"
+    list-hint: "<gray>装备：<white>/cosmetic equip <id></white> · 卸下：<white>/cosmetic off <类型></white></gray>"
+    equip-usage: "<red>用法: /cosmetic equip <id></red>"
+    equipped: "<green>已装备</green>"
+    off-usage: "<red>用法: /cosmetic off <KILL_MESSAGE|DEATH_MESSAGE|KILL_EFFECT|CHAT_EFFECT></red>"
+    unknown-type: "<red>未知类型。</red>"
+    unequipped: "<gray>已卸下 %type%</gray>"
+    usage: "<gray>/cosmetic <list|equip <id>|off <类型>></gray>"
 
 error:
   no-permission: "<red>你没有权限执行这个命令。</red>"
@@ -169,6 +210,17 @@ board:
     deaths_year: "死亡年榜"
     level: "等级榜"
     coins: "硬币榜"
+  stat:
+    kills: "击杀"
+    deaths: "死亡"
+    level: "等级"
+    coins: "硬币"
+  period:
+    day: "日榜"
+    week: "周榜"
+    month: "月榜"
+    year: "年榜"
+    all: "总榜"
 
 # ---------------- NPC 名字（服务器默认语言） ----------------
 npc:
@@ -240,6 +292,116 @@ gui:
       invite: "<gray>点击邀请加入队伍</gray>"
   shop:
     title: "<dark_gray>杂货铺"
+  settings:
+    title: "<dark_gray>设置"
+    item:
+      sidebar: "记分板"
+      tab: "Tab 列表信息"
+      combat: "战斗提示"
+    state:
+      on: "<green>已开启</green>"
+      off: "<red>已关闭</red>"
+    hint: "<dark_gray>点击切换</dark_gray>"
+    msg:
+      sidebar-on: "<green>记分板已开启</green>"
+      sidebar-off: "<gray>记分板已关闭</gray>"
+      tab-on: "<green>Tab 信息已开启</green>"
+      tab-off: "<gray>Tab 信息已关闭</gray>"
+      combat-on: "<green>战斗提示已开启</green>"
+      combat-off: "<gray>战斗提示已关闭</gray>"
+  personal:
+    title: "<dark_gray>个人设置"
+    item:
+      sword: "剑"
+      bow: "弓"
+      arrows: "箭"
+      food: "食物"
+      board: "<gold>排行榜面板</gold>"
+      clear: "<red>卸下全部外观</red>"
+    board-lore:
+      left: "<gray>左键切时间维度</gray>"
+      right: "<gray>右键反向 / Shift 切统计项</gray>"
+      open: "<yellow>点击打开</yellow>"
+    layout:
+      lore: "<gray>剑 <white>%sword%</white> · 弓 <white>%bow%</white> · 箭 <white>%arrows%</white> · 食物 <white>%food%</white></gray>"
+      selected: "<green>当前使用</green>"
+      unselected: "<yellow>点击使用</yellow>"
+    slot:
+      name: "<white>%label%</white> <dark_gray>·</dark_gray> <yellow>第 %slot% 格</yellow>"
+      lore: "<gray>值 <white>%slot%</white>（0-8）</gray>"
+      hint: "<yellow>点击切到下一格</yellow>"
+    bots:
+      name: "<white>显示假人</white>"
+      lore:
+        on: "<green>已开启</green> <gray>（会被假人攻击）</gray>"
+        off: "<red>已关闭</red> <gray>（看不见也不会被打）</gray>"
+      hint: "<dark_gray>点击切换</dark_gray>"
+    cosmetic:
+      none: "<dark_gray>未装备</dark_gray>"
+      current: "<gray>当前：</gray>%name%"
+      owned: "<dark_gray>已拥有 %count% 个</dark_gray>"
+      not-owned: "<red>还没买，去 /shop</red>"
+      switch: "<yellow>点击切换下一个</yellow>"
+    msg:
+      layout-switched: "<green>物品栏预设已切换</green> <dark_gray>·</dark_gray> <white>%name%</white> <gray>(下一局生效)</gray>"
+      bots-on: "<green>已开启假人</green> <gray>（会被假人攻击）</gray>"
+      bots-off: "<gray>已关闭假人，看不见也不会被打。</gray>"
+      cleared: "<gray>已卸下全部外观。</gray>"
+      no-cosmetic: "<red>你还没有这个类型的外观，去 </red><white>/shop</white><red> 看看。</red>"
+      unequipped: "<gray>已卸下 %type%</gray>"
+      equipped: "<green>已装备</green> <white>%name%</white>"
+  cosmetic:
+    title: "<dark_gray>我的外观"
+    entry:
+      type: "<gray>类型：</gray><white>%type%</white>"
+      equipped: "<green>已装备</green>"
+      equip-hint: "<yellow>点击装备</yellow>"
+    item:
+      clear: "<red>全部卸下</red>"
+    empty:
+      name: "<gray>还没有外观</gray>"
+      hint: "<gray>去 <white>/shop</white> 买吧</gray>"
+  board:
+    title: "<dark_gray>排行榜</dark_gray> <dark_gray>|</dark_gray> <white>%title%</white>"
+    empty: "<gray>暂无数据</gray>"
+    info: "<gold>%title%</gold>"
+    hint: "<yellow>左键</yellow> <gray>下一个时间维度</gray>"
+    entry:
+      value: "<gray>数值：<white>%value%</white></gray>"
+
+# ---------------- 外观类别 ----------------
+cosmetic:
+  type:
+    KILL_MESSAGE: "击杀播报"
+    DEATH_MESSAGE: "死亡播报"
+    KILL_EFFECT: "击杀特效"
+    CHAT_EFFECT: "聊天特效"
+    NAME_STYLE: "名字样式"
+    TITLE: "称号"
+  error:
+    not-found: "<red>找不到外观: %id%</red>"
+    not-owned: "<red>你还没有购买这个外观</red>"
+
+# ---------------- 地图票选 ----------------
+vote:
+  error:
+    no-such-map: "<red>没有这张地图: %map%</red>"
+
+# ---------------- 跨服 ----------------
+proxy:
+  connecting: "<gray>正在前往</gray> <white>%server%</white><gray>…</gray>"
+  error:
+    disabled: "<red>跨服没开启（config.yml 的 proxy.mode 设为 BUNGEE）</red>"
+    empty-server: "<red>服务器名不能为空</red>"
+    no-servers: "<red>没有配置可用的服务器（proxy.servers）</red>"
+    not-allowed: "<red>不在允许的服务器列表里: %server%</red>"
+    invalid-name: "<red>服务器名不合法</red>"
+    send-failed: "<red>发送失败：%reason%</red>"
+
+# ---------------- 战斗标签 ----------------
+combat:
+  tagged: "<red>进入战斗模式</red> <dark_gray>·</dark_gray> <gray>%seconds% 秒内无法回城</gray>"
+  untagged: "<green>已脱离战斗模式。</green>"
 
 # ---------------- 组队 ----------------
 team:

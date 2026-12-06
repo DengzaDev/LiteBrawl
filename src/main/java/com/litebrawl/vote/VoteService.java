@@ -26,11 +26,11 @@ public final class VoteService {
         this.plugin = plugin;
     }
 
-    /** @return null 表示成功 */
+    /** @return null 表示成功，否则是**已按玩家语言渲染好的**失败原因（不带前缀） */
     public String vote(Player player, String mapId) {
         LiteMap map = plugin.maps().byId(mapId).orElse(null);
         if (map == null) {
-            return "没有这张地图: " + mapId;
+            return plugin.messages().text(player, "vote.error.no-such-map", "map", mapId);
         }
         votes.put(player.getUniqueId(), map.id());
         return null;

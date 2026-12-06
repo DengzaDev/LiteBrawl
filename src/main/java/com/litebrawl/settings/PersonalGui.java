@@ -4,6 +4,7 @@ import com.litebrawl.LiteBrawlPlugin;
 import com.litebrawl.cosmetic.Cosmetic;
 import com.litebrawl.cosmetic.CosmeticType;
 import com.litebrawl.util.Msg;
+import net.kyori.adventure.text.Component;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
 import org.bukkit.entity.Player;
@@ -57,7 +58,8 @@ public final class PersonalGui implements Listener {
 
     public void open(Player player) {
         Holder holder = new Holder();
-        Inventory inventory = Bukkit.createInventory(holder, SIZE, Msg.mini("<dark_gray>个人设置"));
+        Inventory inventory = Bukkit.createInventory(holder, SIZE,
+                Msg.mini(plugin.messages().text(player, "gui.personal.title")));
         holder.inventory = inventory;
 
         // 第一排：物品栏预设
@@ -67,7 +69,7 @@ public final class PersonalGui implements Listener {
             if (slot >= 9) {
                 break;
             }
-            inventory.setItem(slot, layoutItem(layout, layout.id().equalsIgnoreCase(current)));
+            inventory.setItem(slot, layoutItem(player, layout, layout.id().equalsIgnoreCase(current)));
             holder.layoutIds.add(layout.id());
             slot++;
         }
@@ -79,18 +81,20 @@ public final class PersonalGui implements Listener {
         }
 
         // 第三排：自己调物品栏槽位
-        inventory.setItem(18, slotItem(player, "sword", "剑", Material.IRON_SWORD));
-        inventory.setItem(19, slotItem(player, "bow", "弓", Material.BOW));
-        inventory.setItem(20, slotItem(player, "arrows", "箭", Material.ARROW));
-        inventory.setItem(21, slotItem(player, "food", "食物", Material.COOKED_BEEF));
+        inventory.setItem(18, slotItem(player, "sword", "gui.personal.item.sword", Material.IRON_SWORD));
+        inventory.setItem(19, slotItem(player, "bow", "gui.personal.item.bow", Material.BOW));
+        inventory.setItem(20, slotItem(player, "arrows", "gui.personal.item.arrows", Material.ARROW));
+        inventory.setItem(21, slotItem(player, "food", "gui.personal.item.food", Material.COOKED_BEEF));
         inventory.setItem(23, botsItem(player));
-        inventory.setItem(25, simple(Material.BOOK, "<gold>排行榜面板</gold>",
-                "<gray>左键切时间维度</gray>", "<gray>右键反向 / Shift 切统计项</gray>", "<yellow>点击打开</yellow>"));
+        inventory.setItem(25, simple(player, Material.BOOK, "gui.personal.item.board",
+                "gui.personal.board-lore.left",
+                "gui.personal.board-lore.right",
+                "gui.personal.board-lore.open"));
 
         ItemStack clear = new ItemStack(Material.BARRIER);
         ItemMeta meta = clear.getItemMeta();
         if (meta != null) {
-            meta.displayName(Msg.mini("<red>卸下全部外观</red>"));
+            meta.displayName(Msg.mini(plugin.messages().text(player, "gui.personal.item.clear")));
             clear.setItemMeta(meta);
         }
         inventory.setItem(SLOT_CLEAR, clear);
@@ -98,17 +102,19 @@ public final class PersonalGui implements Listener {
         player.openInventory(inventory);
     }
 
-    private ItemStack layoutItem(com.litebrawl.Settings.KitLayout layout, boolean selected) {
+    private ItemStack layoutItem(Player viewer, com.litebrawl.Settings.KitLayout layout, boolean selected) {
         ItemStack stack = new ItemStack(selected ? Material.LIME_DYE : Material.GRAY_DYE);
         ItemMeta meta = stack.getItemMeta();
         if (meta != null) {
             meta.displayName(Msg.mini((selected ? "<green>" : "<gray>") + layout.name()));
             meta.lore(List.of(
-                    Msg.mini("<gray>剑 <white>" + layout.slot("sword", 0) + "</white>"
-                            + " · 弓 <white>" + layout.slot("bow", 1) + "</white>"
-                            + " · 箭 <white>" + layout.slot("arrows", 2) + "</white>"
-                            + " · 食物 <white>" + layout.slot("food", 3) + "</white></gray>"),
-                    Msg.mini(selected ? "<green>当前使用</green>" : "<yellow>点击使用</yellow>")
+                    Msg.mini(plugin.messages().text(viewer, "gui.personal.layout.lore",
+                            "sword", String.valueOf(layout.slot("sword", 0)),
+                            "bow", String.valueOf(layout.slot("bow", 1)),
+                            "arrows", String.valueOf(layout.slot("arrows", 2)),
+                            "food", String.valueOf(layout.slot("food", 3)))),
+                    Msg.mini(plugin.messages().text(viewer, selected
+                            ? "gui.personal.layout.selected" : "gui.personal.layout.unselected"))
             ));
             stack.setItemMeta(meta);
         }
@@ -116,8 +122,8 @@ public final class PersonalGui implements Listener {
     }
 
     /** 单个物品的槽位调节项。 */
-    private ItemStack slotItem(Player player, String key, String label, Material material) {
-        int slot = plugin.playerSettings().slot(player, key, switch (key) {
+    private ItemStack slotItem(Player viewer, String key, String labelKey, Material material) {
+        int slot = plugin.playerSettings().slot(viewer, key, switch (key) {
             case "bow" -> 1;
             case "arrows" -> 2;
             case "food" -> 3;
@@ -126,11 +132,13 @@ public final class PersonalGui implements Listener {
         ItemStack stack = new ItemStack(material);
         ItemMeta meta = stack.getItemMeta();
         if (meta != null) {
-            meta.displayName(Msg.mini("<white>" + label + "</white> <dark_gray>·</dark_gray> <yellow>第 "
-                    + (slot + 1) + " 格</yellow>"));
+            meta.displayName(Msg.mini(plugin.messages().text(viewer, "gui.personal.slot.name",
+                    "label", plugin.messages().text(viewer, labelKey),
+                    "slot", String.valueOf(slot + 1))));
             meta.lore(List.of(
-                    Msg.mini("<gray>值 <white>" + slot + "</white>（0-8）</gray>"),
-                    Msg.mini("<yellow>点击切到下一格</yellow>")
+                    Msg.mini(plugin.messages().text(viewer, "gui.personal.slot.lore",
+                            "slot", String.valueOf(slot))),
+                    Msg.mini(plugin.messages().text(viewer, "gui.personal.slot.hint"))
             ));
             stack.setItemMeta(meta);
         }
@@ -138,49 +146,57 @@ public final class PersonalGui implements Listener {
     }
 
     /** 假人开关。 */
-    private ItemStack botsItem(Player player) {
-        boolean on = plugin.playerSettings().bots(player);
+    private ItemStack botsItem(Player viewer) {
+        boolean on = plugin.playerSettings().bots(viewer);
         ItemStack stack = new ItemStack(on ? Material.LIME_DYE : Material.GRAY_DYE);
         ItemMeta meta = stack.getItemMeta();
         if (meta != null) {
-            meta.displayName(Msg.mini("<white>显示假人</white>"));
+            meta.displayName(Msg.mini(plugin.messages().text(viewer, "gui.personal.bots.name")));
             meta.lore(List.of(
-                    Msg.mini(on ? "<green>已开启</green> <gray>（会被假人攻击）</gray>"
-                            : "<red>已关闭</red> <gray>（看不见也不会被打）</gray>"),
-                    Msg.mini("<dark_gray>点击切换</dark_gray>")
+                    Msg.mini(plugin.messages().text(viewer,
+                            on ? "gui.personal.bots.lore.on" : "gui.personal.bots.lore.off")),
+                    Msg.mini(plugin.messages().text(viewer, "gui.personal.bots.hint"))
             ));
             stack.setItemMeta(meta);
         }
         return stack;
     }
 
-    private ItemStack simple(Material material, String name, String... lore) {
+    private ItemStack simple(Player viewer, Material material, String nameKey, String... loreKeys) {
         ItemStack stack = new ItemStack(material);
         ItemMeta meta = stack.getItemMeta();
         if (meta != null) {
-            meta.displayName(Msg.mini(name));
-            meta.lore(java.util.Arrays.stream(lore).map(Msg::mini).toList());
+            meta.displayName(Msg.mini(plugin.messages().text(viewer, nameKey)));
+            List<Component> lore = new ArrayList<>();
+            for (String loreKey : loreKeys) {
+                lore.add(Msg.mini(plugin.messages().text(viewer, loreKey)));
+            }
+            meta.lore(lore);
             stack.setItemMeta(meta);
         }
         return stack;
     }
 
-    private ItemStack cosmeticItem(Player player, CosmeticType type) {
-        String current = plugin.profiles().get(player).equippedCosmetic(type.name());
+    private ItemStack cosmeticItem(Player viewer, CosmeticType type) {
+        String current = plugin.profiles().get(viewer).equippedCosmetic(type.name());
         Cosmetic equipped = plugin.cosmetics().get(current);
-        long owned = plugin.cosmetics().ownedOf(player).stream()
+        long owned = plugin.cosmetics().ownedOf(viewer).stream()
                 .filter(c -> c.type() == type).count();
 
         ItemStack stack = new ItemStack(equipped == null ? Material.GRAY_DYE : Material.LIME_DYE);
         ItemMeta meta = stack.getItemMeta();
         if (meta != null) {
-            meta.displayName(Msg.mini("<white>" + type.label() + "</white>"));
+            meta.displayName(Msg.mini("<white>"
+                    + plugin.messages().text(viewer, "cosmetic.type." + type.name()) + "</white>"));
             List<String> lore = new ArrayList<>();
             lore.add(equipped == null
-                    ? "<dark_gray>未装备</dark_gray>"
-                    : "<gray>当前：</gray>" + equipped.name());
-            lore.add("<dark_gray>已拥有 " + owned + " 个</dark_gray>");
-            lore.add(owned == 0 ? "<red>还没买，去 /shop</red>" : "<yellow>点击切换下一个</yellow>");
+                    ? plugin.messages().text(viewer, "gui.personal.cosmetic.none")
+                    : plugin.messages().text(viewer, "gui.personal.cosmetic.current",
+                    "name", equipped.name()));
+            lore.add(plugin.messages().text(viewer, "gui.personal.cosmetic.owned",
+                    "count", String.valueOf(owned)));
+            lore.add(plugin.messages().text(viewer, owned == 0
+                    ? "gui.personal.cosmetic.not-owned" : "gui.personal.cosmetic.switch"));
             meta.lore(lore.stream().map(Msg::mini).toList());
             stack.setItemMeta(meta);
         }
@@ -205,9 +221,7 @@ public final class PersonalGui implements Listener {
         if (slot < 9 && slot < holder.layoutIds.size()) {
             String id = holder.layoutIds.get(slot);
             plugin.playerSettings().setLayout(player, id);
-            Msg.info(player, plugin.settings().prefix(),
-                    "<green>物品栏预设已切换</green> <dark_gray>·</dark_gray> <white>%name%</white>"
-                            + " <gray>(下一局生效)</gray>",
+            plugin.messages().send(player, "gui.personal.msg.layout-switched",
                     "name", plugin.settings().layout(id).name());
             open(player);
             return;
@@ -229,9 +243,8 @@ public final class PersonalGui implements Listener {
             boolean on = plugin.playerSettings().toggle(player,
                     PlayerSettingsService.KEY_BOTS, true);
             plugin.bots().refreshVisibility(player);
-            Msg.info(player, plugin.settings().prefix(), on
-                    ? "<green>已开启假人</green> <gray>（会被假人攻击）</gray>"
-                    : "<gray>已关闭假人，看不见也不会被打。</gray>");
+            plugin.messages().send(player, on
+                    ? "gui.personal.msg.bots-on" : "gui.personal.msg.bots-off");
             open(player);
             return;
         }
@@ -254,7 +267,7 @@ public final class PersonalGui implements Listener {
                 plugin.cosmetics().unequip(player, type);
             }
             plugin.display().refresh(player);
-            Msg.info(player, plugin.settings().prefix(), "<gray>已卸下全部外观。</gray>");
+            plugin.messages().send(player, "gui.personal.msg.cleared");
             open(player);
         }
     }
@@ -272,8 +285,7 @@ public final class PersonalGui implements Listener {
                 .filter(c -> c.type() == type)
                 .toList();
         if (owned.isEmpty()) {
-            Msg.info(player, plugin.settings().prefix(),
-                    "<red>你还没有这个类型的外观，去 </red><white>/shop</white><red> 看看。</red>");
+            plugin.messages().send(player, "gui.personal.msg.no-cosmetic");
             return;
         }
         String current = plugin.profiles().get(player).equippedCosmetic(type.name());
@@ -287,12 +299,11 @@ public final class PersonalGui implements Listener {
         int next = index + 1;
         if (next >= owned.size()) {
             plugin.cosmetics().unequip(player, type);
-            Msg.info(player, plugin.settings().prefix(),
-                    "<gray>已卸下 %type%</gray>", "type", type.label());
+            plugin.messages().send(player, "gui.personal.msg.unequipped",
+                    "type", plugin.messages().text(player, "cosmetic.type." + type.name()));
         } else {
             plugin.cosmetics().equip(player, owned.get(next).id());
-            Msg.info(player, plugin.settings().prefix(),
-                    "<green>已装备</green> <white>%name%</white>",
+            plugin.messages().send(player, "gui.personal.msg.equipped",
                     "name", Msg.plain(Msg.mini(owned.get(next).name())));
         }
         plugin.display().refresh(player);

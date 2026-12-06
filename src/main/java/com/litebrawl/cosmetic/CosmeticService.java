@@ -150,15 +150,15 @@ public final class CosmeticService {
         plugin.profiles().saveAsync(profile);
     }
 
-    /** @return null 表示成功 */
+    /** @return null 表示成功，否则是**已按玩家语言渲染好的**失败原因（不带前缀） */
     public String equip(Player player, String cosmeticId) {
         Cosmetic cosmetic = get(cosmeticId);
         if (cosmetic == null) {
-            return "找不到外观: " + cosmeticId;
+            return plugin.messages().text(player, "cosmetic.error.not-found", "id", cosmeticId);
         }
         Profile profile = plugin.profiles().get(player);
         if (!profile.ownsCosmetic(cosmetic.id())) {
-            return "你还没有购买这个外观";
+            return plugin.messages().text(player, "cosmetic.error.not-owned");
         }
         profile.equipCosmetic(cosmetic.type().name(), cosmetic.id());
         plugin.profiles().saveAsync(profile);

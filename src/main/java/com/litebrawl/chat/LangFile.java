@@ -153,12 +153,45 @@ public final class LangFile {
         }
     }
 
+    /**
+     * 这个键是否被显式配置了。
+     *
+     * <p><b>列表也算配置了</b>：侧边栏行、结算行这类多行文本在语言文件里是 YAML 列表，
+     * 早期版本只看标量，于是 {@code sidebar.lines} 这类键会被误判成「没配」——
+     * 启动时凭空报一堆「缺少键」，迁移判断也会出错。</p>
+     */
     public boolean has(String key) {
-        return raw(key) != null;
+        if (key == null || key.isEmpty()) {
+            return false;
+        }
+        try {
+            if (data.isList(key)) {
+                return !data.getStringList(key).isEmpty();
+            }
+            if (data.isConfigurationSection(key)) {
+                // 段落本身不是一条文案；它下面的叶子键才算
+                return false;
+            }
+            return data.getString(key) != null;
+        } catch (RuntimeException ex) {
+            return false;
+        }
     }
 
+    /**
+     * 本文件里所有**叶子**键（段落本身不算）。
+     *
+     * <p>用 {@code getKeys(true)} 会把 {@code gui} 这种段落也列出来，
+     * 拿它当「键集合」做缺失对比时，段落名会被误报成缺失。</p>
+     */
     public Set<String> keys() {
-        return data.getKeys(true);
+        Set<String> out = new java.util.LinkedHashSet<>();
+        for (String key : data.getKeys(true)) {
+            if (!data.isConfigurationSection(key)) {
+                out.add(key);
+            }
+        }
+        return out;
     }
 
     /** 语言代码规范化：去空白、{@code -} 换 {@code _}、语言小写 + 地区大写（{@code zh_cn} → {@code zh_CN}）。 */

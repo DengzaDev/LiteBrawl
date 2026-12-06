@@ -159,6 +159,32 @@ class LangCatalogTest {
     }
 
     @Test
+    void listValuedKeysCountAsConfigured() {
+        LangCatalog catalog = new LangCatalog(new ArrayList<String>()::add);
+        catalog.put(LangFile.parse("zh_CN", "sidebar:\n  lines:\n    - \"一行\"\n"));
+        catalog.put(LangFile.parse("en_US", "sidebar:\n  lines:\n    - \"one\"\n"));
+        catalog.setDefault("zh_CN");
+
+        // 多行文本在语言文件里是列表：它配了，不能报成缺失
+        assertTrue(catalog.missingKeys().isEmpty(), "列表键被误报成缺失：" + catalog.missingKeys());
+        // 段落本身（sidebar）不是一条文案，不该出现在键集合里
+        assertFalse(catalog.allKeys().contains("sidebar"));
+        assertTrue(catalog.allKeys().contains("sidebar.lines"));
+    }
+
+    @Test
+    void emptyListCountsAsMissing() {
+        LangCatalog catalog = new LangCatalog(new ArrayList<String>()::add);
+        catalog.put(LangFile.parse("zh_CN", "sidebar:\n  lines:\n    - \"一行\"\n"));
+        catalog.put(LangFile.parse("en_US", "sidebar:\n  lines: []\n"));
+        catalog.setDefault("zh_CN");
+
+        // 空列表等于没配 → 该报缺失（这时候回退到默认语言才对）
+        assertTrue(catalog.missingKeys().containsKey("en_US"));
+        assertTrue(catalog.missingKeys().get("en_US").contains("sidebar.lines"));
+    }
+
+    @Test
     void missingKeysReportingComparesAgainstDefaultLanguage() {
         LangCatalog catalog = catalog(new ArrayList<>());
         assertTrue(catalog.missingKeys().containsKey("en_US"));

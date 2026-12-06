@@ -42,25 +42,30 @@ public final class SettingsGui implements Listener {
 
     public void open(Player player) {
         Holder holder = new Holder();
-        Inventory inventory = Bukkit.createInventory(holder, SIZE, Msg.mini("<dark_gray>设置"));
+        Inventory inventory = Bukkit.createInventory(holder, SIZE,
+                Msg.mini(plugin.messages().text(player, "gui.settings.title")));
         holder.inventory = inventory;
 
         PlayerSettingsService s = plugin.playerSettings();
-        inventory.setItem(SLOT_SIDEBAR, toggle(Material.PAPER, "记分板", s.sidebar(player)));
-        inventory.setItem(SLOT_TAB, toggle(Material.PAPER, "Tab 列表信息", s.tab(player)));
-        inventory.setItem(SLOT_COMBAT, toggle(Material.PAPER, "战斗提示", s.combatNotify(player)));
+        inventory.setItem(SLOT_SIDEBAR, toggle(player, Material.PAPER, "gui.settings.item.sidebar",
+                s.sidebar(player)));
+        inventory.setItem(SLOT_TAB, toggle(player, Material.PAPER, "gui.settings.item.tab", s.tab(player)));
+        inventory.setItem(SLOT_COMBAT, toggle(player, Material.PAPER, "gui.settings.item.combat",
+                s.combatNotify(player)));
 
         player.openInventory(inventory);
     }
 
-    private ItemStack toggle(Material material, String label, boolean on) {
+    private ItemStack toggle(Player viewer, Material material, String labelKey, boolean on) {
         ItemStack stack = new ItemStack(material);
         ItemMeta meta = stack.getItemMeta();
         if (meta != null) {
+            String label = plugin.messages().text(viewer, labelKey);
             meta.displayName(Msg.mini((on ? "<green>" : "<gray>") + label));
             meta.lore(List.of(
-                    Msg.mini(on ? "<green>已开启</green>" : "<red>已关闭</red>"),
-                    Msg.mini("<dark_gray>点击切换</dark_gray>")
+                    Msg.mini(plugin.messages().text(viewer,
+                            on ? "gui.settings.state.on" : "gui.settings.state.off")),
+                    Msg.mini(plugin.messages().text(viewer, "gui.settings.hint"))
             ));
             stack.setItemMeta(meta);
         }
@@ -89,8 +94,8 @@ public final class SettingsGui implements Listener {
                 } else {
                     plugin.sidebar().remove(player);
                 }
-                Msg.info(player, plugin.settings().prefix(), on
-                        ? "<green>记分板已开启</green>" : "<gray>记分板已关闭</gray>");
+                plugin.messages().send(player,
+                        on ? "gui.settings.msg.sidebar-on" : "gui.settings.msg.sidebar-off");
             }
             case SLOT_TAB -> {
                 boolean on = s.toggle(player, PlayerSettingsService.KEY_TAB, true);
@@ -99,13 +104,13 @@ public final class SettingsGui implements Listener {
                 } else {
                     player.sendPlayerListHeaderAndFooter(Component.empty(), Component.empty());
                 }
-                Msg.info(player, plugin.settings().prefix(), on
-                        ? "<green>Tab 信息已开启</green>" : "<gray>Tab 信息已关闭</gray>");
+                plugin.messages().send(player,
+                        on ? "gui.settings.msg.tab-on" : "gui.settings.msg.tab-off");
             }
             case SLOT_COMBAT -> {
                 boolean on = s.toggle(player, PlayerSettingsService.KEY_COMBAT_NOTIFY, true);
-                Msg.info(player, plugin.settings().prefix(), on
-                        ? "<green>战斗提示已开启</green>" : "<gray>战斗提示已关闭</gray>");
+                plugin.messages().send(player,
+                        on ? "gui.settings.msg.combat-on" : "gui.settings.msg.combat-off");
             }
             default -> {
                 return;

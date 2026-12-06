@@ -43,13 +43,13 @@ public final class ProxyService {
         return plugin.settings().proxyDefaultServer();
     }
 
-    /** @return null 表示已发送，否则是失败原因 */
+    /** @return null 表示已发送，否则是**已按玩家语言渲染好的**失败原因（不带前缀） */
     public String connect(Player player, String server) {
         if (!enabled()) {
-            return "跨服没开启（config.yml 的 proxy.mode 设为 BUNGEE）";
+            return plugin.messages().text(player, "proxy.error.disabled");
         }
         if (server == null || server.isBlank()) {
-            return "服务器名不能为空";
+            return plugin.messages().text(player, "proxy.error.empty-server");
         }
         String target = server.trim().toLowerCase(Locale.ROOT);
         // 必须走白名单：原来直接把玩家输入交给 BungeeCord，
@@ -65,14 +65,14 @@ public final class ProxyService {
             allowed.add(def.trim().toLowerCase(Locale.ROOT));
         }
         if (allowed.isEmpty()) {
-            return "没有配置可用的服务器（proxy.servers）";
+            return plugin.messages().text(player, "proxy.error.no-servers");
         }
         if (!allowed.contains(target)) {
-            return "不在允许的服务器列表里: " + target;
+            return plugin.messages().text(player, "proxy.error.not-allowed", "server", target);
         }
         // 名字只允许字母数字和少量分隔符，避免注入 BungeeCord 协议字段
         if (!target.matches("[a-z0-9_\\-]{1,32}")) {
-            return "服务器名不合法";
+            return plugin.messages().text(player, "proxy.error.invalid-name");
         }
         try {
             ByteArrayOutputStream buffer = new ByteArrayOutputStream();
@@ -81,12 +81,11 @@ public final class ProxyService {
             out.writeUTF(target);
             player.sendPluginMessage(plugin, "bungee:BungeeCord", buffer.toByteArray());
             // 这里不把玩家输入拼进 MiniMessage，避免 <click:run_command:...> 之类的注入
-            Msg.info(player, plugin.settings().prefix(),
-                    "<gray>正在前往</gray> <white>" + target + "</white><gray>…</gray>");
+            plugin.messages().send(player, "proxy.connecting", "server", target);
             return null;
         } catch (IOException | IllegalArgumentException ex) {
             plugin.getLogger().warning("发送跨服消息失败: " + ex.getMessage());
-            return "发送失败：" + ex.getMessage();
+            return plugin.messages().text(player, "proxy.error.send-failed", "reason", ex.getMessage());
         }
     }
 }

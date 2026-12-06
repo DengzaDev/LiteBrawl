@@ -41,19 +41,24 @@ public final class BoardPanelGui implements Listener {
 
     /** 统计项：只有击杀/死亡有时间维度。 */
     private enum Stat {
-        KILLS("击杀", "kills", true),
-        DEATHS("死亡", "deaths", true),
-        LEVEL("等级", "experience", false),
-        COINS("硬币", "coins", false);
+        KILLS("kills", "kills", true),
+        DEATHS("deaths", "deaths", true),
+        LEVEL("level", "experience", false),
+        COINS("coins", "coins", false);
 
-        private final String label;
+        private final String id;
         private final String column;
         private final boolean periodEnabled;
 
-        Stat(String label, String column, boolean periodEnabled) {
-            this.label = label;
+        Stat(String id, String column, boolean periodEnabled) {
+            this.id = id;
             this.column = column;
             this.periodEnabled = periodEnabled;
+        }
+
+        /** 语言键：{@code board.stat.<id>}。 */
+        String labelKey() {
+            return "board.stat." + id;
         }
     }
 
@@ -104,28 +109,27 @@ public final class BoardPanelGui implements Listener {
 
     private void render(Player player, Stat stat, Period period, List<Profile> top) {
         Holder holder = new Holder();
-        String title = stat.label + " · " + period.label();
+        String title = plugin.messages().text(player, stat.labelKey())
+                + " · " + plugin.messages().text(player, period.labelKey());
         Inventory inventory = Bukkit.createInventory(holder, SIZE,
-                Msg.mini("<dark_gray>排行榜</dark_gray> <dark_gray>|</dark_gray> <white>"
-                        + title + "</white>"));
+                Msg.mini(plugin.messages().text(player, "gui.board.title", "title", title)));
         holder.inventory = inventory;
 
         int rank = 1;
         for (Profile profile : top) {
-            inventory.setItem(LIST_START + rank - 1, entry(rank, profile, stat));
+            inventory.setItem(LIST_START + rank - 1, entry(player, rank, profile, stat));
             rank++;
         }
         if (top.isEmpty()) {
-            inventory.setItem(LIST_START + 4, simple(Material.GRAY_DYE, "<gray>暂无数据</gray>"));
+            inventory.setItem(LIST_START + 4, simple(player, Material.GRAY_DYE, "gui.board.empty"));
         }
 
-        inventory.setItem(SLOT_INFO, simple(Material.NETHER_STAR,
-                "<gold>" + stat.label + " · " + period.label() + "</gold>"));
-        inventory.setItem(SLOT_HINT, simple(Material.PAPER, "<yellow>左键</yellow> <gray>下一个时间维度</gray>"));
+        inventory.setItem(SLOT_INFO, simple(player, Material.NETHER_STAR, "gui.board.info", "title", title));
+        inventory.setItem(SLOT_HINT, simple(player, Material.PAPER, "gui.board.hint"));
         player.openInventory(inventory);
     }
 
-    private ItemStack entry(int rank, Profile profile, Stat stat) {
+    private ItemStack entry(Player viewer, int rank, Profile profile, Stat stat) {
         Material material = switch (rank) {
             case 1 -> Material.GOLD_BLOCK;
             case 2 -> Material.IRON_BLOCK;
@@ -136,7 +140,8 @@ public final class BoardPanelGui implements Listener {
         ItemMeta meta = stack.getItemMeta();
         if (meta != null) {
             meta.displayName(Msg.mini("<yellow>#" + rank + "</yellow> <white>" + profile.getName() + "</white>"));
-            meta.lore(List.of(Msg.mini("<gray>数值：<white>" + value(profile, stat) + "</white></gray>")));
+            meta.lore(List.of(Msg.mini(plugin.messages().text(viewer, "gui.board.entry.value",
+                    "value", value(profile, stat)))));
             stack.setItemMeta(meta);
         }
         return stack;
@@ -151,11 +156,11 @@ public final class BoardPanelGui implements Listener {
         };
     }
 
-    private ItemStack simple(Material material, String name) {
+    private ItemStack simple(Player viewer, Material material, String key, String... placeholders) {
         ItemStack stack = new ItemStack(material);
         ItemMeta meta = stack.getItemMeta();
         if (meta != null) {
-            meta.displayName(Msg.mini(name));
+            meta.displayName(Msg.mini(plugin.messages().text(viewer, key, placeholders)));
             stack.setItemMeta(meta);
         }
         return stack;

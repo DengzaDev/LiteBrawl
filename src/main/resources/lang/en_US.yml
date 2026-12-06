@@ -49,11 +49,52 @@ cmd:
     console: "<gray>The console has no language of its own; the server default is <white>%default%</white>. Players switch with <white>/lb lang <code></white>.</gray>"
     usage: "<gray>Usage: <white>/lb lang <code></white> to switch · <white>/lb lang list</white> for available languages</gray>"
     list-header: "<gray>—— Available languages ——</gray>"
-    list-line: "<newline><white>%code%</white> <dark_gray>(%name%)</dark_gray>"
+    list-line: "<white>%code%</white> <dark_gray>(%name%)</dark_gray>"
+    list-default: "<dark_gray>· server default</dark_gray>"
     list-hint: "<gray>Switch with <white>/lb lang %code%</white> (the file name also works)</gray>"
     switched: "<green>Language switched to <white>%lang%</white></green> <dark_gray>·</dark_gray> <gray>Saved for your next login</gray>"
     unknown: "<red>No such language:</red> <white>%input%</white>"
     available: "<gray>Available: <white>%list%</white></gray>"
+  stats:
+    player-not-found: "<red>Player not found: %target%</red>"
+    console-needs-player: "<red>The console needs a player name: /stats <player></red>"
+    header: "<gray>—— <white>%player%</white> stats ——</gray>"
+    lines:
+      - "<gray>Level: <yellow>Lv.%level%</yellow> <dark_gray>(%exp% exp)</dark_gray></gray>"
+      - "<gray>Coins: <gold>%coins%</gold></gray>"
+      - "<gray>Kills: <white>%kills%</white> Deaths: <white>%deaths%</white> Assists: <white>%assists%</white></gray>"
+      - "<gray>K/D: <white>%kd%</white></gray>"
+  top:
+    usage: "<gray>/top <kills|deaths> [day|week|month|year] <dark_gray>|</dark_gray> /top <level|coins></gray>"
+    unknown: "<red>Unknown board, available: kills / deaths / level / coins</red><newline><gray>Periods: kills_day / kills_week / kills_month / kills_year, or /top kills week</gray>"
+    empty: "<gray>%label% has no data yet.</gray>"
+    title: "<gold><bold>%label%</bold></gold>"
+    line: "<gray>%rank%. </gray><white>%player%</white> <dark_gray>-</dark_gray> <yellow>%value%</yellow>"
+  spawn:
+    combat-blocked: "<red>Can't return to spawn while in combat</red> <dark_gray>·</dark_gray> <gray>in %seconds%s</gray>"
+    returned: "<green>Back at the spawn point.</green>"
+  vote:
+    not-enabled: "<red>Voting is not enabled (set rotation.mode to VOTE in config.yml)</red>"
+    voted: "<green>Voted for</green> <white>%map%</white>"
+    empty: "<gray>There is no map to vote for yet.</gray>"
+    tally-header: "<gray>—— Map votes ——</gray>"
+    tally-line: "<white>%map%</white> <yellow>%votes%</yellow> votes"
+    hint: "<gray>Vote: <white>/vote <map id></white></gray>"
+  link:
+    disabled: "<red>The web panel is not enabled (web.enabled in config.yml)</red>"
+    code: "<gray>Web panel code:</gray> <gradient:#7ee8fa:#80ff72><bold>%code%</bold></gradient>"
+    hint: "<gray>Open </gray><white>%url%</white> <gray>and enter the code, valid for 5 minutes</gray>"
+  cosmetic:
+    empty: "<gray>You have no cosmetics yet, go to</gray> <white>/shop</white> <gray>to buy some.</gray>"
+    list-header: "<gray>—— My cosmetics ——</gray>"
+    list-line: "<white>%id%</white> <gray>(%type%)</gray> <dark_gray>%name%</dark_gray>"
+    list-hint: "<gray>Equip: <white>/cosmetic equip <id></white> · Unequip: <white>/cosmetic off <type></white></gray>"
+    equip-usage: "<red>Usage: /cosmetic equip <id></red>"
+    equipped: "<green>Equipped</green>"
+    off-usage: "<red>Usage: /cosmetic off <KILL_MESSAGE|DEATH_MESSAGE|KILL_EFFECT|CHAT_EFFECT></red>"
+    unknown-type: "<red>Unknown type.</red>"
+    unequipped: "<gray>Unequipped %type%</gray>"
+    usage: "<gray>/cosmetic <list|equip <id>|off <type>></gray>"
 
 error:
   no-permission: "<red>You don't have permission to run this command.</red>"
@@ -169,6 +210,17 @@ board:
     deaths_year: "Deaths (yearly)"
     level: "Level"
     coins: "Coins"
+  stat:
+    kills: "Kills"
+    deaths: "Deaths"
+    level: "Level"
+    coins: "Coins"
+  period:
+    day: "daily"
+    week: "weekly"
+    month: "monthly"
+    year: "yearly"
+    all: "all time"
 
 # ---------------- NPC names (server default language) ----------------
 npc:
@@ -240,6 +292,116 @@ gui:
       invite: "<gray>Click to invite to your team</gray>"
   shop:
     title: "<dark_gray>General Store"
+  settings:
+    title: "<dark_gray>Settings"
+    item:
+      sidebar: "Sidebar"
+      tab: "Tab list info"
+      combat: "Combat hints"
+    state:
+      on: "<green>On</green>"
+      off: "<red>Off</red>"
+    hint: "<dark_gray>Click to toggle</dark_gray>"
+    msg:
+      sidebar-on: "<green>Sidebar enabled.</green>"
+      sidebar-off: "<gray>Sidebar disabled.</gray>"
+      tab-on: "<green>Tab info enabled.</green>"
+      tab-off: "<gray>Tab info disabled.</gray>"
+      combat-on: "<green>Combat hints enabled.</green>"
+      combat-off: "<gray>Combat hints disabled.</gray>"
+  personal:
+    title: "<dark_gray>Personal"
+    item:
+      sword: "Sword"
+      bow: "Bow"
+      arrows: "Arrows"
+      food: "Food"
+      board: "<gold>Leaderboard panel</gold>"
+      clear: "<red>Unequip all cosmetics</red>"
+    board-lore:
+      left: "<gray>Left click to change the period</gray>"
+      right: "<gray>Right click / Shift to change the stat</gray>"
+      open: "<yellow>Click to open</yellow>"
+    layout:
+      lore: "<gray>Sword <white>%sword%</white> · Bow <white>%bow%</white> · Arrows <white>%arrows%</white> · Food <white>%food%</white></gray>"
+      selected: "<green>In use</green>"
+      unselected: "<yellow>Click to use</yellow>"
+    slot:
+      name: "<white>%label%</white> <dark_gray>·</dark_gray> <yellow>slot %slot%</yellow>"
+      lore: "<gray>Value <white>%slot%</white> (0-8)</gray>"
+      hint: "<yellow>Click for the next slot</yellow>"
+    bots:
+      name: "<white>Show bots</white>"
+      lore:
+        on: "<green>On</green> <gray>(they will attack you)</gray>"
+        off: "<red>Off</red> <gray>(invisible and harmless)</gray>"
+      hint: "<dark_gray>Click to toggle</dark_gray>"
+    cosmetic:
+      none: "<dark_gray>Nothing equipped</dark_gray>"
+      current: "<gray>Current:</gray> %name%"
+      owned: "<dark_gray>Owned: %count%</dark_gray>"
+      not-owned: "<red>Not bought yet, go to /shop</red>"
+      switch: "<yellow>Click to switch to the next one</yellow>"
+    msg:
+      layout-switched: "<green>Inventory layout switched</green> <dark_gray>·</dark_gray> <white>%name%</white> <gray>(applies next round)</gray>"
+      bots-on: "<green>Bots enabled</green> <gray>(they will attack you)</gray>"
+      bots-off: "<gray>Bots disabled, they are invisible and harmless.</gray>"
+      cleared: "<gray>All cosmetics unequipped.</gray>"
+      no-cosmetic: "<red>You have no cosmetic of this type, go to</red> <white>/shop</white> <red>to buy some.</red>"
+      unequipped: "<gray>Unequipped %type%</gray>"
+      equipped: "<green>Equipped</green> <white>%name%</white>"
+  cosmetic:
+    title: "<dark_gray>My cosmetics"
+    entry:
+      type: "<gray>Type:</gray> <white>%type%</white>"
+      equipped: "<green>Equipped</green>"
+      equip-hint: "<yellow>Click to equip</yellow>"
+    item:
+      clear: "<red>Unequip all</red>"
+    empty:
+      name: "<gray>No cosmetics yet</gray>"
+      hint: "<gray>Go to <white>/shop</white> to buy some</gray>"
+  board:
+    title: "<dark_gray>Leaderboard</dark_gray> <dark_gray>|</dark_gray> <white>%title%</white>"
+    empty: "<gray>No data</gray>"
+    info: "<gold>%title%</gold>"
+    hint: "<yellow>Left click</yellow> <gray>for the next period</gray>"
+    entry:
+      value: "<gray>Value: <white>%value%</white></gray>"
+
+# ---------------- cosmetic types ----------------
+cosmetic:
+  type:
+    KILL_MESSAGE: "Kill message"
+    DEATH_MESSAGE: "Death message"
+    KILL_EFFECT: "Kill effect"
+    CHAT_EFFECT: "Chat effect"
+    NAME_STYLE: "Name style"
+    TITLE: "Title"
+  error:
+    not-found: "<red>Cosmetic not found: %id%</red>"
+    not-owned: "<red>You have not bought this cosmetic</red>"
+
+# ---------------- map voting ----------------
+vote:
+  error:
+    no-such-map: "<red>No such map: %map%</red>"
+
+# ---------------- cross-server ----------------
+proxy:
+  connecting: "<gray>Connecting to</gray> <white>%server%</white><gray>…</gray>"
+  error:
+    disabled: "<red>Cross-server is not enabled (set proxy.mode to BUNGEE in config.yml)</red>"
+    empty-server: "<red>The server name cannot be empty</red>"
+    no-servers: "<red>No usable server configured (proxy.servers)</red>"
+    not-allowed: "<red>Not in the allowed server list: %server%</red>"
+    invalid-name: "<red>Invalid server name</red>"
+    send-failed: "<red>Failed to send: %reason%</red>"
+
+# ---------------- combat tag ----------------
+combat:
+  tagged: "<red>Combat mode</red> <dark_gray>·</dark_gray> <gray>you cannot leave for %seconds%s</gray>"
+  untagged: "<green>You left combat mode.</green>"
 
 # ---------------- team ----------------
 team:

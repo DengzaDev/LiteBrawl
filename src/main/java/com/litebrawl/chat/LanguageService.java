@@ -77,6 +77,16 @@ public final class LanguageService {
     /** 旧 messages.yml 里的文案键 → 语言键。 */
     private static final Map<String, String> LEGACY_MESSAGE_KEYS = legacyMessageKeys();
 
+    /** 供测试核对迁移表用（生产代码不用）。 */
+    public static Map<String, String> legacyConfigKeysForTest() {
+        return LEGACY_CONFIG_KEYS;
+    }
+
+    /** 供测试核对迁移表用（生产代码不用）。 */
+    public static Map<String, String> legacyMessageKeysForTest() {
+        return LEGACY_MESSAGE_KEYS;
+    }
+
     private final LiteBrawlPlugin plugin;
     private final File folder;
 
@@ -643,12 +653,17 @@ public final class LanguageService {
     /** {@code /lb lang list} 的数据：语言代码 + 展示名（附「服务器默认」标记）。 */
     public List<String> describeFor(CommandSender sender) {
         List<String> lines = new ArrayList<>();
+        String lang = code(sender);
         for (String code : catalog.codes()) {
             LangFile file = catalog.file(code);
             String name = file == null ? code : file.name();
             boolean isDefault = code.equalsIgnoreCase(catalog.defaultCode());
-            lines.add(code + " <dark_gray>(" + name
-                    + (isDefault ? " · " + defaultLabel() : "") + ")</dark_gray>");
+            String line = com.litebrawl.util.Msg.replace(
+                    catalog.text(lang, "cmd.lang.list-line"), "code", code, "name", name);
+            if (isDefault) {
+                line = line + " " + catalog.text(lang, "cmd.lang.list-default");
+            }
+            lines.add(line);
         }
         if (lines.isEmpty()) {
             lines.add(catalog.defaultCode());

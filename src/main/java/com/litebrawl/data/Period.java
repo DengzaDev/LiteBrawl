@@ -25,6 +25,11 @@ public enum Period {
         return label;
     }
 
+    /** 语言键：{@code board.period.<小写>}。 */
+    public String labelKey() {
+        return "board.period." + name().toLowerCase(Locale.ROOT);
+    }
+
     /**
      * 该周期在数据库里的键；ALL 返回 null（走总数表）。
      *

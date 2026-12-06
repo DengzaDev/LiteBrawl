@@ -42,7 +42,8 @@ public final class CosmeticGui implements Listener {
 
     public void open(Player player) {
         Holder holder = new Holder();
-        Inventory inventory = Bukkit.createInventory(holder, SIZE, Msg.mini("<dark_gray>我的外观"));
+        Inventory inventory = Bukkit.createInventory(holder, SIZE,
+                Msg.mini(plugin.messages().text(player, "gui.cosmetic.title")));
 
         List<Cosmetic> owned = plugin.cosmetics().ownedOf(player);
         int slot = 10;
@@ -57,8 +58,11 @@ public final class CosmeticGui implements Listener {
                         plugin.profiles().get(player).equippedCosmetic(cosmetic.type().name()));
                 meta.displayName(Msg.mini(cosmetic.name()));
                 meta.lore(List.of(
-                        Msg.mini("<gray>类型：</gray><white>" + cosmetic.type().label() + "</white>"),
-                        Msg.mini(equipped ? "<green>已装备</green>" : "<yellow>点击装备</yellow>")
+                        Msg.mini(plugin.messages().text(player, "gui.cosmetic.entry.type",
+                                "type", plugin.messages().text(player,
+                                        "cosmetic.type." + cosmetic.type().name()))),
+                        Msg.mini(plugin.messages().text(player, equipped
+                                ? "gui.cosmetic.entry.equipped" : "gui.cosmetic.entry.equip-hint"))
                 ));
                 stack.setItemMeta(meta);
             }
@@ -69,7 +73,7 @@ public final class CosmeticGui implements Listener {
         ItemStack clear = new ItemStack(Material.BARRIER);
         ItemMeta clearMeta = clear.getItemMeta();
         if (clearMeta != null) {
-            clearMeta.displayName(Msg.mini("<red>全部卸下</red>"));
+            clearMeta.displayName(Msg.mini(plugin.messages().text(player, "gui.cosmetic.item.clear")));
             clear.setItemMeta(clearMeta);
         }
         inventory.setItem(SLOT_CLEAR, clear);
@@ -78,8 +82,8 @@ public final class CosmeticGui implements Listener {
             ItemStack empty = new ItemStack(Material.CHEST);
             ItemMeta meta = empty.getItemMeta();
             if (meta != null) {
-                meta.displayName(Msg.mini("<gray>还没有外观</gray>"));
-                meta.lore(List.of(Msg.mini("<gray>去 <white>/shop</white> 买吧</gray>")));
+                meta.displayName(Msg.mini(plugin.messages().text(player, "gui.cosmetic.empty.name")));
+                meta.lore(List.of(Msg.mini(plugin.messages().text(player, "gui.cosmetic.empty.hint"))));
                 empty.setItemMeta(meta);
             }
             inventory.setItem(13, empty);
@@ -106,7 +110,7 @@ public final class CosmeticGui implements Listener {
             for (CosmeticType type : CosmeticType.values()) {
                 plugin.cosmetics().unequip(player, type);
             }
-            Msg.info(player, plugin.settings().prefix(), "<gray>已卸下全部外观。</gray>");
+            plugin.messages().send(player, "gui.personal.msg.cleared");
             player.closeInventory();
             return;
         }
@@ -117,10 +121,9 @@ public final class CosmeticGui implements Listener {
         Cosmetic cosmetic = holder.items.get(index);
         String error = plugin.cosmetics().equip(player, cosmetic.id());
         if (error != null) {
-            Msg.info(player, plugin.settings().prefix(), "<red>%error%</red>", "error", error);
+            plugin.messages().sendText(player, error);
         } else {
-            Msg.info(player, plugin.settings().prefix(),
-                    "<green>已装备</green> <white>%name%</white>",
+            plugin.messages().send(player, "gui.personal.msg.equipped",
                     "name", Msg.plain(Msg.mini(cosmetic.name())));
         }
         open(player);
