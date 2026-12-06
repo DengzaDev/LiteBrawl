@@ -87,4 +87,41 @@ class LanguageRoutingTest {
         Map<String, String> rendered = MessageService.renderPerRecipient(catalog, recipients, "prefix");
         assertEquals("[中] ", rendered.get("Ghost"));
     }
+
+    /**
+     * 分流策略的第二半：全息榜与 NPC 名**固定用服务器默认语言**，不按玩家切。
+     *
+     * <p>它们是一份实体/一块牌子，按人切要拆成每玩家一份，成本不划算。
+     * {@code MessageService.server(...)} 走的就是这条路径——取的是 defaultCode，
+     * 与收件人的语言无关。</p>
+     */
+    @Test
+    void serverDefaultRoutingIgnoresThePlayerLanguage() {
+        LangCatalog catalog = catalog();
+        // 模拟一个玩家选了英文，但服务端默认是中文
+        assertEquals("[EN] ", catalog.text("en_US", "prefix"));
+
+        // 取服务器默认语言那一份（= 全息榜 / NPC 名走的路径）
+        assertEquals("[中] ", catalog.text(catalog.defaultCode(), "prefix"));
+        assertEquals("%killer% 击杀了 %victim%",
+                catalog.text(catalog.defaultCode(), "msg.death.kill"));
+        // 英文玩家的那条仍然是英文——只是这条路径不取它
+        assertEquals("[EN] ", catalog.text("en_US", "prefix"));
+    }
+
+    /**
+     * 服务器默认语言写错时不能崩，也不能让玩家看到满屏键名。
+     */
+    @Test
+    void misconfiguredServerDefaultFallsBackToAnAvailableLanguage() {
+        LangCatalog catalog = new LangCatalog(new ArrayList<String>()::add);
+        catalog.put(LangFile.parse("zh_CN", "prefix: \"[中] \"\n"));
+        catalog.put(LangFile.parse("en_US", "prefix: \"[EN] \"\n"));
+        catalog.setDefault("de_DE");
+
+        // 退回第一门可用语言，而不是保留一个不存在的 de_DE
+        assertEquals("zh_CN", catalog.defaultCode());
+        // 取值仍然正常，不会显示键名
+        assertEquals("[中] ", catalog.text(catalog.defaultCode(), "prefix"));
+    }
 }
