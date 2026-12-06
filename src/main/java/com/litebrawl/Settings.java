@@ -165,6 +165,46 @@ public final class Settings {
     private List<String> webTrustedProxies = List.of();
     private boolean webOpenBrowser = true;
 
+    /**
+     * 热更新配置快照。
+     *
+     * <p>读一次就不变（和 web.* 一样的风格）：请求路径 / 命令路径只读字段，
+     * 真正的判定在 {@link com.litebrawl.hotfix.HotfixPolicy} 里。</p>
+     *
+     * @param enabled              {@code hotfix.enabled} 总开关，默认关
+     * @param loadOnStart          {@code hotfix.load-on-start} 启动自动加载，默认关
+     * @param level                {@code hotfix.level} 档位，默认 balanced
+     * @param legacyAutoLoadKey    老键 {@code hotfix.auto-load} 是否还在（只用来告警）
+     */
+    public record HotfixSnapshot(boolean enabled,
+                                  boolean loadOnStart,
+                                  String level,
+                                  boolean legacyAutoLoadKey) {
+    }
+
+    private HotfixSnapshot hotfix = new HotfixSnapshot(false, false, "balanced", false);
+
+    /**
+     * 读热更新配置快照（纯函数，测试可直接调）。
+     *
+     * <p>注意新键是 {@code hotfix.load-on-start}：老配置里的 {@code hotfix.auto-load}
+     * 一律<b>不读</b>（只记下来告警）——沿用旧键名的话，老服主升级后自动加载会被意外打开。</p>
+     */
+    public static HotfixSnapshot readHotfixSnapshot(FileConfiguration c) {
+        if (c == null) {
+            return new HotfixSnapshot(false, false, "balanced", false);
+        }
+        String level = c.getString("hotfix.level", "balanced");
+        if (level == null || level.isBlank()) {
+            level = "balanced";
+        }
+        return new HotfixSnapshot(
+                c.getBoolean("hotfix.enabled", false),
+                c.getBoolean("hotfix.load-on-start", false),
+                level.trim(),
+                c.contains("hotfix.auto-load"));
+    }
+
     private boolean tabEnabled = true;
     private int tabUpdateSeconds = 5;
     private String tabHeader = "<gradient:#7ee8fa:#80ff72><bold>LiteBrawl</bold></gradient>";
@@ -426,6 +466,9 @@ public final class Settings {
         List<String> proxies = c.getStringList("web.trusted-proxies");
         webTrustedProxies = proxies == null ? List.of() : List.copyOf(proxies);
         webOpenBrowser = c.getBoolean("web.open-browser", true);
+
+        // 热更新：一次性抓好快照（老键 hotfix.auto-load 只记不读）
+        hotfix = readHotfixSnapshot(c);
 
         tabEnabled = c.getBoolean("tab.enabled", true);
         tabUpdateSeconds = Math.max(1, Math.min(60, c.getInt("tab.update-seconds", 5)));
@@ -1426,6 +1469,31 @@ public final class Settings {
 
     public String webToken() {
         return webToken;
+    }
+
+    /** 热更新总开关（默认 false）。 */
+    public boolean hotfixEnabled() {
+        return hotfix.enabled();
+    }
+
+    /** 热更新是否在启动时自动加载（默认 false）。 */
+    public boolean hotfixLoadOnStart() {
+        return hotfix.loadOnStart();
+    }
+
+    /** 热更新档位（默认 balanced）。 */
+    public String hotfixLevel() {
+        return hotfix.level();
+    }
+
+    /** 老配置里是否还留着 {@code hotfix.auto-load}（已被忽略，只用来告警）。 */
+    public boolean hotfixLegacyAutoLoadKey() {
+        return hotfix.legacyAutoLoadKey();
+    }
+
+    /** 热更新配置快照（一次性读取的结果）。 */
+    public HotfixSnapshot hotfixSnapshot() {
+        return hotfix;
     }
 
     /**

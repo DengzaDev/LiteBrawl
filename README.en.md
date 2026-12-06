@@ -57,14 +57,19 @@ Single-server design. **No plugin dependencies.**
 `/map scan` never places blocks — it only reads. On first startup the plugin prints
 the web console URL (`http://127.0.0.1:8787/?token=...`).
 
-## Updating / upgrading (one way only)
+## Updating / upgrading
 
-> **This version does not support hotfixes.** There is exactly one way to update:
-> **stop the server → replace the jar → start the server**.
+> **The regular way to update is still: stop the server → replace the jar → start the server.**
 >
-> - `/lb reload` only re-reads `config.yml` / `messages.yml`; it never reloads already-loaded classes.
-> - The old `plugins/LiteBrawl/HotFix/` folder is no longer loaded (the console tells you it can be deleted).
-> - The `/lb hotfix` command is gone; typing it tells you to do a cold restart.
+> 1.1.1 restores a hotfix mechanism **with security gates**, but it is **off by default**:
+>
+> - Unconfigured, it behaves exactly like 1.1.0;
+> - To enable it: set `hotfix.enabled: true` in `config.yml`, put your public key in
+>   `plugins/LiteBrawl/hotfix-keys.txt`, then `/lb hotfix load <file>`;
+> - Patches are **not** loaded automatically (`hotfix.load-on-start: false`);
+> - `/lb reload` still only re-reads `config.yml` / `messages.yml`; it never reloads already-loaded classes;
+> - See [docs/hotfix.md](docs/hotfix.md). **Loading a hotfix ≈ installing a plugin on the server** —
+>   read it before you start.
 
 Steps:
 
@@ -92,8 +97,10 @@ Players: `/start` `/shop` `/stats` `/top` `/board` `/sb` `/team` `/cosmetic` `/s
 Admins (`litebrawl.admin`): `/maps ...` `/map ...` `/litebrawl reload|coins|exp|status|link|backup`
 `/litebrawl bot|npc|boost ...`
 
-There is **no** `/lb hotfix` in this version: hotfixes were removed entirely, updates
-require a cold restart (stop → replace jar → start).
+There is a `/lb hotfix` group of subcommands (`list` `info` `check` `load` `reload` `reloadall`
+`unload` `export` `policy` `keys`). It uses its own permission node `litebrawl.hotfix`
+(default op), separate from `litebrawl.admin`, and it is **disabled by default**
+(`hotfix.enabled: false`) — see [docs/hotfix.md](docs/hotfix.md).
 
 Full command reference, configuration guide and UI details are in the
 [Chinese README](README.md) — it is the authoritative document.
@@ -102,8 +109,9 @@ Full command reference, configuration guide and UI details are in the
 
 - `/map scan` runs on the main thread in chunks; keep the radius under ~300
 - Nameplates can't be gradient-colored (client limitation) — gradients only apply to tab/chat
-- No hotfix support: config changes go through `/lb reload` (config.yml / messages.yml only),
-  code or version changes require **stop → replace jar → start**
+- Hotfixes are off by default: config changes go through `/lb reload` (config.yml / messages.yml only),
+  code or version changes require **stop → replace jar → start**. Hotfixes are an optional extra —
+  read [docs/hotfix.md](docs/hotfix.md) before enabling them
 - UI and command feedback are currently **Chinese only** (see [CONTRIBUTING](CONTRIBUTING.md))
 
 ## License

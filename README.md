@@ -27,7 +27,7 @@
 - [配置速查](#配置速查)
 - [侧边栏与 Tab](#侧边栏与-tab)
 - [网页控制台](#网页控制台)
-- [热更新（已移除）](#热更新已移除)
+- [热更新（可选，默认关闭）](#热更新可选默认关闭)
 - [加成与反刷分](#加成与反刷分)
 - [数据存储](#数据存储)
 - [跨服](#跨服)
@@ -66,7 +66,7 @@
 - 陪练假人：人数不够自动上线，大师会追人、新手打不出伤害，可静音
 - 功能 NPC：商店 / 外观 / 排行榜，右键打开对应界面，重启自动重生
 - 双倍加成：手动开、每天定时开、或由连杀/在线人数触发
-- 更新方式只有一种：**停服 → 换 jar → 起服**（本版本不支持热更新）
+- 更新方式：**停服 → 换 jar → 起服**（常规更新）；热更新作为可选能力存在，**默认关闭**
 
 **网页控制台**
 
@@ -90,13 +90,18 @@
 不想自己编译的话，直接从 [Releases](https://github.com/DengzaDev/LiteBrawl/releases/latest)
 下载 `LiteBrawl-x.y.z-Release.jar`，丢进服务器的 `plugins/` 目录即可。
 
-### 更新与升级（只有一种方式）
+### 更新与升级
 
-> **本版本不支持热更新。** 更新方式只有一种：**停服 → 换 jar → 起服**。
+> **常规更新仍然只有一种方式：停服 → 换 jar → 起服。**
 >
-> - 游戏内 `/lb reload` 只重读 `config.yml` / `messages.yml`，**不会**重新加载已经加载的类；
-> - 旧的 `plugins/LiteBrawl/HotFix/` 目录不再被加载（检测到时会在控制台提示可以删掉）；
-> - `/lb hotfix` 命令已移除，敲它会提示你走冷重启。
+> 1.1.1 起恢复了一版**带安全闸门**的热更新，但它**默认关闭**：
+>
+> - 不配置就等于没有这个功能，行为和 1.1.0 完全一致；
+> - 开启方式：`config.yml` 的 `hotfix.enabled: true` + 放好公钥
+>   `plugins/LiteBrawl/hotfix-keys.txt`，然后 `/lb hotfix load <文件>`；
+> - 补丁默认**不自动加载**（`hotfix.load-on-start: false`），要手动 load；
+> - 游戏内 `/lb reload` 依然只重读 `config.yml` / `messages.yml`，**不会**重新加载已经加载的类；
+> - 详见 [docs/hotfix.md](docs/hotfix.md)。**加载热更新 ≈ 给服务器装插件**，动手前先读。
 
 具体步骤：
 
@@ -210,8 +215,11 @@ SQLite 与 MySQL 驱动已经 shade 进包里，服务器上不需要额外装�
 | `/lb boost start <coins\|exp\|both> <秒> [倍率] [玩家,...]` | 开启加成 |
 | `/lb boost stop <coins\|exp\|both>` / `info` | 关闭 / 查看加成 |
 | `/lb boost schedule add\|list\|remove` | 每天定时的加成 |
+| `/lb hotfix list\|info\|check\|load\|reload\|reloadall\|unload\|export\|policy\|keys` | 热更新管理（权限节点 `litebrawl.hotfix`，默认关闭） |
 
-> 本版本**没有** `/lb hotfix`：热更新机制已整体移除，更新只能冷重启（停服 → 换 jar → 起服）。
+> `/lb hotfix` 这一组需要单独的权限节点 `litebrawl.hotfix`（默认 op），与 `litebrawl.admin` 并列：
+> 加载热更新 ≈ 给服务器装插件，权限应该比「改配置」更严一档。
+> 热更新本身**默认关闭**（`hotfix.enabled: false`），命令会直接回「热更新未启用」。
 
 ## 配置速查
 
@@ -461,19 +469,36 @@ http://127.0.0.1:8787/?token=<web.token>
 > 玩家 token 与管理端 token 是两套东西：玩家只能读自己的数据、只能动自己的外观，
 > 碰不到服务器配置和数据库。
 
-## 热更新（已移除）
+## 热更新（可选，默认关闭）
 
-**本版本不支持热更新**，整套机制（`HotFix/` 目录、`.hotfix` 文件、`/lb hotfix` 命令）
-已经在这一版整体删除。
+1.1.1 起恢复了一版**带安全闸门**的热更新机制：`.hotfix` 包（zip）+ `hotfix.yml` manifest
++ Ed25519 签名 + 白名单化的动作面。
 
-更新方式只有一种：**停服 → 换 jar → 起服**（详见[更新与升级](#更新与升级只有一种方式)）。
-游戏内 `/lb reload` 只重读 `config.yml` / `messages.yml`，不会重新加载已经加载的类。
+**它默认是关的**（`hotfix.enabled: false`）。不配置就等于没有这个功能，
+行为和 1.1.0 完全一致。
+
+| 项 | 值 |
+|---|---|
+| 补丁目录 | `plugins/LiteBrawl/HotFix/`（固定不可配置，只认直属 `*.hotfix`） |
+| 公钥文件 | `plugins/LiteBrawl/hotfix-keys.txt`（不在网页面板的可编辑白名单里） |
+| 档位 | `hotfix.level`：`strict` / `balanced`（默认）/ `permissive`，改完 `/lb reload` 即生效 |
+| 自动加载 | `hotfix.load-on-start`，**默认 false**（先手动 load 试几次） |
+| 权限 | `litebrawl.hotfix`（默认 op，与 `litebrawl.admin` 并列） |
+
+balanced 档的动作面：`console:` 只允许 `say` / `time set` / `weather` / `difficulty` / `gamerule`
+五条并校验参数形态；`cmd-as:` 默认禁止；`delay:` 的内层动作同样过白名单；
+规则覆盖禁改 `web.` `storage.` `hotfix.` `backup.` `proxy.` 段。
+
+完整说明见 **[docs/hotfix.md](docs/hotfix.md)**（含签名流程、三个档位怎么选、
+常见拒绝原因与日志怎么读、老补丁怎么办、已知限制）。
 
 从旧版本升级过来时：
 
-- 旧的 `plugins/LiteBrawl/HotFix/` 目录不会再被加载，控制台会提示可以删掉；
-- `config.yml` 里旧的 `hotfix.auto-load` 键会被忽略（Bukkit 不校验未知键），可以手动删掉；
-- 数据库、权限、命令注册全都不受影响。
+- 旧的 `plugins/LiteBrawl/HotFix/` 目录**不会被自动删除**，只提示「这些补丁需要重新签名」；
+- `config.yml` 里旧的 `hotfix.auto-load` 键**已被忽略**（新键是 `hotfix.load-on-start`），
+  启动时会打一条 WARNING，键留着不报错，可以手动删掉；
+- 老补丁没有 `hotfix.sig`，strict / balanced 档会被拒，用 `HotfixSigner` 重新签名即可；
+- 数据库、命令注册全都不受影响。
 
 ## 加成与反刷分
 
@@ -585,8 +610,9 @@ Velocity 需要在 `velocity.toml` 里开启 `bungee-plugin-message-channel = tr
 - 方块保护对所有人生效，建造请用 `litebrawl.bypass.build`；**这个权限不会**让你免疫即死方块，
   免疫要单独给 `litebrawl.bypass.lethal`（默认关闭）
 - 头顶铭牌无法做渐变（客户端只接受单个队伍颜色），`NAME_STYLE` 的渐变只在 Tab 和聊天里生效
-- 本版本不支持热更新：改配置用 `/lb reload`（只重读 config.yml / messages.yml），
-  改代码/换版本只能**停服 → 换 jar → 起服**
+- 热更新默认关闭：改配置用 `/lb reload`（只重读 config.yml / messages.yml），
+  改代码/换版本只能**停服 → 换 jar → 起服**；热更新是可选的额外能力，
+  开启前请先读 [docs/hotfix.md](docs/hotfix.md)
 - 升级插件时注意 Paper 的 remap 缓存：新 jar 用**同一个文件名**时，服务端可能复用
   `plugins/.paper-remapped/` 里的旧缓存（日志不再出现 `Remapping plugin ...`），
   表现是「换了 jar 但行为没变」。改文件名或先停服删掉那个缓存

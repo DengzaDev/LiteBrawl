@@ -577,10 +577,70 @@ protection:
   block-dealing: true
 
 # ---------------- 热更新 ----------------
-# 本版本不支持热更新：热更新机制已整体移除，HotFix/ 目录与 /lb hotfix 命令都不再生效。
-# 更新方式只有一种：停服 → 换 jar → 起服。
-# 游戏内 /lb reload 只重读 config.yml / messages.yml，不会重新加载已加载的类。
-# 老配置里的 hotfix.auto-load 留着不会报错（未知键会被忽略），可以删掉。
+# 热更新 = 把一个 .hotfix 包（zip）放进 <数据目录>/HotFix/，用它临时改配置、发通知、
+# 紧急热修代码。详见 docs/hotfix.md。
+#
+# ⚠ 加载热更新 ≈ 给服务器装插件：签名包能执行代码、跑白名单命令。
+#   动手之前先看 /lb hotfix policy 把当前档位与白名单摊开看清楚。
+hotfix:
+  # 总开关。false = 完全不碰 HotFix/ 目录，/lb hotfix 全部拒绝。
+  # 本版本默认关闭：不配置就等于 1.1.0 的行为（更新只能停服 → 换 jar → 起服）。
+  enabled: false
+
+  # 启动时自动加载 HotFix/ 下的补丁。
+  # 注意：这是新键名（不是老版本的 hotfix.auto-load），老配置里的旧键会被忽略并告警。
+  load-on-start: false
+
+  # 安全档位（改完执行 /lb reload 生效，不用发新 jar）：
+  #   strict     —— 只允许声明式补丁，且必须签名；禁止任何代码模块与 console 动作
+  #   balanced   —— 允许声明式补丁（必须签名）+ 允许带签名的代码补丁；console 走白名单
+  #   permissive —— 不要求签名，允许代码模块与任意 console/cmd-as 动作（≈ 原版行为）
+  level: balanced
+
+  # 公钥文件：每行一个 Base64 的 Ed25519 公钥（X.509 SubjectPublicKeyInfo）。
+  # 文件不在网页面板的可编辑白名单里 —— 公钥不要放进 config.yml。
+  public-key-file: hotfix-keys.txt
+
+  # 是否允许带 .class 的代码补丁（strict 档强制 false；Custom 版强制 false）。
+  allow-code-patches: true
+
+  # 是否允许 cmd-as: 动作（以玩家身份执行命令）。默认 false；
+  # 即使打开也只允许 LiteBrawl 自己的白名单子命令，且目标必须是 OP。
+  allow-player-commands: false
+
+  # console: 动作的命令白名单（balanced 档）。按空格分词后逐词比较。
+  # 只能从这里头删，不能加新命令（全部档位都不超过这个集合）。
+  console-commands:
+    - say
+    - time set
+    - weather
+    - difficulty
+    - gamerule
+
+  # 永远不允许被补丁覆盖的配置段前缀（命中即拒绝整个补丁）。
+  rule-deny-prefixes:
+    - web.
+    - storage.
+    - hotfix.
+    - backup.
+    - proxy.
+
+  # 允许但会打 WARNING 的配置段前缀（改了立刻影响对局）。
+  rule-warn-prefixes:
+    - protection.
+    - combat.
+    - world.
+    - bots.
+    - language.
+    - anti-farm.
+
+  # 体积上限（防 zip 炸弹与磁盘写满）。
+  max-patch-bytes: 16777216
+  max-class-files: 200
+  max-class-bytes: 8388608
+
+# 老配置里的 hotfix.auto-load 键：1.1.1 起<b>已废弃并被忽略</b>（沿用旧键名的话，
+# 升级后自动加载会被意外打开）。留着不会报错，服主可以自己删掉。
 
 # ---------------- 外观（击杀/死亡播报、特效、聊天） ----------------
 # 用特殊商品在商店出售：special: cosmetic + cosmetic: <这里的 id>

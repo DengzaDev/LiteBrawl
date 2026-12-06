@@ -30,6 +30,8 @@ import com.litebrawl.game.ProtectionService;
 import com.litebrawl.game.QuiverService;
 import com.litebrawl.game.SettlementService;
 import com.litebrawl.game.SpectateService;
+import com.litebrawl.hotfix.HotfixLoader;
+import com.litebrawl.hotfix.HotfixPolicy;
 import com.litebrawl.listener.ChatListener;
 import com.litebrawl.listener.CombatListener;
 import com.litebrawl.listener.PlayerListener;
@@ -107,6 +109,10 @@ public final class LiteBrawlPlugin extends JavaPlugin {
     private AutoRespawnService autoRespawn;
     private SettlementService settlement;
     private SpectateService spectate;
+    /** 热更新加载器（默认关闭，配置开关在 config.yml 的 hotfix 段）。 */
+    private HotfixLoader hotfixes;
+    /** 当前的热更新策略快照（档位、白名单、公钥）。 */
+    private HotfixPolicy hotfixPolicy;
 
     @Override
     public void onEnable() {
@@ -199,12 +205,16 @@ public final class LiteBrawlPlugin extends JavaPlugin {
         bots.start();
         // 赏金内存治理：5 分钟扫一次，清掉 30 分钟没人动的赏金（N5）
         bounty.start();
+        // 热更新：策略先建好，再按开关决定要不要扫 HotFix/ 目录（默认关，目录都不建）
+        this.hotfixPolicy = HotfixPolicy.from(this);
+        this.hotfixes = new HotfixLoader(this, hotfixPolicy);
+        hotfixes.autoLoad();
         applyWorldRules();
 
         getLogger().info("LiteBrawl 已启用 · 存储=" + storage.describe());
-        // 本版不支持热更新：更新方式只有一种，停服 → 换 jar → 起服。
-        getLogger().info("更新方式：停服 → 换 jar → 起服（本版本不支持热更新，"
-                + "/lb reload 只重读 config.yml / messages.yml，不重载已加载的类）");
+        getLogger().info("更新方式：停服 → 换 jar → 起服（常规更新）；"
+                + "热更新默认关闭，放好公钥后用 /lb hotfix load <文件> 手动加载"
+                + "（加载热更新 ≈ 给服务器装插件，先看 /lb hotfix policy）");
         warnLegacyHotFixFolder();
         if (maps.active().isEmpty()) {
             getLogger().warning("还没有配置任何地图。使用 /maps create <目录名> <显示名> 开始。");
@@ -215,18 +225,26 @@ public final class LiteBrawlPlugin extends JavaPlugin {
     }
 
     /**
-     * 旧版本留下的 {@code HotFix/} 目录只会提示、不会被加载（热更新已整体移除）。
+     * 旧版本留下的 {@code HotFix/} 目录：<b>只提示，不删</b>。
      *
-     * <p>目录还在说明这台服务器升级前用过热更新：里面的 {@code .hotfix} 文件现在完全无效，
-     * 留着只会让人以为还能用，所以提示管理员删掉。</p>
+     * <p>目录还在说明这台服务器升级前用过热更新。1.1.1 起热更新要求签名，
+     * 里面的旧补丁没有 {@code hotfix.sig}，strict / balanced 档会被拒绝；
+     * 但目录是服主的文件，插件不替他删。</p>
      */
     private void warnLegacyHotFixFolder() {
         java.io.File legacy = new java.io.File(getDataFolder(), "HotFix");
         if (!legacy.isDirectory()) {
             return;
         }
-        getLogger().warning("检测到旧版热更新目录 " + legacy.getAbsolutePath()
-                + "：本版本已移除热更新机制，该目录不会再被加载，可以直接删掉。");
+        java.io.File[] patches = legacy.listFiles((dir, name) ->
+                name.toLowerCase(java.util.Locale.ROOT).endsWith(".hotfix"));
+        int count = patches == null ? 0 : patches.length;
+        if (count <= 0) {
+            return;
+        }
+        getLogger().warning("检测到 " + count + " 个旧热更新补丁（" + legacy.getAbsolutePath()
+                + "）：1.1.1 起热更新默认要求签名，这些补丁不会被加载。"
+                + "如仍要使用，请用 HotfixSigner 重新签名；否则可以自己删掉整个目录。");
     }
 
     /**
@@ -419,6 +437,10 @@ public final class LiteBrawlPlugin extends JavaPlugin {
         if (profiles != null) {
             profiles.shutdown();
         }
+        if (hotfixes != null) {
+            // 停服前把热更新撤掉：还原被覆盖的配置，免得下次启动读到残留的内存值
+            hotfixes.unloadAll();
+        }
         if (storage != null) {
             try {
                 storage.close();
@@ -431,6 +453,37 @@ public final class LiteBrawlPlugin extends JavaPlugin {
     /** /litebrawl reload：重读磁盘配置 + 重建运行时组件。 */
     public void reload() {
         reloadConfig();
+        reloadRuntime();
+        // 档位与白名单是运行时配置项：reload 之后立刻按新配置重新判定
+        refreshHotfixPolicy();
+    }
+
+    /**
+     * 重新读一次热更新策略（档位、开关、白名单、公钥）。
+     *
+     * <p>服主改完 config.yml 执行 {@code /lb reload} 就切换档位，不用发新 jar。</p>
+     */
+    public void refreshHotfixPolicy() {
+        if (hotfixes == null) {
+            return;
+        }
+        this.hotfixPolicy = HotfixPolicy.from(this);
+        hotfixes.setPolicy(hotfixPolicy);
+    }
+
+    /**
+     * 热更新用：把规则写进内存 config，然后立刻生效。
+     *
+     * <p>语义与原版一致：写完要重建运行时，否则改掉的数值要等到下一次
+     * {@code /lb reload} 才生效，服主会以为补丁没生效。</p>
+     */
+    public void applyRuntimeOverrides(java.util.Map<String, Object> overrides) {
+        if (overrides == null || overrides.isEmpty()) {
+            return;
+        }
+        for (java.util.Map.Entry<String, Object> entry : overrides.entrySet()) {
+            getConfig().set(entry.getKey(), entry.getValue());
+        }
         reloadRuntime();
     }
 
@@ -538,6 +591,16 @@ public final class LiteBrawlPlugin extends JavaPlugin {
 
     public Storage storage() {
         return storage;
+    }
+
+    /** 热更新加载器（默认关闭；用法见 {@code /lb hotfix policy}）。 */
+    public HotfixLoader hotfixes() {
+        return hotfixes;
+    }
+
+    /** 当前的热更新策略快照（档位、白名单、公钥指纹）。 */
+    public HotfixPolicy hotfixPolicy() {
+        return hotfixPolicy;
     }
 
     public ProfileService profiles() {

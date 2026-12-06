@@ -29,14 +29,35 @@ class LangFileCoverageTest {
     private static final Path SRC_DIR = Path.of("src", "main", "java");
 
     /**
-     * 语言 API 的调用形态：第一个参数是字符串字面量键。
+     * 语言 API 的调用形态（键是<b>第一个</b>参数）：{@code broadcast("key")} / {@code server("key")}。
      *
      * <p>只认这些入口，不做「所有带点的字符串都算键」的粗暴匹配——那样
      * {@code storage.mysql.host} 这类 config.yml 键也会被算进来，测试就成了噪音。</p>
      */
     private static final Pattern API_CALL = Pattern.compile(
+            "(?:messages\\(\\)|catalog\\(\\)|catalog)\\.(?:broadcast|broadcastWith"
+                    + "|server|serverLines|lines)\\(\\s*\"([^\"]+)\"");
+
+    /**
+     * 收件人优先的形态：{@code send(to, "key")} / {@code text(to, "key")} / {@code textFor(lang, "key")}。
+     *
+     * <p>这是本仓库<b>最常见</b>的调用写法（键是第二个参数），只靠上面那条正则的话，
+     * 这些调用根本扫不到，护栏等于形同虚设。</p>
+     *
+     * <p>第一个参数用 {@code [^,"]*}：允许里面有括号（{@code text(getSender(), "key")}），
+     * 但<b>不允许出现引号</b>。这一条是关键：</p>
+     * <ul>
+     *   <li>{@code send(to, "cmd.x", "player", name)} 里的 {@code "player"} 是<b>占位符名</b>
+     *       （第三个参数），不会被误当成键。</li>
+     *   <li>键是<b>变量</b>的写法（{@code broadcast(key, "player", name)}）扫不到——
+     *       键名运行时才知道，本来就没法静态核对。</li>
+     * </ul>
+     * <p>键必须出现在<b>第二个</b>参数位。</p>
+     *     
+     */
+    private static final Pattern API_CALL_SECOND_ARG = Pattern.compile(
             "(?:messages\\(\\)|catalog\\(\\)|catalog)\\.(?:text|send|sendRaw|sendLines"
-                    + "|broadcast|broadcastWith|server|serverLines|textFor|lines)\\(\\s*\"([^\"]+)\"");
+                    + "|textFor|sendEach)\\(\\s*[^,\"]*,\\s*\"([^\"]+)\"");
 
     /** 业务层的小helper（TeamService.error 之类），第一个参数是收件人、第二个是键。 */
     private static final Pattern HELPER_CALL = Pattern.compile(
@@ -184,6 +205,10 @@ class LangFileCoverageTest {
                 Matcher api = API_CALL.matcher(text);
                 while (api.find()) {
                     addIfConcrete(keys, api.group(1));
+                }
+                Matcher second = API_CALL_SECOND_ARG.matcher(text);
+                while (second.find()) {
+                    addIfConcrete(keys, second.group(1));
                 }
                 Matcher helper = HELPER_CALL.matcher(text);
                 while (helper.find()) {

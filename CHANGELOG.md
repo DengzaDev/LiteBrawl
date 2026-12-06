@@ -4,6 +4,74 @@
 
 ---
 
+## 1.1.1-Release
+
+发布日期：2026-12-06
+
+把 1.1.0 删掉的**热更新机制恢复回来**，但不是原样搬回——**默认关闭**、
+**动作面收紧**、**命令白名单化**，并且**老的补丁包全部作废，需要重新签名**。
+
+单元测试从 309 个增加到 **325 个**（新增 `HotfixWiringTest` 17 例：默认关闭、老键被忽略、
+权限节点分档、出货示例补丁可加载等接线行为）。
+
+### Breaking：恢复热更新（与 1.1.0 的「移除热更新」相反）
+
+- **热更新机制重新可用**：新增 `com.litebrawl.hotfix` 包（策略 / 验签 / 摘要 /
+  动作执行器 / 加载器），补丁目录固定为 `<数据目录>/HotFix/`，
+  `/lb hotfix` 子命令与网页面板的「热更新」统计块一并恢复。
+  **但默认是关的**：`hotfix.enabled` 默认 `false`、`hotfix.load-on-start` 默认 `false`，
+  不开开关的行为和 1.1.0 完全一样（只能停服 → 换 jar → 起服）。
+- **老键 `hotfix.auto-load` 被忽略并告警**：1.1.0 之前用过这个键的服主，
+  配置不会报错，但**也不会再生效**，启动时控制台会明确提示改用新键
+  `hotfix.load-on-start`。这是刻意不兼容的，避免「以为开了其实没开」。
+- **补丁必须重新签名**：补丁包统一走 Ed25519 签名（`tools/hotfix-sign/HotfixSigner.java`
+  提供 `keygen` / `sign` / `verify` / `inspect`），公钥写在
+  `hotfix.public-key-file` 指定的文件里。**1.1.0 之前签发过的补丁包一律拒绝**，
+  必须用新工具重新签。
+- **动作面从「什么都干」收成白名单**：补丁能做的动作限于
+  `notify` / `broadcast` / `title` / `actionbar` / `msg` / `cmd-as` / `delay` 等有限几种；
+  `cmd-as` 只能执行 `lb` 与 `maps` 的 8 条白名单命令**且不带任何额外参数**
+  （挡掉 `lb coins give` 改资产、`lb boost start` 改倍率），
+  且目标玩家必须是 OP——**三档都强制**，比原版更严。
+  通知类动作里的 MiniMessage `click` 事件会被剥除，避免「补丁点一下就跑命令」。
+- **分三档**（`hotfix.level`：`strict` / `balanced` / `permissive`，默认 `balanced`），
+  改档位是改配置，不用换 jar。`permissive` 不验签，但代码补丁与任意
+  console / cmd-as 依然要开 `hotfix.allow-code-patches` 等开关才放行。
+- **`/lb hotfix` 走独立权限节点** `litebrawl.hotfix`（默认 `op`），
+  与其它管理命令的 `litebrawl.admin` 分开，方便给「只管补丁」的人单独授权。
+- **Custom 版只给 L1**：`strict` / `balanced` 依赖的类加载器隔离在 Custom 版上不成立，
+  Custom 仓的适配是下一轮单独的任务。
+- 网页面板恢复「热更新」格子与只读列表；state JSON 的 `hotfixes` 字段保持
+  逗号分隔字符串的老形态，老脚本不用改。
+
+> 服主手册见 [`docs/hotfix.md`](docs/hotfix.md)，含投放流程、签名步骤、档位选择
+> 与常见拒绝原因。
+
+### 测试
+
+- **新增 `HotfixWiringTest`（17 例）**：盯住接线层的三个最容易翻车的地方——
+  默认必须是关的（`hotfix.enabled` 与 `hotfix.load-on-start` 都关，关着时连
+  `HotFix/` 目录都不建）、老键 `hotfix.auto-load` 必须被忽略、
+  `/lb hotfix` 必须走独立的 `litebrawl.hotfix` 权限节点；
+  外加一条「出货示例补丁能被加载器接受」，防止示例与实现漂移。
+- **`LangFileCoverageTest` 的扫描规则加固**：原来只认「键是第一个参数」的调用形态，
+  而本仓库最常见的 `send(收件人, "键")` 写法根本扫不到——等于护栏只挡了一半。
+  现在按「键是第一个 / 第二个参数」分成两条规则，覆盖 229 个键，
+  全仓库核对下来没有缺失。
+
+### 升级提示
+
+- **默认什么都不用做**：不开 `hotfix.enabled` 就是个普通版本，配置结构、
+  数据库结构、命令、权限全都没变，覆盖 jar 即可。
+- **想用热更新的服主**：在 `config.yml` 里开 `hotfix.enabled: true`，
+  生成密钥对、把公钥写进 `hotfix.public-key-file` 指定的文件，
+  再把签好的 `.hotfix` 丢进 `plugins/LiteBrawl/HotFix/`。
+- 1.1.0 期间留下的 `HotFix/` 目录不会被加载，控制台会提示里面有多少个补丁
+  **需要重新签名**（目录不会自动删）。
+- 老的 `hotfix.auto-load` 配置项留着不影响，但请改成 `hotfix.load-on-start`。
+
+---
+
 ## 1.1.0-Release
 
 发布日期：2026-12-06

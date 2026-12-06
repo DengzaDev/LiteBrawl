@@ -99,16 +99,8 @@ public final class HotfixLoader {
 
         @Override
         public void applyOverrides(Map<String, Object> overrides) {
-            if (overrides == null || overrides.isEmpty()) {
-                return;
-            }
-            // 与原版 LiteBrawlPlugin.applyRuntimeOverrides 语义一致：写进内存 config 之后立刻重建运行时，
-            // 否则改完的数值要等到下一次 /lb reload 才生效。
-            // 下一轮接线时可以直接改成调 plugin.applyRuntimeOverrides(overrides)。
-            for (Map.Entry<String, Object> entry : overrides.entrySet()) {
-                plugin.getConfig().set(entry.getKey(), entry.getValue());
-            }
-            plugin.reloadRuntime();
+            // 走插件自己的实现：写进内存 config 之后立刻重建运行时（原版语义）
+            plugin.applyRuntimeOverrides(overrides);
         }
 
         @Override
@@ -135,6 +127,58 @@ public final class HotfixLoader {
         public String pluginVersion() {
             return plugin.getPluginMeta().getVersion();
         }
+    }
+
+    /** 一个已加载补丁的摘要（只给数据，文本由命令层按语言文件渲染）。 */
+    public record PatchSummary(String id,
+                                String description,
+                                int ruleCount,
+                                boolean hasModule,
+                                String source) {
+    }
+
+    /** 一个已加载补丁的详情（只给数据，文本由命令层按语言文件渲染）。 */
+    public record PatchInfo(String id,
+                            String source,
+                            String description,
+                            String moduleName,
+                            String fingerprint,
+                            Map<String, Object> rules,
+                            List<String> warnedKeys,
+                            long loadedAt) {
+    }
+
+    /** 只校验不加载的结果（只给数据，文本由命令层按语言文件渲染）。 */
+    public record CheckResult(Failure failure,
+                               String failureDetail,
+                               boolean apiOk,
+                               int api,
+                               String id,
+                               String requires,
+                               boolean requiresOk,
+                               boolean signatureChecked,
+                               boolean signatureOk,
+                               String signatureDetail,
+                               int classCount,
+                               long classBytes,
+                               boolean codePatchAllowed,
+                               int ruleCount,
+                               List<String> deniedKeys,
+                               List<String> warnedKeys,
+                               int actionCount,
+                               String actionError) {
+    }
+
+    /** 校验阶段的致命失败原因。 */
+    public enum Failure {
+        /** 一切正常。 */
+        NONE,
+        /** 补丁目录里找不到这个文件。 */
+        MISSING_FILE,
+        /** 包里没有根目录的 hotfix.yml。 */
+        MISSING_MANIFEST,
+        /** 文件读不出来。 */
+        UNREADABLE
     }
 
     /** 一个已加载的补丁。 */
@@ -183,9 +227,9 @@ public final class HotfixLoader {
     }
 
     private final Host host;
-    private final HotfixPolicy policy;
-    private final HotfixVerifier verifier;
-    private final HotfixActionRunner runner;
+    private volatile HotfixPolicy policy;
+    private volatile HotfixVerifier verifier;
+    private volatile HotfixActionRunner runner;
     private final File folder;
     private final Map<String, Loaded> loaded =
             java.util.Collections.synchronizedMap(new LinkedHashMap<>());
@@ -198,10 +242,27 @@ public final class HotfixLoader {
     /** 用自定义宿主构造（单元测试走这条）。 */
     public HotfixLoader(Host host, HotfixPolicy policy) {
         this.host = host;
+        this.folder = new File(host.dataFolder().toFile(), FOLDER_NAME);
+        applyPolicy(policy);
+    }
+
+    /**
+     * 换一份策略快照。
+     *
+     * <p>档位是运行时配置项：服主改完 config.yml 执行 {@code /lb reload} 就要立刻生效，
+     * 不用发新 jar。所以策略不能是final，得能在 reload 时换掉。</p>
+     *
+     * <p>已经加载的补丁不会被卸载（它们的配置覆盖仍在内存里），但之后新加载的补丁
+     * 与新执行的动作都会按新策略判定。</p>
+     */
+    public void setPolicy(HotfixPolicy policy) {
+        applyPolicy(policy);
+    }
+
+    private void applyPolicy(HotfixPolicy policy) {
         this.policy = policy;
         this.verifier = new HotfixVerifier(policy);
         this.runner = new HotfixActionRunner(policy, host.plugin());
-        this.folder = new File(host.dataFolder().toFile(), FOLDER_NAME);
         for (String warning : policy.warnings()) {
             host.warn(warning);
         }
@@ -511,78 +572,65 @@ public final class HotfixLoader {
         return count;
     }
 
-    /** 已加载补丁的摘要列表。 */
-    public List<String> describe() {
-        List<String> lines = new ArrayList<>();
+    /**
+     * 已加载补丁的摘要（只给数据）。
+     *
+     * <p>文本由命令层按语言文件渲染——插件里的管理类文案要走 i18n，
+     * 核心类不该自己拼中文。</p>
+     */
+    public List<PatchSummary> summaries() {
+        List<PatchSummary> out = new ArrayList<>();
         synchronized (loaded) {
             for (Loaded entry : loaded.values()) {
-                StringBuilder sb = new StringBuilder(entry.id);
-                if (entry.description != null && !entry.description.isBlank()) {
-                    sb.append(" — ").append(entry.description);
-                }
-                sb.append(" <dark_gray>(规则 ").append(entry.rules.size()).append(" 项");
-                if (entry.module != null) {
-                    sb.append("，含模块");
-                }
-                sb.append(")</dark_gray>");
-                lines.add(sb.toString());
+                out.add(new PatchSummary(entry.id,
+                        entry.description == null ? "" : entry.description,
+                        entry.rules.size(),
+                        entry.module != null,
+                        entry.source));
             }
         }
-        return lines;
+        return out;
     }
 
-    /** 某个已加载补丁的详情。 */
-    public List<String> info(String id) {
+    /** 某个已加载补丁的详情（只给数据）；没加载过返回 null。 */
+    public PatchInfo detail(String id) {
         Loaded entry = loaded.get(id);
         if (entry == null) {
-            return List.of("没有加载过热更新: " + id);
+            return null;
         }
-        List<String> lines = new ArrayList<>();
-        lines.add("<white>" + entry.id + "</white> <dark_gray>(" + entry.source + ")</dark_gray>");
-        if (entry.description != null && !entry.description.isBlank()) {
-            lines.add("<gray>" + entry.description + "</gray>");
-        }
-        lines.add("<gray>加载于 <white>" + java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss")
-                .format(java.time.LocalDateTime.ofInstant(
-                        java.time.Instant.ofEpochMilli(entry.loadedAt), java.time.ZoneId.systemDefault()))
-                + "</white></gray>");
-        lines.add("<gray>模块：" + (entry.moduleName == null || entry.moduleName.isBlank()
-                ? "<dark_gray>无</dark_gray>" : "<white>" + entry.moduleName + "</white>") + "</gray>");
-        if (!entry.fingerprint.isEmpty()) {
-            lines.add("<gray>签名：<white>" + entry.fingerprint + "</white></gray>");
-        }
-        if (entry.rules.isEmpty()) {
-            lines.add("<gray>覆盖配置：<dark_gray>无</dark_gray></gray>");
-        } else {
-            lines.add("<gray>覆盖配置：</gray>");
-            for (Map.Entry<String, Object> rule : entry.rules.entrySet()) {
-                String flag = entry.warnedKeys.contains(rule.getKey()) ? " <yellow>（高影响）</yellow>" : "";
-                lines.add("<dark_gray> · </dark_gray><white>" + rule.getKey() + "</white> <gray>= "
-                        + String.valueOf(rule.getValue()) + "</gray>" + flag);
-            }
-        }
-        return lines;
+        return new PatchInfo(entry.id,
+                entry.source,
+                entry.description == null ? "" : entry.description,
+                entry.moduleName,
+                entry.fingerprint,
+                Map.copyOf(entry.rules),
+                entry.warnedKeys,
+                entry.loadedAt);
     }
 
     /**
-     * 只校验文件结构，不加载。
+     * 只校验文件结构，不加载（只给数据）。
      *
-     * @return 检查结果（每条一行）
+     * <p>总开关关着时直接回 {@code Failure.MISSING_FILE}：不碰目录，也不给补丁内容。</p>
      */
-    public List<String> check(String fileName) {
+    public CheckResult check(String fileName) {
         if (!policy.enabled()) {
-            // 总开关关着的时候命令一律拒绝：不碰目录，也不给补丁内容
-            return List.of("<red>热更新未启用（hotfix.enabled = false）</red>");
+            return new CheckResult(Failure.MISSING_FILE, "hotfix.enabled = false",
+                    false, 0, "", "", true, false, false, "", 0, 0L, false,
+                    0, List.of(), List.of(), 0, null);
         }
         File file = resolve(fileName);
         if (file == null) {
-            return List.of("<red>找不到文件: " + fileName + "</red>");
+            return new CheckResult(Failure.MISSING_FILE, fileName,
+                    false, 0, "", "", true, false, false, "", 0, 0L, false,
+                    0, List.of(), List.of(), 0, null);
         }
-        List<String> lines = new ArrayList<>();
         try (ZipFile zip = new ZipFile(file)) {
             ZipEntry entry = zip.getEntry("hotfix.yml");
             if (entry == null) {
-                return List.of("<red>缺少根目录下的 hotfix.yml</red>");
+                return new CheckResult(Failure.MISSING_MANIFEST, fileName,
+                        false, 0, "", "", true, false, false, "", 0, 0L, false,
+                        0, List.of(), List.of(), 0, null);
             }
             String text;
             try (InputStream in = zip.getInputStream(entry)) {
@@ -591,34 +639,30 @@ public final class HotfixLoader {
             FileConfiguration manifest = YamlConfiguration.loadConfiguration(new StringReader(text));
             int api = manifest.getInt("api", 1);
             boolean apiOk = api >= 1 && api <= API_VERSION;
-            lines.add((apiOk ? "<green>✔ api = " + api + "</green>" : "<red>✘ api = " + api + "</red>"));
-            lines.add("<gray>id = <white>" + manifest.getString("id", "(未填，将用文件名)") + "</white></gray>");
+            String id = manifest.getString("id", "");
             String requires = manifest.getString("requires", "");
-            lines.add("<gray>requires = "
-                    + (requires.isBlank() ? "<dark_gray>不限</dark_gray>"
-                    : (matchesVersion(requires, host.pluginVersion()) ? "<green>" : "<red>") + requires + "</gray>")
-                    + " <dark_gray>(当前 " + host.pluginVersion() + ")</dark_gray></gray>");
+            boolean requiresOk = requires.isBlank() || matchesVersion(requires, host.pluginVersion());
 
             HotfixVerifier.Result verification = verifier.verify(file.toPath());
-            if (verification.ok()) {
-                lines.add(verification.checked()
-                        ? "<green>✔ 签名通过（" + verification.fingerprint() + "）</green>"
-                        : "<yellow>! 未验签（" + verification.error() + "）</yellow>");
-            } else {
-                lines.add("<red>✘ " + verification.error() + "</red>");
-            }
+            boolean signatureOk = verification.ok();
+            boolean signatureChecked = verification.checked();
+            String signatureDetail = signatureOk
+                    ? (signatureChecked ? verification.fingerprint() : verification.error())
+                    : verification.error();
 
-            PackageInfo info;
+            int classCount = 0;
+            long classBytes = 0L;
+            boolean codeAllowed = true;
             try {
-                info = inspectPackage(zip);
+                PackageInfo info = inspectPackage(zip);
+                classCount = info.classCount;
+                classBytes = info.classBytes;
+                codeAllowed = !(info.hasClass && !policy.allowCodePatches());
             } catch (PatchRejected rejected) {
-                lines.add("<red>✘ " + rejected.getMessage() + "</red>");
-                return lines;
-            }
-            lines.add("<gray>class 文件：<white>" + info.classCount + "</white> 个 / <white>"
-                    + info.classBytes + "</white> 字节</gray>");
-            if (info.hasClass && !policy.allowCodePatches()) {
-                lines.add("<red>✘ 本档位（" + policy.level() + "）不允许代码补丁</red>");
+                return new CheckResult(Failure.UNREADABLE, rejected.getMessage(),
+                        apiOk, api, id, requires, requiresOk, signatureChecked, signatureOk,
+                        signatureDetail, classCount, classBytes, codeAllowed,
+                        0, List.of(), List.of(), 0, null);
             }
 
             ConfigurationSection rules = manifest.getConfigurationSection("rules");
@@ -641,24 +685,20 @@ public final class HotfixLoader {
                     }
                 }
             }
-            lines.add("<gray>rules = <white>" + ruleCount + "</white> 项</gray>");
-            if (!denied.isEmpty()) {
-                lines.add("<red>✘ 命中永远禁止的前缀：<white>" + String.join(", ", denied) + "</white></red>");
-            }
-            if (!warned.isEmpty()) {
-                lines.add("<yellow>! 高影响键：<white>" + String.join(", ", warned) + "</white></yellow>");
-            }
 
             List<String> actions = manifest.getStringList("actions");
-            lines.add("<gray>actions = <white>" + actions.size() + "</white> 条</gray>");
             String actionError = runner.validate(actions);
-            if (actionError != null) {
-                lines.add("<red>✘ " + actionError + "</red>");
-            }
+
+            return new CheckResult(Failure.NONE, "",
+                    apiOk, api, id, requires, requiresOk, signatureChecked, signatureOk,
+                    signatureDetail, classCount, classBytes, codeAllowed,
+                    ruleCount, List.copyOf(denied), List.copyOf(warned),
+                    actions.size(), actionError);
         } catch (Exception ex) {
-            return List.of("<red>读取失败: " + ex.getMessage() + "</red>");
+            return new CheckResult(Failure.UNREADABLE, ex.getMessage(),
+                    false, 0, "", "", true, false, false, "", 0, 0L, false,
+                    0, List.of(), List.of(), 0, null);
         }
-        return lines;
     }
 
     /** 把某个热更新当前覆盖的配置导出成一个新的 .hotfix。 */

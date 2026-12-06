@@ -30,18 +30,24 @@ src/main/java/com/litebrawl/
 ├── board/ display/ ui/      排行榜、铭牌、Tab、记分板
 ├── team/ cosmetic/ settings/组队、外观、个人设置界面
 ├── map/                     地图注册、出生点扫描、轮换
+├── hotfix/                  热更新（可选，默认关闭）
 ├── bot/ npc/ boost/         陪练假人、功能 NPC、双倍加成
 ├── web/                     内置 HTTP 控制台（含玩家面板）
 ├── backup/                  完整备份（配置 + 数据库）
 ├── util/                    原子写盘等小工具
 ```
 
-> 本版本**不支持热更新**，`hotfix/` 已在 v1.1.0 移除。
-> 改动要生效只能**停服 → 换 jar → 起服**；`/lb reload` 只重读 config.yml / messages.yml。
+> 本版本**支持热更新，但默认关闭**：`hotfix.enabled` 默认 `false`，
+> 补丁目录固定为 `<数据目录>/HotFix/`（不可配置）。
+> 开关关着的时候，改动要生效只能**停服 → 换 jar → 起服**；
+> `/lb reload` 只重读 config.yml / 语言文件。
+> 服主手册见 [docs/hotfix.md](docs/hotfix.md)。
 
 约定：
 
 - 所有玩家可见文本用 **MiniMessage**（`<gold>` 这类），不要用 `§` 颜色码
+- 新增的玩家/管理员可见文案必须走 `lang/zh_CN.yml` 与 `lang/en_US.yml` **两份语言文件**，键名一一对应；
+  `LangFileCoverageTest` 会挡住硬编码漏网的键
 - 配置项要在 `config.yml` 里写**中文注释**，读取统一走 `Settings.java`
 - 数据库列顺序在 `SqlStorage.COLUMNS` 里，**绑定参数必须严格按同一顺序**，否则数据会错位
 - 主线程不要做数据库 IO，用 `runTaskAsynchronously`
@@ -60,6 +66,10 @@ mvn -B test
 
 `tools/` 下还有一批离线校验脚本（`YamlSmoke`、`StorageCheck`、`WebCheck`、`ChatFormatCheck`），
 用法见 [README](README.md#开发与验证脚本)。
+
+热更新补丁的签名工具在 `tools/hotfix-sign/HotfixSigner.java`（`keygen` / `sign` / `verify` / `inspect`），
+它直接复用插件里的 `HotfixDigest`，所以摘要不会出现「两端算法不一致」的坑；
+用法见 [docs/hotfix.md](docs/hotfix.md#生成密钥与签名)。
 
 ## 提 PR 之前
 

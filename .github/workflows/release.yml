@@ -34,6 +34,13 @@ jobs:
       - name: 构建
         run: mvn -B -ntp package
 
+      - name: 打包热更新示例
+        run: |
+          set -e
+          cd tools/hotfix-src
+          zip -q -r "$GITHUB_WORKSPACE/target/LiteBrawl-$RELEASE_TAG.hotfix" hotfix.yml
+          ls -l "$GITHUB_WORKSPACE/target"
+
       - name: 打包测试服务器包
         run: |
           set -e
@@ -86,4 +93,5 @@ jobs:
           body_path: release-notes.md
           files: |
             target/LiteBrawl-*.jar
+            target/LiteBrawl-*.hotfix
             target/LiteBrawl-TestServer-*.zip

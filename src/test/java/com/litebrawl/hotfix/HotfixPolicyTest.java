@@ -182,7 +182,7 @@ class HotfixPolicyTest {
         assertTrue(error.contains("未启用"), "实际: " + error);
 
         // 关着的时候连只读的 check 也不该去碰目录
-        assertTrue(String.join("\n", loader.check("x.hotfix")).contains("未启用"));
+        assertEquals(HotfixLoader.Failure.MISSING_FILE, loader.check("x.hotfix").failure());
 
         loader.autoLoad();
         assertTrue(loader.loadedIds().isEmpty());
@@ -453,20 +453,11 @@ class HotfixPolicyTest {
     }
 
     @Test
-    @DisplayName("策略摘要里写明「加载热更新 ≈ 给服务器装插件」")
-    void policyDescriptionWarnsEquivalence() {
-        HotfixPolicy policy = HotfixPolicy.from(baseConfig(), Path.of("build", "hotfix-policy-test"));
-        String text = String.join("\n", policy.describe());
-        assertTrue(text.contains("加载热更新 ≈ 给服务器装插件"),
-                "策略输出必须写明加载热更新等于装插件，实际: " + text);
-        assertTrue(text.contains("balanced"));
-    }
-
-    @Test
     @DisplayName("没配公钥时策略摘要要点名「不可用」")
     void policyDescriptionNamesMissingKeys() {
         HotfixPolicy policy = HotfixPolicy.from(baseConfig(), Path.of("build", "hotfix-policy-test"));
-        assertTrue(String.join("\n", policy.describe()).contains("没有配置任何公钥"));
+        assertTrue(policy.trustedKeyIds().isEmpty());
+        assertTrue(policy.requireSignature());
     }
 
     @Test

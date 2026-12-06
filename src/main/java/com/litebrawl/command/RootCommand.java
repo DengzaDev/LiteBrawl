@@ -58,6 +58,27 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
 
     // ---------------- /litebrawl ----------------
 
+    /** 管理类子命令的权限节点。 */
+    public static final String PERMISSION_ADMIN = "litebrawl.admin";
+
+    /**
+     * 热更新子命令的权限节点：<b>单独一档</b>，与 litebrawl.admin 并列而不是包含。
+     *
+     * <p>理由：加载热更新 ≈ 给服务器装插件，权限应该比「改配置」更严一档。
+     * 服主可以把 litebrawl.admin 给运营，但不给 litebrawl.hotfix。</p>
+     */
+    public static final String PERMISSION_HOTFIX = "litebrawl.hotfix";
+
+    /**
+     * 某个管理类子命令需要哪个权限节点。
+     *
+     * <p>只有 hotfix 是单独一档，其余都是 litebrawl.admin。</p>
+     */
+    public static String requiredPermission(String sub) {
+        String key = sub == null ? "" : sub.trim().toLowerCase(Locale.ROOT);
+        return "hotfix".equals(key) ? PERMISSION_HOTFIX : PERMISSION_ADMIN;
+    }
+
     private void admin(CommandSender sender, String[] args) {
         if (args.length == 0 || args[0].equalsIgnoreCase("help")) {
             help(sender);
@@ -70,7 +91,8 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
             lang(sender, args);
             return;
         }
-        if (!sender.hasPermission("litebrawl.admin")) {
+        // 热更新单独一档权限：litebrawl.hotfix（与 litebrawl.admin 并列）
+        if (!sender.hasPermission(requiredPermission(sub))) {
             plugin.messages().send(sender, "error.no-permission");
             return;
         }
@@ -878,16 +900,281 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
     }
 
     /**
-     * 热更新已在本版整体移除：更新只能冷重启（停服 → 换 jar → 起服）。
+     * {@code /lb hotfix}：热更新的管理入口。
      *
-     * <p>保留这个分支只是为了让敲过 {@code /lb hotfix} 的人得到一句明确提示，
-     * 而不是「未知子命令」那样毫无线索。</p>
+     * <p>权限节点 {@code litebrawl.hotfix}（与 {@code litebrawl.admin} 并列）。
+     * 文案全部走语言文件：玩家与管理员看到的每一句话都在 lang/ 里，
+     * 两份语言文件键名一一对应。</p>
      */
     private void hotfix(CommandSender sender, String[] args) {
-        msg(sender, "<yellow>本版本不支持热更新。</yellow>"
-                + "<newline><gray>更新方式只有一种：</gray><white>停服 → 换 jar → 起服</white>"
-                + "<newline><gray>游戏内 /lb reload 只重读 config.yml / messages.yml，"
-                + "不会重新加载已加载的类。</gray>");
+        com.litebrawl.hotfix.HotfixLoader hotfixes = plugin.hotfixes();
+        if (hotfixes == null) {
+            plugin.messages().send(sender, "cmd.hotfix.disabled");
+            return;
+        }
+        if (args.length < 2) {
+            plugin.messages().send(sender, "cmd.hotfix.usage");
+            plugin.messages().send(sender, "cmd.hotfix.folder",
+                    "folder", hotfixes.folder().getAbsolutePath());
+            return;
+        }
+        String sub = args[1].toLowerCase(Locale.ROOT);
+        switch (sub) {
+            case "list" -> hotfixList(sender, hotfixes);
+            case "info" -> hotfixInfo(sender, hotfixes, args);
+            case "check" -> hotfixCheck(sender, hotfixes, args);
+            case "load" -> hotfixLoad(sender, hotfixes, args);
+            case "reload" -> hotfixReload(sender, hotfixes, args);
+            case "reloadall" -> hotfixReloadAll(sender, hotfixes);
+            case "unload" -> hotfixUnload(sender, hotfixes, args);
+            case "export" -> hotfixExport(sender, hotfixes, args);
+            case "policy" -> hotfixPolicy(sender);
+            case "keys" -> hotfixKeys(sender);
+            default -> plugin.messages().send(sender, "cmd.hotfix.usage");
+        }
+    }
+
+    private void hotfixList(CommandSender sender, com.litebrawl.hotfix.HotfixLoader hotfixes) {
+        java.util.List<com.litebrawl.hotfix.HotfixLoader.PatchSummary> list = hotfixes.summaries();
+        if (list.isEmpty()) {
+            plugin.messages().send(sender, "cmd.hotfix.list-empty");
+            return;
+        }
+        plugin.messages().send(sender, "cmd.hotfix.list-header");
+        for (com.litebrawl.hotfix.HotfixLoader.PatchSummary summary : list) {
+            plugin.messages().send(sender, "cmd.hotfix.list-line",
+                    "id", summary.id(),
+                    "description", summary.description(),
+                    "rules", String.valueOf(summary.ruleCount()),
+                    "module", summary.hasModule()
+                            ? plugin.messages().text(sender, "cmd.hotfix.list-module") : "");
+        }
+    }
+
+    private void hotfixInfo(CommandSender sender, com.litebrawl.hotfix.HotfixLoader hotfixes, String[] args) {
+        if (args.length < 3) {
+            plugin.messages().send(sender, "cmd.hotfix.usage-sub", "command", "info <id>");
+            return;
+        }
+        com.litebrawl.hotfix.HotfixLoader.PatchInfo info = hotfixes.detail(args[2]);
+        if (info == null) {
+            plugin.messages().send(sender, "cmd.hotfix.info-missing", "id", args[2]);
+            return;
+        }
+        plugin.messages().send(sender, "cmd.hotfix.info-header");
+        plugin.messages().send(sender, "cmd.hotfix.info-source", "id", info.id(), "source", info.source());
+        if (!info.description().isBlank()) {
+            plugin.messages().send(sender, "cmd.hotfix.info-description", "description", info.description());
+        }
+        plugin.messages().send(sender, "cmd.hotfix.info-loaded-at", "time", formatLoadedAt(info.loadedAt()));
+        if (info.moduleName() == null || info.moduleName().isBlank()) {
+            plugin.messages().send(sender, "cmd.hotfix.info-module-none");
+        } else {
+            plugin.messages().send(sender, "cmd.hotfix.info-module", "module", info.moduleName());
+        }
+        if (!info.fingerprint().isEmpty()) {
+            plugin.messages().send(sender, "cmd.hotfix.info-signature", "fingerprint", info.fingerprint());
+        }
+        if (info.rules().isEmpty()) {
+            plugin.messages().send(sender, "cmd.hotfix.info-rules-none");
+            return;
+        }
+        plugin.messages().send(sender, "cmd.hotfix.info-rules-header");
+        for (java.util.Map.Entry<String, Object> rule : info.rules().entrySet()) {
+            if (info.warnedKeys().contains(rule.getKey())) {
+                plugin.messages().send(sender, "cmd.hotfix.info-rule-warned",
+                        "key", rule.getKey(),
+                        "value", String.valueOf(rule.getValue()));
+            } else {
+                plugin.messages().send(sender, "cmd.hotfix.info-rule",
+                        "key", rule.getKey(),
+                        "value", String.valueOf(rule.getValue()));
+            }
+        }
+    }
+
+    private void hotfixCheck(CommandSender sender, com.litebrawl.hotfix.HotfixLoader hotfixes, String[] args) {
+        if (args.length < 3) {
+            plugin.messages().send(sender, "cmd.hotfix.usage-sub", "command", "check <file>");
+            return;
+        }
+        com.litebrawl.hotfix.HotfixLoader.CheckResult result = hotfixes.check(args[2]);
+        plugin.messages().send(sender, "cmd.hotfix.check-header");
+        switch (result.failure()) {
+            case MISSING_FILE -> {
+                plugin.messages().send(sender, "cmd.hotfix.check-missing-file", "file", args[2]);
+                return;
+            }
+            case MISSING_MANIFEST -> {
+                plugin.messages().send(sender, "cmd.hotfix.check-missing-manifest");
+                return;
+            }
+            case UNREADABLE -> {
+                plugin.messages().send(sender, "cmd.hotfix.check-unreadable", "detail", result.failureDetail());
+                return;
+            }
+            default -> {
+                // 继续往下逐项渲染
+            }
+        }
+        if (result.apiOk()) {
+            plugin.messages().send(sender, "cmd.hotfix.check-api-ok", "api", String.valueOf(result.api()));
+        } else {
+            plugin.messages().send(sender, "cmd.hotfix.check-api-bad", "api", String.valueOf(result.api()));
+        }
+        plugin.messages().send(sender, "cmd.hotfix.check-id", "id", result.id());
+        if (result.requires().isBlank()) {
+            plugin.messages().send(sender, "cmd.hotfix.check-requires-none");
+        } else if (result.requiresOk()) {
+            plugin.messages().send(sender, "cmd.hotfix.check-requires-ok", "requires", result.requires());
+        } else {
+            plugin.messages().send(sender, "cmd.hotfix.check-requires-bad", "requires", result.requires());
+        }
+        if (!result.signatureOk()) {
+            plugin.messages().send(sender, "cmd.hotfix.check-signature-bad", "detail", result.signatureDetail());
+        } else if (result.signatureChecked()) {
+            plugin.messages().send(sender, "cmd.hotfix.check-signature-ok", "fingerprint", result.signatureDetail());
+        } else {
+            plugin.messages().send(sender, "cmd.hotfix.check-signature-skip", "detail", result.signatureDetail());
+        }
+        plugin.messages().send(sender, "cmd.hotfix.check-classes",
+                "count", String.valueOf(result.classCount()),
+                "bytes", String.valueOf(result.classBytes()));
+        if (!result.codePatchAllowed()) {
+            plugin.messages().send(sender, "cmd.hotfix.check-code-forbidden",
+                    "level", plugin.hotfixPolicy().level().name().toLowerCase(Locale.ROOT));
+        }
+        plugin.messages().send(sender, "cmd.hotfix.check-rules", "count", String.valueOf(result.ruleCount()));
+        if (!result.deniedKeys().isEmpty()) {
+            plugin.messages().send(sender, "cmd.hotfix.check-denied", "keys", String.join(", ", result.deniedKeys()));
+        }
+        if (!result.warnedKeys().isEmpty()) {
+            plugin.messages().send(sender, "cmd.hotfix.check-warned", "keys", String.join(", ", result.warnedKeys()));
+        }
+        plugin.messages().send(sender, "cmd.hotfix.check-actions", "count", String.valueOf(result.actionCount()));
+        if (result.actionError() != null) {
+            plugin.messages().send(sender, "cmd.hotfix.check-action-error", "detail", result.actionError());
+        }
+    }
+
+    private void hotfixLoad(CommandSender sender, com.litebrawl.hotfix.HotfixLoader hotfixes, String[] args) {
+        if (args.length < 3) {
+            plugin.messages().send(sender, "cmd.hotfix.usage-sub", "command", "load <file>");
+            return;
+        }
+        String error = hotfixes.apply(args[2]);
+        if (error == null) {
+            plugin.messages().send(sender, "cmd.hotfix.load-ok", "id", args[2]);
+        } else {
+            plugin.messages().send(sender, "cmd.hotfix.load-failed", "reason", error);
+        }
+    }
+
+    private void hotfixReload(CommandSender sender, com.litebrawl.hotfix.HotfixLoader hotfixes, String[] args) {
+        if (args.length < 3) {
+            plugin.messages().send(sender, "cmd.hotfix.usage-sub", "command", "reload <id>");
+            return;
+        }
+        String error = hotfixes.reload(args[2]);
+        if (error == null) {
+            plugin.messages().send(sender, "cmd.hotfix.reload-ok", "id", args[2]);
+        } else {
+            plugin.messages().send(sender, "cmd.hotfix.reload-failed", "reason", error);
+        }
+    }
+
+    private void hotfixReloadAll(CommandSender sender, com.litebrawl.hotfix.HotfixLoader hotfixes) {
+        int count = hotfixes.reloadAll();
+        plugin.messages().send(sender, "cmd.hotfix.reloadall-ok", "count", String.valueOf(count));
+    }
+
+    private void hotfixUnload(CommandSender sender, com.litebrawl.hotfix.HotfixLoader hotfixes, String[] args) {
+        if (args.length < 3) {
+            plugin.messages().send(sender, "cmd.hotfix.usage-sub", "command", "unload <id>");
+            return;
+        }
+        String error = hotfixes.unload(args[2]);
+        if (error == null) {
+            plugin.messages().send(sender, "cmd.hotfix.unload-ok", "id", args[2]);
+        } else {
+            plugin.messages().send(sender, "cmd.hotfix.unload-failed", "reason", error);
+        }
+    }
+
+    private void hotfixExport(CommandSender sender, com.litebrawl.hotfix.HotfixLoader hotfixes, String[] args) {
+        if (args.length < 3) {
+            plugin.messages().send(sender, "cmd.hotfix.usage-sub", "command", "export <id>");
+            return;
+        }
+        String error = hotfixes.export(args[2]);
+        if (error == null) {
+            plugin.messages().send(sender, "cmd.hotfix.export-ok", "id", args[2]);
+        } else {
+            plugin.messages().send(sender, "cmd.hotfix.export-failed", "reason", error);
+        }
+    }
+
+    /** {@code /lb hotfix policy}：把当前档位与全部生效的白名单摊开给服主自查。 */
+    private void hotfixPolicy(CommandSender sender) {
+        com.litebrawl.hotfix.HotfixPolicy policy = plugin.hotfixPolicy();
+        if (policy == null) {
+            plugin.messages().send(sender, "cmd.hotfix.disabled");
+            return;
+        }
+        plugin.messages().send(sender, "cmd.hotfix.policy-header");
+        plugin.messages().send(sender, "cmd.hotfix.policy.level",
+                "value", policy.level().name().toLowerCase(Locale.ROOT));
+        plugin.messages().send(sender, "cmd.hotfix.policy.enabled", "value", String.valueOf(policy.enabled()));
+        plugin.messages().send(sender, "cmd.hotfix.policy.load-on-start", "value", String.valueOf(policy.loadOnStart()));
+        plugin.messages().send(sender, "cmd.hotfix.policy.require-signature",
+                "value", String.valueOf(policy.requireSignature()));
+        plugin.messages().send(sender, "cmd.hotfix.policy.code-patches",
+                "value", String.valueOf(policy.allowCodePatches()));
+        plugin.messages().send(sender, "cmd.hotfix.policy.player-commands",
+                "value", String.valueOf(policy.allowPlayerCommands()));
+        plugin.messages().send(sender, "cmd.hotfix.policy.console-whitelist",
+                "value", policy.consoleWhitelist().isEmpty()
+                        ? plugin.messages().text(sender, "cmd.hotfix.value-none")
+                        : String.join(" · ", policy.consoleWhitelist()));
+        plugin.messages().send(sender, "cmd.hotfix.policy.player-command-whitelist",
+                "value", policy.allowPlayerCommands()
+                        ? String.join(" · ", policy.playerCommandWhitelist())
+                        : plugin.messages().text(sender, "cmd.hotfix.value-none"));
+        plugin.messages().send(sender, "cmd.hotfix.policy.deny-prefixes",
+                "value", String.join(" · ", policy.denyPrefixes()));
+        plugin.messages().send(sender, "cmd.hotfix.policy.warn-prefixes",
+                "value", String.join(" · ", policy.warnPrefixes()));
+        plugin.messages().send(sender, "cmd.hotfix.policy.limits",
+                "bytes", String.valueOf(policy.maxPatchBytes()),
+                "files", String.valueOf(policy.maxClassFiles()),
+                "classbytes", String.valueOf(policy.maxClassBytes()));
+        plugin.messages().send(sender, "cmd.hotfix.policy.keys",
+                "value", policy.trustedKeyIds().isEmpty()
+                        ? plugin.messages().text(sender, "cmd.hotfix.value-none")
+                        : String.join(" · ", policy.trustedKeyIds()));
+        if (policy.requireSignature() && policy.trustedKeyIds().isEmpty()) {
+            plugin.messages().send(sender, "cmd.hotfix.policy.no-keys");
+        }
+        plugin.messages().send(sender, "cmd.hotfix.policy.equivalence");
+    }
+
+    /** {@code /lb hotfix keys}：显示已配置的公钥指纹。 */
+    private void hotfixKeys(CommandSender sender) {
+        com.litebrawl.hotfix.HotfixPolicy policy = plugin.hotfixPolicy();
+        plugin.messages().send(sender, "cmd.hotfix.keys-header");
+        if (policy == null || policy.trustedKeyIds().isEmpty()) {
+            plugin.messages().send(sender, "cmd.hotfix.keys-empty");
+            return;
+        }
+        for (String fingerprint : policy.trustedKeyIds()) {
+            plugin.messages().send(sender, "cmd.hotfix.keys-line", "fingerprint", fingerprint);
+        }
+    }
+
+    private static String formatLoadedAt(long epochMillis) {
+        return java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss")
+                .format(java.time.LocalDateTime.ofInstant(
+                        java.time.Instant.ofEpochMilli(epochMillis), java.time.ZoneId.systemDefault()));
     }
 
     private void boost(CommandSender sender, String[] args) {

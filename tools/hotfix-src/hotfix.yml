@@ -1,0 +1,26 @@
+# 热更新示例补丁（声明式，不含代码）
+#
+# 用法：把它打成 zip（根目录要有 hotfix.yml），签名后放进
+#       plugins/LiteBrawl/HotFix/，再用 /lb hotfix load <文件名> 加载。
+#
+# ⚠ Release 附件里的那份示例是**未签名**的：strict / balanced 档会直接拒绝它
+#   （「没有 hotfix.sig」）。要看清包长什么样可以接看，
+#   要真正用起来请按下面的步骤自己签名一份。
+#
+# 打包与签名（开发机执行）：
+#   cd tools/hotfix-src
+#   zip -q -r example.hotfix hotfix.yml
+#   java --class-path ../../target/classes ../hotfix-sign/HotfixSigner.java \
+#        sign example.hotfix lb-signing.key
+#
+# 私钥绝对不能进服务器。公钥贴进 plugins/LiteBrawl/hotfix-keys.txt。
+id: example-balance
+api: 2
+description: 示例补丁：临时上调赏金 + 发一条广播
+requires: "1.1"
+rules:
+  bounty.base: "+15"
+  bounty.per-kill: "+5"
+  kit.arrow-regen-seconds: 3
+actions:
+  - "broadcast:<gold>[热更新]</gold> <gray>平衡性调整已生效</gray>"

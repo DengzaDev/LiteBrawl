@@ -681,34 +681,4 @@ public final class HotfixPolicy {
     public List<String> playerCommandWhitelist() {
         return Collections.unmodifiableList(PLAYER_COMMANDS);
     }
-
-    /**
-     * 当前的策略摘要，给 {@code /lb hotfix policy} 用（让服主能一眼看清自己放开了什么）。
-     */
-    public List<String> describe() {
-        List<String> lines = new ArrayList<>();
-        lines.add("<gray>档位：</gray><white>" + level.name().toLowerCase(Locale.ROOT) + "</white>");
-        lines.add("<gray>总开关 hotfix.enabled：</gray><white>" + enabled + "</white>");
-        lines.add("<gray>启动自动加载 hotfix.load-on-start：</gray><white>" + loadOnStart + "</white>");
-        lines.add("<gray>要求签名：</gray><white>" + requireSignature() + "</white>");
-        lines.add("<gray>允许代码补丁：</gray><white>" + allowCodePatches + "</white>");
-        lines.add("<gray>允许 cmd-as：</gray><white>" + allowPlayerCommands + "</white>");
-        lines.add("<gray>console 白名单：</gray><white>"
-                + (consoleWhitelist().isEmpty() ? "（无）" : String.join("、", consoleWhitelist())) + "</white>");
-        lines.add("<gray>cmd-as 白名单：</gray><white>"
-                + (allowPlayerCommands ? String.join("、", playerCommandWhitelist()) : "（未开启）") + "</white>");
-        lines.add("<gray>永远禁改的键前缀：</gray><white>" + String.join("、", denyPrefixes) + "</white>");
-        lines.add("<gray>高影响键前缀（会告警）：</gray><white>" + String.join("、", warnPrefixes) + "</white>");
-        lines.add("<gray>体积上限：包 </gray><white>" + maxPatchBytes + "</white><gray> 字节 / class </gray>"
-                + "<white>" + maxClassFiles + "</white><gray> 个 / </gray><white>" + maxClassBytes
-                + "</white><gray> 字节</gray>");
-        lines.add("<gray>可信公钥：</gray><white>"
-                + (trustedKeyIds().isEmpty() ? "（没有 —— 本档位下所有补丁都会被拒）"
-                : String.join("、", trustedKeyIds())) + "</white>");
-        if (requireSignature() && trustedKeyIds().isEmpty()) {
-            lines.add("<red>热更新已启用但没有配置任何公钥，热更新不可用</red>");
-        }
-        lines.add("<yellow>加载热更新 ≈ 给服务器装插件：能改数值、能跑白名单命令、带签名的包还能执行代码</yellow>");
-        return lines;
-    }
 }

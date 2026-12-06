@@ -37,11 +37,30 @@
 | 外观粒子 | 部分粒子不存在 | 大部分 | 可用 | 可用 | 可用 |
 | 头颅皮肤 | `setOwner(String)` | `PlayerProfile` | 同左 | 同左 | 同左 |
 | 网页控制台 | 可用 | 可用 | 可用 | 可用 | 可用 |
-| 热更新 | 不支持（本版移除） | 不支持（本版移除） | 不支持（本版移除） | 不支持（本版移除） | 不支持（本版移除） |
+| 热更新 | 可用（默认关闭） | 可用（默认关闭） | 可用（默认关闭） | 可用（默认关闭） | 可用（默认关闭） |
 | 备份 | 可用 | 可用 | 可用 | 可用 | 可用 |
 
-> 热更新已在 v1.1.0 整体移除：更新方式只有一种——**停服 → 换 jar → 起服**；
+> 热更新自 v1.1.1 起恢复，但**默认关闭**（`hotfix.enabled: false`）：不配置就等于
+> 没有这个功能，更新方式仍然只有一种——**停服 → 换 jar → 起服**；
 > `/lb reload` 只重读 `config.yml` / `messages.yml`，不重载已加载的类。
+> 详见 [docs/hotfix.md](docs/hotfix.md)。
+
+### 从 1.1.0 升级到 1.1.1（热更新相关）
+
+| 变化 | 行为 | 服主要做什么 |
+| --- | --- | --- |
+| `hotfix.enabled` | 新键，默认 `false` | 想用就改成 `true`，然后 `/lb reload` |
+| `hotfix.load-on-start` | 新键，默认 `false` | 老配置里**没有**这个键 → 升级后不会意外自动加载 |
+| `hotfix.auto-load` | **旧键，已废弃并被忽略** | 启动时打一条 WARNING；键留着不报错，可自行删除 |
+| `hotfix.level` | 新键，默认 `balanced` | 可选 `strict` / `balanced` / `permissive`，改完 `/lb reload` 生效 |
+| `hotfix.public-key-file` | 新键，默认 `hotfix-keys.txt` | 公钥文件放在数据目录，**不要**放进 `config.yml` |
+| 老 `HotFix/` 目录 | **不自动删除**，只提示 | 里面的老补丁没有签名，strict / balanced 档会被拒；需要就重新签名，不需要可以自己删 |
+| 老 `.hotfix` 包 | manifest 格式没变（`api: 2`） | 用 `HotfixSigner` 重新签名即可；含 `console:op` 之类动作的包在 balanced 档会被整包拒 |
+| 权限 | 新增 `litebrawl.hotfix`（默认 op） | 与 `litebrawl.admin` 并列，可分开给 |
+| 数据库 / 表结构 | **无变化** | 无需清库 |
+
+> **注意**：沿用旧键名 `hotfix.auto-load` 的话，老服主升级后自动加载会被意外打开——
+> 这正是新键改名的原因。老键一律忽略并告警。
 
 ## 实施阶段
 

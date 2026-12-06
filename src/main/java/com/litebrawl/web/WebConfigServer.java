@@ -239,6 +239,36 @@ public final class WebConfigServer {
         }
         sb.append(']');
 
+        // 热更新：hotfixes 保持原来的逗号拼接字符串形态（既有监控脚本在读它），
+        // 细节另开 hotfixDetail 数组
+        if (plugin.hotfixes() == null) {
+            sb.append(",\"hotfixes\":\"\",\"hotfixDetail\":[]");
+        } else {
+            sb.append(",\"hotfixes\":").append(q(String.join(",", plugin.hotfixes().loadedIds())));
+            sb.append(",\"hotfixDetail\":[");
+            first = true;
+            for (String id : plugin.hotfixes().loadedIds()) {
+                com.litebrawl.hotfix.HotfixLoader.PatchInfo info = plugin.hotfixes().detail(id);
+                if (info == null) {
+                    continue;
+                }
+                if (!first) {
+                    sb.append(',');
+                }
+                first = false;
+                sb.append('{')
+                        .append("\"id\":").append(q(info.id())).append(',')
+                        .append("\"description\":").append(q(info.description())).append(',')
+                        .append("\"source\":").append(q(info.source())).append(',')
+                        .append("\"rules\":").append(info.rules().size()).append(',')
+                        .append("\"module\":").append(!info.moduleName().isBlank()).append(',')
+                        .append("\"signature\":").append(q(info.fingerprint())).append(',')
+                        .append("\"loadedAt\":").append(info.loadedAt())
+                        .append('}');
+            }
+            sb.append(']');
+        }
+
         sb.append(",\"rotation\":{")
                 .append("\"mode\":").append(q(plugin.settings().rotationMode())).append(',')
                 .append("\"remaining\":").append(plugin.rotation().remainingSeconds()).append(',')

@@ -4,6 +4,11 @@ build/
 out/
 *.jar
 
+# ---------- 热更新补丁 ----------
+# .hotfix 是运行时投放的热更新包，不进仓库（发版时由 workflow 现场打包示例）
+*.hotfix
+tools/hotfix-src/*.hotfix
+
 # ---------- 本机测试服（严禁提交） ----------
 # 内含：Paper 服务端 jar、第三方插件（ViaVersion 等）、世界存档、
 #      plugins/LiteBrawl/config.yml（有真实 web.token）、litebrawl.db（玩家数据）
