@@ -208,7 +208,14 @@ function toastMsg(text, isErr) {
 
 /* ---------------- 代码编辑器组件 ---------------- */
 function escapeHtml(text) {
-  return String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  // 引号也必须转义：放进 onclick="...'${id}'..." 这类属性里时，
+  // 外观 id 只要带一个单引号就能注入 JS
+  return String(text)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 function colorValue(text) {
   if (!text) return '';
@@ -820,7 +827,7 @@ async function renderPlayerPanel() {
     btn.textContent = '绑定';
     btn.onclick = async () => {
       try {
-        const data = JSON.parse(await api('/api/link?code=' + encodeURIComponent(input.value.trim())));
+        const data = JSON.parse(await api('/api/link?code=' + encodeURIComponent(input.value.trim()), { method: 'POST' }));
         playerToken = data.token;
         playerName = data.name;
         localStorage.setItem('lb_player_token', playerToken);
@@ -876,8 +883,8 @@ async function renderPlayerPanel() {
         <td class="num">${me.equipped[c.type] === c.id ? '<span style="color:var(--ok)">已装备</span>' : ''}</td>
         <td class="num">
           ${me.equipped[c.type] === c.id
-            ? `<button class="ghost small" onclick="unequipCosmetic('${c.type}')">卸下</button>`
-            : `<button class="small" onclick="equipCosmetic('${c.id}')">装备</button>`}
+            ? `<button class="ghost small" data-type="${escapeHtml(c.type)}" onclick="unequipCosmetic(this.dataset.type)">卸下</button>`
+            : `<button class="small" data-id="${escapeHtml(c.id)}" onclick="equipCosmetic(this.dataset.id)">装备</button>`}
         </td>
       </tr>`).join('');
       ownedBox.innerHTML = `<table>
@@ -990,7 +997,7 @@ if (PLAYER_MODE) {
   if (code && !playerToken) {
     (async () => {
       try {
-        const data = JSON.parse(await api('/api/link?code=' + encodeURIComponent(code)));
+        const data = JSON.parse(await api('/api/link?code=' + encodeURIComponent(code), { method: 'POST' }));
         playerToken = data.token;
         playerName = data.name;
         localStorage.setItem('lb_player_token', playerToken);

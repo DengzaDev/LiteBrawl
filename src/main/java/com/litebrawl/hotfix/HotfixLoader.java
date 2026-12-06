@@ -187,7 +187,8 @@ public final class HotfixLoader {
                 }
                 loader = new URLClassLoader(new URL[]{cacheDir.toURI().toURL()},
                         plugin.getClass().getClassLoader());
-                Class<?> raw = Class.forName(moduleName, true, loader);
+                // initialize=false：先只加载不初始化，避免模块的静态初始化块在校验前就跑起来
+                Class<?> raw = Class.forName(moduleName, false, loader);
                 if (!HotfixModule.class.isAssignableFrom(raw)) {
                     loader.close();
                     return moduleName + " 没有实现 " + HotfixModule.class.getName();
@@ -451,9 +452,18 @@ public final class HotfixLoader {
         if (!outDir.exists() && !outDir.mkdirs()) {
             return "无法创建导出目录: " + outDir.getAbsolutePath();
         }
-        File target = new File(outDir, id + "-export.hotfix");
+        // id 来自 hotfix.yml，恶意写法（../../x）能写到目录外，这里先净化
+        File target = new File(outDir, sanitize(id) + "-export.hotfix");
+        try {
+            Path root = outDir.toPath().toRealPath();
+            if (!target.toPath().normalize().startsWith(root)) {
+                return "导出的 id 不合法: " + id;
+            }
+        } catch (IOException ex) {
+            return "导出目录不可用: " + ex.getMessage();
+        }
         StringBuilder yaml = new StringBuilder();
-        yaml.append("id: ").append(id).append("-export\n");
+        yaml.append("id: ").append(sanitize(id)).append("-export\n");
         yaml.append("api: ").append(API_VERSION).append('\n');
         yaml.append("description: 由 /lb hotfix export 导出\n");
         yaml.append("rules:\n");
@@ -740,15 +750,45 @@ public final class HotfixLoader {
     // ---------------- 内部 ----------------
 
     private File resolve(String fileName) {
-        if (fileName == null || fileName.isBlank()) {
+        Path found = resolveInFolder(folder.toPath(), fileName);
+        return found == null ? null : found.toFile();
+    }
+
+    /**
+     * 在 HotFix/ 目录里解析文件名。
+     *
+     * <p>原来这里只做 {@code new File(folder, fileName).isFile()}，
+     * {@code /lb hotfix ../../../../tmp/x.zip} 就能加载目录外的任意压缩包。</p>
+     *
+     * @return 命中的文件路径；不合法或不存在返回 null
+     */
+    static Path resolveInFolder(Path folder, String fileName) {
+        if (folder == null || fileName == null || fileName.isBlank()) {
             return null;
         }
-        File direct = new File(folder, fileName);
-        if (direct.isFile()) {
-            return direct;
+        // 目录外的东西一律不考虑：分隔符、.. 、盘符都不允许出现在文件名里
+        if (fileName.contains("/") || fileName.contains("\\")
+                || fileName.contains("..") || fileName.contains(":")) {
+            return null;
         }
-        File withExt = new File(folder, fileName + ".hotfix");
-        return withExt.isFile() ? withExt : null;
+        for (String candidate : new String[]{fileName, fileName + ".hotfix"}) {
+            if (!candidate.endsWith(".hotfix")) {
+                continue;
+            }
+            Path path = folder.resolve(candidate);
+            if (!path.normalize().startsWith(folder.normalize())) {
+                continue;
+            }
+            try {
+                if (Files.isRegularFile(path) && Files.isSameFile(path.getParent(), folder)) {
+                    return path;
+                }
+            } catch (IOException ex) {
+                // 目录不存在等情况，视为未命中
+                continue;
+            }
+        }
+        return null;
     }
 
     private int extractClasses(ZipFile zip, File cacheDir) throws IOException {
@@ -793,7 +833,16 @@ public final class HotfixLoader {
         return dot > 0 ? name.substring(0, dot) : name;
     }
 
+    /**
+     * 净化 id：只保留字母数字、下划线和连字符。
+     *
+     * <p>注意不能保留 {@code .}，否则 {@code ../../x} 会变成 {@code .._.._x}，
+     * 仍带路径语义。用于拼文件名和 YAML 内容。</p>
+     */
     private static String sanitize(String id) {
-        return id.replaceAll("[^A-Za-z0-9_.-]", "_");
+        if (id == null || id.isBlank()) {
+            return "unnamed";
+        }
+        return id.replaceAll("[^A-Za-z0-9_-]", "_");
     }
 }

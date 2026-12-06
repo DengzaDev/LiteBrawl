@@ -118,7 +118,7 @@ public final class Profile {
     }
 
     public synchronized void addCoins(long amount) {
-        this.coins = Math.max(0L, this.coins + amount);
+        this.coins = safeAdd(this.coins, amount);
         touch();
     }
 
@@ -144,8 +144,22 @@ public final class Profile {
     }
 
     public synchronized void addExperience(long amount) {
-        this.experience = Math.max(0L, this.experience + amount);
+        this.experience = safeAdd(this.experience, amount);
         touch();
+    }
+
+    /**
+     * 带溢出保护的非负加法。
+     *
+     * <p>原来写成 {@code Math.max(0, coins + amount)}，一旦溢出成负数就会被清零，
+     * 表现为「超大余额再赚一笔，钱没了」。这里在溢出时饱和到 {@link Long#MAX_VALUE}。</p>
+     */
+    private static long safeAdd(long base, long delta) {
+        long result = base + delta;
+        if (((base ^ result) & (delta ^ result)) < 0L) {
+            return delta > 0 ? Long.MAX_VALUE : 0L;
+        }
+        return Math.max(0L, result);
     }
 
     public synchronized int getKills() {

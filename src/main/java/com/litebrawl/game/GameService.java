@@ -224,20 +224,28 @@ public final class GameService {
             announceLevelUp(killer, before, plugin.profiles().levelOf(killerProfile.getExperience()));
 
             if (stolenBounty > 0L) {
-                killerProfile.addCoins(plugin.boost().applyCoins(killer, stolenBounty));
+                // 赏金同样要受反刷分约束：否则 A 杀 B 挂赏金 → B 杀 A 全额领走 → 循环，
+                // 两个号能无限互刷。
+                long paidBounty = Math.round(
+                        plugin.boost().applyCoins(killer, stolenBounty) * farmFactor);
+                killerProfile.addCoins(paidBounty);
                 plugin.profiles().saveAsync(killerProfile);
                 broadcast(plugin.settings().bountyAnnounceClaim(),
                         "killer", killer.getName(),
                         "victim", victim.getName(),
-                        "amount", String.valueOf(stolenBounty));
+                        "amount", String.valueOf(paidBounty));
             }
 
-            long added = plugin.bounty().onKill(killer);
-            if (added > 0L) {
-                broadcast(plugin.settings().bountyAnnounceNew(),
-                        "player", killer.getName(),
-                        "streak", String.valueOf(plugin.bounty().streak(killer.getUniqueId())),
-                        "bounty", String.valueOf(plugin.bounty().bounty(killer.getUniqueId())));
+            // 反复杀同一个人不涨连杀、不挂赏金：否则 A/B 互刷时连杀照涨，
+            // 赏金循环就成立（赏金领取端已乘 farmFactor，这里把挂赏金的一端也堵上）
+            if (farmFactor >= 0.999D) {
+                long added = plugin.bounty().onKill(killer);
+                if (added > 0L) {
+                    broadcast(plugin.settings().bountyAnnounceNew(),
+                            "player", killer.getName(),
+                            "streak", String.valueOf(plugin.bounty().streak(killer.getUniqueId())),
+                            "bounty", String.valueOf(plugin.bounty().bounty(killer.getUniqueId())));
+                }
             }
 
             int streak = plugin.bounty().streak(killer.getUniqueId());
@@ -258,15 +266,21 @@ public final class GameService {
             }
             Profile profile = plugin.profiles().get(assistant);
             int before = plugin.profiles().levelOf(profile.getExperience());
+            // 助杀也要衰减：两人轮流打同一目标、互拿满额助杀，是另一条刷币路径
+            double assistFactor = plugin.antiFarm().factor(assistant, victim);
+            long assistCoins = Math.round(
+                    plugin.boost().applyCoins(assistant, plugin.settings().assistCoins()) * assistFactor);
+            long assistExp = Math.round(
+                    plugin.boost().applyExp(assistant, plugin.settings().assistExp()) * assistFactor);
             profile.addAssists(1);
-            profile.addCoins(plugin.boost().applyCoins(assistant, plugin.settings().assistCoins()));
-            profile.addExperience(plugin.boost().applyExp(assistant, plugin.settings().assistExp()));
+            profile.addCoins(assistCoins);
+            profile.addExperience(assistExp);
             plugin.profiles().saveAsync(profile);
 
             Msg.info(assistant, plugin.settings().prefix(),
                     "<gray>助杀</gray> <green>+%coins% 硬币</green> <dark_gray>·</dark_gray> <aqua>+%exp% 经验</aqua>",
-                    "coins", String.valueOf(plugin.settings().assistCoins()),
-                    "exp", String.valueOf(plugin.settings().assistExp()));
+                    "coins", String.valueOf(assistCoins),
+                    "exp", String.valueOf(assistExp));
             announceLevelUp(assistant, before, plugin.profiles().levelOf(profile.getExperience()));
         }
     }
