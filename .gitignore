@@ -3,7 +3,6 @@ target/
 build/
 out/
 *.jar
-*.hotfix
 
 # ---------- 本机测试服（严禁提交） ----------
 # 内含：Paper 服务端 jar、第三方插件（ViaVersion 等）、世界存档、

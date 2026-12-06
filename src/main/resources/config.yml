@@ -383,7 +383,10 @@ combat:
 # 连杀阶梯的文案、阈值、Title、音效在 messages.yml 的 killstreak / multikill 段。
 
 killstreak:
-  # 总开关。关闭后退回旧行为：每 messages.yml 里 streak.every 杀广播一次
+  # 总开关。与 messages.yml 里的 streak.every **互斥**，二者只生效一个：
+  #   enabled: true  → 走连杀阶梯（阶梯阈值与文案在 messages.yml 的 killstreak / multikill 段），
+  #                    streak.every 不再生效；
+  #   enabled: false → 退回旧行为：每累计 streak.every 次击杀全服广播一次。
   enabled: true
   # 多杀窗口（秒）：窗口内连续击杀 2/3/4 人出双杀 / 三杀 / 四杀
   multikill-window-seconds: 5
@@ -556,9 +559,10 @@ protection:
   block-dealing: true
 
 # ---------------- 热更新 ----------------
-hotfix:
-  # 启动时自动加载 plugins/LiteBrawl/HotFix/*.hotfix
-  auto-load: true
+# 本版本不支持热更新：热更新机制已整体移除，HotFix/ 目录与 /lb hotfix 命令都不再生效。
+# 更新方式只有一种：停服 → 换 jar → 起服。
+# 游戏内 /lb reload 只重读 config.yml / messages.yml，不会重新加载已加载的类。
+# 老配置里的 hotfix.auto-load 留着不会报错（未知键会被忽略），可以删掉。
 
 # ---------------- 外观（击杀/死亡播报、特效、聊天） ----------------
 # 用特殊商品在商店出售：special: cosmetic + cosmetic: <这里的 id>

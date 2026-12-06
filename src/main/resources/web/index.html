@@ -966,7 +966,6 @@ async function loadState() {
       <div class="stat"><span>当前地图</span><b>${s.activeMap || '无'}</b></div>
       <div class="stat"><span>轮换</span><b>${s.rotation.mode}${s.rotation.remaining > 0 ? ' · ' + s.rotation.remaining + 's' : ''}</b></div>
       <div class="stat"><span>投票数</span><b>${s.rotation.votes}</b></div>
-      <div class="stat"><span>热更新</span><b>${s.hotfixes || '无'}</b></div>
       ${s.boosts.map(b => `<div class="stat"><span>${b.type} x${b.multiplier}</span><b class="ok">${b.remaining}s</b></div>`).join('')}`;
   } catch (e) {
     box.textContent = '状态读取失败：' + e.message;

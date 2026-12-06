@@ -9,6 +9,7 @@ import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import org.bukkit.Bukkit;
 import org.bukkit.configuration.ConfigurationSection;
+import org.bukkit.configuration.InvalidConfigurationException;
 import org.bukkit.entity.Player;
 import org.bukkit.configuration.file.YamlConfiguration;
 
@@ -238,7 +239,6 @@ public final class WebConfigServer {
         }
         sb.append(']');
 
-        sb.append(",\"hotfixes\":").append(q(String.join(",", plugin.hotfixes().loadedIds())));
         sb.append(",\"rotation\":{")
                 .append("\"mode\":").append(q(plugin.settings().rotationMode())).append(',')
                 .append("\"remaining\":").append(plugin.rotation().remainingSeconds()).append(',')
@@ -316,11 +316,17 @@ public final class WebConfigServer {
      * 而它只是「当前可读字节数」，网络停顿 1 秒就会被当成 EOF，把半份 YAML 当成完整正文
      * 写进 config.yml（V4）。现在长度不符一律拒绝，绝不半份落盘。</p>
      *
-     * @return 正文；读取失败（超时 / 长度不符 / 超过上限）返回 null，由调用方回 400
+     * <p><b>没有 {@code Content-Length} 的请求体一律拒绝</b>（N14）：带
+     * {@code Transfer-Encoding: chunked} 且不发终止块的连接会永远卡在这里
+     * （原来的超时只在两次 read 之间检查，读阻塞时根本轮不到），
+     * 4 个 HTTP 线程全被卡住就等于整个面板失联。浏览器 fetch 与表单提交
+     * 一定带长度，所以直接拒收没有副作用，顺带关掉了请求走私的那半边。</p>
+     *
+     * @return 正文；读取失败（超时 / 长度不符 / 超过上限 / 没有声明长度）返回 null，由调用方回 400
      */
     private String readBody(HttpExchange exchange) throws IOException {
         long declared = contentLength(exchange);
-        if (declared < -1 || declared > MAX_BODY_BYTES) {
+        if (!acceptableBodyLength(declared)) {
             return null;
         }
         byte[] bytes;
@@ -331,6 +337,19 @@ public final class WebConfigServer {
             return null;
         }
         return bytes == null ? null : new String(bytes, StandardCharsets.UTF_8);
+    }
+
+    /**
+     * 请求体长度是否可以接受（N14）。
+     *
+     * <p>必须声明 {@code Content-Length}（{@code declared >= 0}）且不超过上限。
+     * 没有长度 = chunked（或 HTTP/1.0 的结束式正文），这种正文读不到头就卡死，
+     * 4 个 HTTP 线程能被 4 条连接占满，所以一律拒收。</p>
+     *
+     * @param declared {@link #contentLength(HttpExchange)} 的结果：-1 没声明、-2 非法
+     */
+    static boolean acceptableBodyLength(long declared) {
+        return declared >= 0 && declared <= MAX_BODY_BYTES;
     }
 
     /** @return 声明的长度；没有这个头返回 -1；值非法返回 -2 */
@@ -444,6 +463,23 @@ public final class WebConfigServer {
                     + (skipped > 0 ? "（" + skipped + " 项敏感字段保持不变）" : "");
         });
         send(exchange, 200, "text/plain; charset=utf-8", result == null ? "超时" : result);
+    }
+
+    /**
+     * 保存前把「仍是掩码」的敏感行还原成磁盘上的原值（R1）。
+     *
+     * <p>{@link #handleSave} 原来只校验 YAML 就 {@code writeAtomically}，
+     * 漏了这一步：管理员在网页上改任意一行保存，{@code web.token} 就变成字面量
+     * {@code ***}（3 个字符），MySQL 密码同样变成 {@code ***}，
+     * 下次冷重启插件连不上库直接自禁。这里在 YAML 校验之前补上还原。</p>
+     *
+     * <p>用户确实改了值（不是 {@code ***}）时不会被覆盖 —— 那是用户的新口令。</p>
+     *
+     * @param body  页面提交上来的正文
+     * @param file  磁盘上现在的文件（读不出来就不还原，宁可用用户提交的内容）
+     */
+    static String prepareSaveBody(String body, File file) {
+        return restoreMaskedSecrets(body, readFileQuietly(file));
     }
 
     /**
@@ -597,26 +633,12 @@ public final class WebConfigServer {
      * @throws IOException 写临时文件或替换失败；目标文件保持原样
      */
     static void writeAtomically(File file, String body) throws IOException {
-        Path target = file.toPath();
-        Path tmp = target.resolveSibling(target.getFileName().toString() + ".tmp");
-        Files.writeString(tmp, body, StandardCharsets.UTF_8,
-                StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE);
-        // 先把内容刷到盘上再改名，否则断电后可能出现"名字换了、内容还是空的"
-        try (FileChannel channel = FileChannel.open(tmp, StandardOpenOption.WRITE)) {
-            channel.force(true);
-        }
-        try {
-            Files.move(tmp, target,
-                    StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-        } catch (AtomicMoveNotSupportedException ex) {
-            // 少数文件系统（部分网络盘/容器卷）不支持原子改名，只能退化成"先删后改名"
-            Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
-        }
+        com.litebrawl.util.AtomicFiles.writeAtomically(file, body);
     }
 
     /** 临时文件路径（日志里要告诉管理员半成品在哪）。 */
     static File tempSibling(File file) {
-        return new File(file.getParentFile(), file.getName() + ".tmp");
+        return com.litebrawl.util.AtomicFiles.tempSibling(file);
     }
 
     /** 一行 YAML 的解析结果：缩进、键、值、值的起点、行内注释的起点。 */
@@ -720,14 +742,17 @@ public final class WebConfigServer {
             send(exchange, 400, "text/plain; charset=utf-8", "请求体不完整、长度不符或超过 1 MB，已拒绝");
             return;
         }
+        File file = new File(plugin.getDataFolder(), "config.yml");
+        // R1：页面上的敏感值是掩码（***），直接落盘会把真实口令写成 ***。
+        // 与 /api/file 的保存路径保持一致：先把仍是掩码的行还原成磁盘上的原值再校验再写。
+        body = prepareSaveBody(body, file);
         try {
             YamlConfiguration yaml = new YamlConfiguration();
             yaml.loadFromString(body);
-        } catch (RuntimeException | org.bukkit.configuration.InvalidConfigurationException ex) {
+        } catch (RuntimeException | InvalidConfigurationException ex) {
             send(exchange, 400, "text/plain; charset=utf-8", "YAML 解析失败: " + ex.getMessage());
             return;
         }
-        File file = new File(plugin.getDataFolder(), "config.yml");
         try {
             writeAtomically(file, body);
         } catch (IOException ex) {
@@ -788,12 +813,12 @@ public final class WebConfigServer {
             case "scan" -> {
                 plugin.maps().scanActive(new com.litebrawl.map.EmeraldScanner.Callback() {
                     @Override
-                    public void done(List<int[]> points) {
-                        LiteMap map = plugin.maps().active().orElse(null);
-                        if (map != null) {
-                            map.setSpawnPoints(points);
-                            plugin.maps().save();
-                        }
+                    public void done(LiteMap scanned, List<int[]> points) {
+                        // N8：写回**正在扫描的那张图**（由扫描器给出）。
+                        // 原来用的是「回调时刻的当前图」：扫描期间切图/自动轮换会把
+                        // A 的坐标写进 B，玩家被传到 B 世界里不存在的坐标卡墙掉虚空。
+                        scanned.setSpawnPoints(points);
+                        plugin.maps().save();
                         plugin.getLogger().info("网页触发扫描完成: " + points.size() + " 个出生点");
                     }
 
@@ -993,15 +1018,20 @@ public final class WebConfigServer {
         }
         String remote = exchange.getRemoteAddress() == null ? "unknown"
                 : exchange.getRemoteAddress().getAddress().getHostAddress();
+        // N10：反代后面所有请求的 remoteAddress 都是反代自己（127.0.0.1），
+        // 拿它当限速键 = 一个人打满就把全服玩家一起 429。可信反代时改用
+        // X-Forwarded-For 的最后一跳（离插件最近的那个反代看到的真实客户端地址）。
+        String rateKey = rateLimitKey(remote, trustedProxy(exchange),
+                exchange.getRequestHeaders().getFirst("X-Forwarded-For"));
         Map<String, String> query = parseQuery(exchange.getRequestURI().getRawQuery());
         String code = query.getOrDefault("code", "").trim();
 
         // 按 IP 限速：5 分钟窗口内最多试 LINK_MAX_TRIES 次
         long now = System.currentTimeMillis();
-        long[] slot = linkAttempts.get(remote);
+        long[] slot = linkAttempts.get(rateKey);
         if (slot == null || now - slot[0] > LINK_WINDOW_MS) {
             slot = new long[]{now, 0};
-            linkAttempts.put(remote, slot);
+            linkAttempts.put(rateKey, slot);
         }
         if (slot[1] >= LINK_MAX_TRIES) {
             send(exchange, 429, "text/plain; charset=utf-8",
@@ -1017,7 +1047,7 @@ public final class WebConfigServer {
             return;
         }
         // 猜中一次就清空这个 IP 的失败计数
-        linkAttempts.remove(remote);
+        linkAttempts.remove(rateKey);
         String token = UUID.randomUUID().toString().replace("-", "");
         // 同样先写过期时间再写值，避免被清扫当成孤儿令牌删掉
         playerTokenExpiry.put(token, System.currentTimeMillis() + 12 * 60 * 60 * 1000L);
@@ -1582,6 +1612,31 @@ public final class WebConfigServer {
             }
         }
         return false;
+    }
+
+    /**
+     * 限速用的客户端标识（N10）。
+     *
+     * <p>不在可信反代后面时就是连接来源地址。反代后面时取
+     * {@code X-Forwarded-For} 的**最后一跳**：反代（nginx 之类）会在这个头里
+     * 追加它自己看到的对端地址，所以最后一跳才是真实客户端；
+     * 客户端自己伪造的头（放在前面）因此也污染不了限速桶。</p>
+     *
+     * <p>多级反代时最后一跳是「上一级反代」的地址，此时限速会退化成按反代计，
+     * 这时宁可按反代限速，也不能让一个人把所有玩家的桶一起打满。</p>
+     */
+    static String rateLimitKey(String remoteAddress, boolean trustedProxy, String forwardedFor) {
+        if (!trustedProxy || forwardedFor == null || forwardedFor.isBlank()) {
+            return remoteAddress;
+        }
+        String[] hops = forwardedFor.split(",");
+        for (int i = hops.length - 1; i >= 0; i--) {
+            String hop = hops[i].trim();
+            if (!hop.isEmpty()) {
+                return hop;
+            }
+        }
+        return remoteAddress;
     }
 
     private void unauthorized(HttpExchange exchange) throws IOException {

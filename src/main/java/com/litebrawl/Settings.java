@@ -139,7 +139,21 @@ public final class Settings {
     private int protectionSeconds = 3;
     private boolean protectionBlockDamage = true;
 
-    private boolean hotfixAutoLoad = true;
+    /**
+     * 网页管理的配置快照（N10）。
+     *
+     * <p>原来这些 getter 每次都现读 {@code plugin.getConfig()}，而 {@code /api/set}
+     * 在主线程上改配置、HTTP 线程同时在读：读到的可能是「改了一半」的列表，
+     * 于是偶发 500 或白名单漏项。这里在 {@link #reload()} 时一次性抓好，
+     * 请求路径只读字段，不再碰 Bukkit 的配置对象。</p>
+     */
+    private boolean webEnabled = true;
+    private String webBind = "127.0.0.1";
+    private int webPort = 8787;
+    private String webToken = "";
+    private List<String> webAllowedHosts = List.of();
+    private List<String> webTrustedProxies = List.of();
+    private boolean webOpenBrowser = true;
 
     private boolean tabEnabled = true;
     private int tabUpdateSeconds = 5;
@@ -390,7 +404,16 @@ public final class Settings {
         protectionSeconds = Math.max(0, Math.min(60, c.getInt("protection.seconds", 3)));
         protectionBlockDamage = c.getBoolean("protection.block-dealing", true);
 
-        hotfixAutoLoad = c.getBoolean("hotfix.auto-load", true);
+        // 网页管理：一次性抓好快照，请求路径只读字段（N10）
+        webEnabled = c.getBoolean("web.enabled", true);
+        webBind = c.getString("web.bind", "127.0.0.1");
+        webPort = c.getInt("web.port", 8787);
+        webToken = c.getString("web.token", "");
+        List<String> hosts = c.getStringList("web.allowed-hosts");
+        webAllowedHosts = hosts == null ? List.of() : List.copyOf(hosts);
+        List<String> proxies = c.getStringList("web.trusted-proxies");
+        webTrustedProxies = proxies == null ? List.of() : List.copyOf(proxies);
+        webOpenBrowser = c.getBoolean("web.open-browser", true);
 
         tabEnabled = c.getBoolean("tab.enabled", true);
         tabUpdateSeconds = Math.max(1, Math.min(60, c.getInt("tab.update-seconds", 5)));
@@ -1056,10 +1079,6 @@ public final class Settings {
         return protectionBlockDamage;
     }
 
-    public boolean hotfixAutoLoad() {
-        return hotfixAutoLoad;
-    }
-
     public boolean tabEnabled() {
         return tabEnabled;
     }
@@ -1372,19 +1391,19 @@ public final class Settings {
     }
 
     public boolean webEnabled() {
-        return plugin.getConfig().getBoolean("web.enabled", true);
+        return webEnabled;
     }
 
     public String webBind() {
-        return plugin.getConfig().getString("web.bind", "127.0.0.1");
+        return webBind;
     }
 
     public int webPort() {
-        return plugin.getConfig().getInt("web.port", 8787);
+        return webPort;
     }
 
     public String webToken() {
-        return plugin.getConfig().getString("web.token", "");
+        return webToken;
     }
 
     /**
@@ -1394,8 +1413,7 @@ public final class Settings {
      * 必须在这里列出来，否则请求会被 {@code hostAllowed} 拒掉（403）。</p>
      */
     public List<String> webAllowedHosts() {
-        List<String> configured = plugin.getConfig().getStringList("web.allowed-hosts");
-        return configured == null ? List.of() : configured;
+        return webAllowedHosts;
     }
 
     /**
@@ -1406,12 +1424,11 @@ public final class Settings {
      * 因为这个头可以被任何客户端伪造。</p>
      */
     public List<String> webTrustedProxies() {
-        List<String> configured = plugin.getConfig().getStringList("web.trusted-proxies");
-        return configured == null ? List.of() : configured;
+        return webTrustedProxies;
     }
 
     public boolean webOpenBrowser() {
-        return plugin.getConfig().getBoolean("web.open-browser", true);
+        return webOpenBrowser;
     }
 
     public List<String> proxyServers() {

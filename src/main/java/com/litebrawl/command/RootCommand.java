@@ -221,6 +221,12 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
                     msg(sender, "<red>用法: /maps select <地图id></red>");
                     return;
                 }
+                // N8：扫描进行中不能切图 —— 扫描回调写的是「开始扫描时那张图」，
+                // 中途切图会把 A 的出生点写进 B，玩家被传到 B 世界里不存在的坐标。
+                if (plugin.maps().isScanning()) {
+                    msg(sender, "<yellow>出生点扫描正在进行中，请等扫描结束再切图。</yellow>");
+                    return;
+                }
                 String error = plugin.maps().setActiveChecked(args[1]);
                 if (error != null) {
                     msg(sender, "<red>%error%</red>", "error", error);
@@ -376,12 +382,11 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
 
         plugin.maps().scanActive(radius, new EmeraldScanner.Callback() {
             @Override
-            public void done(List<int[]> points) {
-                LiteMap current = plugin.maps().active().orElse(null);
-                if (current == null) {
-                    return;
-                }
-                current.setSpawnPoints(points);
+            public void done(LiteMap scanned, List<int[]> points) {
+                // N8：写回**正在扫描的那张图**（由扫描器给出），
+                // 不能用「回调时刻的当前图」—— 扫描期间切图/自动轮换会把
+                // A 的坐标写进 B，玩家被传到 B 世界里不存在的坐标卡墙掉虚空。
+                scanned.setSpawnPoints(points);
                 plugin.maps().save();
                 msg(sender, "<green>扫描完成：找到 <white>%count%</white> 个出生方块。</green>",
                         "count", String.valueOf(points.size()));
@@ -685,7 +690,6 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
         var maps = plugin.maps();
         var active = maps.active().orElse(null);
         long playing = Bukkit.getOnlinePlayers().stream().filter(plugin.game()::isPlaying).count();
-        int hotfixes = plugin.hotfixes().loadedIds().size();
         int boosts = plugin.boost().activeBoosts().size();
 
         msg(sender, "<gray>—— <white>LiteBrawl</white> 状态 ——</gray>"
@@ -701,7 +705,7 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
                         + "<newline><gray>假人难度检查：<white>"
                         + (active != null && active.world() != null
                         ? active.world().getDifficulty().name() : "-") + "</white></gray>"
-                        + "<newline><gray>热更新：<white>" + hotfixes + "</white> 个，加成：<white>"
+                        + "<newline><gray>加成：<white>"
                         + boosts + "</white> 项</gray>"
                         + "<newline><gray>周期数据保留：<white>"
                         + (plugin.settings().periodRetentionDays() <= 0
@@ -822,90 +826,17 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
         }
     }
 
+    /**
+     * 热更新已在本版整体移除：更新只能冷重启（停服 → 换 jar → 起服）。
+     *
+     * <p>保留这个分支只是为了让敲过 {@code /lb hotfix} 的人得到一句明确提示，
+     * 而不是「未知子命令」那样毫无线索。</p>
+     */
     private void hotfix(CommandSender sender, String[] args) {
-        if (args.length < 2) {
-            msg(sender, "<gray>/lb hotfix <文件名> <dark_gray>|</dark_gray> list <dark_gray>|</dark_gray> reload <id> <dark_gray>|</dark_gray> unload <id></gray>"
-                    + "<newline><dark_gray>文件放在 " + plugin.hotfixes().folder().getAbsolutePath() + "</dark_gray>");
-            return;
-        }
-        switch (args[1].toLowerCase(Locale.ROOT)) {
-            case "list" -> {
-                var lines = plugin.hotfixes().describe();
-                if (lines.isEmpty()) {
-                    msg(sender, "<gray>当前没有已加载的热更新。</gray>");
-                    return;
-                }
-                StringBuilder builder = new StringBuilder("<gray>—— 已加载热更新 ——</gray>");
-                for (String line : lines) {
-                    builder.append("<newline><white>").append(line).append("</white>");
-                }
-                msg(sender, builder.toString());
-            }
-            case "reload" -> {
-                if (args.length < 3) {
-                    msg(sender, "<red>用法: /lb hotfix reload <id></red>");
-                    return;
-                }
-                String error = plugin.hotfixes().reload(args[2]);
-                msg(sender, error == null ? "<green>已重新加载 %id%</green>" : "<red>%error%</red>",
-                        "id", args[2], "error", error == null ? "" : error);
-            }
-            case "reloadall" -> {
-                int count = plugin.hotfixes().reloadAll();
-                msg(sender, "<green>已重新加载 %count% 个热更新</green>", "count", String.valueOf(count));
-            }
-            case "info" -> {
-                if (args.length < 3) {
-                    msg(sender, "<red>用法: /lb hotfix info <id></red>");
-                    return;
-                }
-                var lines = plugin.hotfixes().info(args[2]);
-                StringBuilder builder = new StringBuilder("<gray>—— 热更新详情 ——</gray>");
-                for (String line : lines) {
-                    builder.append("<newline>").append(line);
-                }
-                msg(sender, builder.toString());
-            }
-            case "check" -> {
-                if (args.length < 3) {
-                    msg(sender, "<red>用法: /lb hotfix check <文件名></red>");
-                    return;
-                }
-                var lines = plugin.hotfixes().check(args[2]);
-                StringBuilder builder = new StringBuilder("<gray>—— 校验结果 ——</gray>");
-                for (String line : lines) {
-                    builder.append("<newline>").append(line);
-                }
-                msg(sender, builder.toString());
-            }
-            case "export" -> {
-                if (args.length < 3) {
-                    msg(sender, "<red>用法: /lb hotfix export <id></red>");
-                    return;
-                }
-                String error = plugin.hotfixes().export(args[2]);
-                msg(sender, error == null
-                                ? "<green>已导出到 HotFix/exports/%id%-export.hotfix</green>"
-                                : "<red>%error%</red>",
-                        "id", args[2], "error", error == null ? "" : error);
-            }
-            case "unload" -> {
-                if (args.length < 3) {
-                    msg(sender, "<red>用法: /lb hotfix unload <id></red>");
-                    return;
-                }
-                String error = plugin.hotfixes().unload(args[2]);
-                msg(sender, error == null ? "<green>已卸载 %id%</green>" : "<red>%error%</red>",
-                        "id", args[2], "error", error == null ? "" : error);
-            }
-            default -> {
-                String error = plugin.hotfixes().apply(args[1]);
-                msg(sender, error == null
-                                ? "<green>热更新已应用：<white>%id%</white></green>"
-                                : "<red>热更新失败：%error%</red>",
-                        "id", args[1], "error", error == null ? "" : error);
-            }
-        }
+        msg(sender, "<yellow>本版本不支持热更新。</yellow>"
+                + "<newline><gray>更新方式只有一种：</gray><white>停服 → 换 jar → 起服</white>"
+                + "<newline><gray>游戏内 /lb reload 只重读 config.yml / messages.yml，"
+                + "不会重新加载已加载的类。</gray>");
     }
 
     private void boost(CommandSender sender, String[] args) {

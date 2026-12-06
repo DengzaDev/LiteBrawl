@@ -9,7 +9,6 @@ import com.litebrawl.chat.MessageService;
 import com.litebrawl.cosmetic.CosmeticGui;
 import com.litebrawl.display.DisplayService;
 import com.litebrawl.cosmetic.CosmeticService;
-import com.litebrawl.hotfix.HotfixLoader;
 import com.litebrawl.combat.CombatService;
 import com.litebrawl.combat.AntiFarmService;
 import com.litebrawl.combat.CombatTagService;
@@ -52,8 +51,6 @@ import com.litebrawl.ui.TabService;
 import org.bukkit.command.PluginCommand;
 import org.bukkit.plugin.java.JavaPlugin;
 
-import java.util.Map;
-
 public final class LiteBrawlPlugin extends JavaPlugin {
 
     private static final String[] COMMANDS = {
@@ -78,7 +75,6 @@ public final class LiteBrawlPlugin extends JavaPlugin {
     private ProtectionService protection;
     private MessageService messages;
     private CosmeticService cosmetics;
-    private HotfixLoader hotfixes;
     private TabService tab;
     private LobbyService lobby;
     private CosmeticGui cosmeticGui;
@@ -145,7 +141,6 @@ public final class LiteBrawlPlugin extends JavaPlugin {
         this.protection = new ProtectionService(this);
         this.messages = new MessageService(this);
         this.cosmetics = new CosmeticService(this);
-        this.hotfixes = new HotfixLoader(this);
         this.tab = new TabService(this);
         this.lobby = new LobbyService(this);
         this.cosmeticGui = new CosmeticGui(this);
@@ -196,16 +191,36 @@ public final class LiteBrawlPlugin extends JavaPlugin {
         bottles.start();
         mobCleanup.start();
         bots.start();
-        hotfixes.autoLoad();
+        // 赏金内存治理：5 分钟扫一次，清掉 30 分钟没人动的赏金（N5）
+        bounty.start();
         applyWorldRules();
 
         getLogger().info("LiteBrawl 已启用 · 存储=" + storage.describe());
+        // 本版不支持热更新：更新方式只有一种，停服 → 换 jar → 起服。
+        getLogger().info("更新方式：停服 → 换 jar → 起服（本版本不支持热更新，"
+                + "/lb reload 只重读 config.yml / messages.yml，不重载已加载的类）");
+        warnLegacyHotFixFolder();
         if (maps.active().isEmpty()) {
             getLogger().warning("还没有配置任何地图。使用 /maps create <目录名> <显示名> 开始。");
         }
         if (firstInstall) {
             printFirstRunGuide();
         }
+    }
+
+    /**
+     * 旧版本留下的 {@code HotFix/} 目录只会提示、不会被加载（热更新已整体移除）。
+     *
+     * <p>目录还在说明这台服务器升级前用过热更新：里面的 {@code .hotfix} 文件现在完全无效，
+     * 留着只会让人以为还能用，所以提示管理员删掉。</p>
+     */
+    private void warnLegacyHotFixFolder() {
+        java.io.File legacy = new java.io.File(getDataFolder(), "HotFix");
+        if (!legacy.isDirectory()) {
+            return;
+        }
+        getLogger().warning("检测到旧版热更新目录 " + legacy.getAbsolutePath()
+                + "：本版本已移除热更新机制，该目录不会再被加载，可以直接删掉。");
     }
 
     /**
@@ -273,6 +288,10 @@ public final class LiteBrawlPlugin extends JavaPlugin {
                 "   /lb boost start coins 600 2   开 10 分钟双倍硬币",
                 "   /lb status            随时查看运行状态",
                 "",
+                " 更新方式（本版本不支持热更新）：",
+                "   停服 → 换 jar → 起服",
+                "   /lb reload 只重读 config.yml / messages.yml，不重载已加载的类",
+                "",
                 " 配置都在 plugins/LiteBrawl/ 下：",
                 "   config.yml    主配置（装备/经济/地图/假人/外观…）",
                 "   messages.yml  播报文案",
@@ -305,7 +324,9 @@ public final class LiteBrawlPlugin extends JavaPlugin {
                     "  /map bar set kills_week         生成击杀周榜（左键/右键切维度）",
                     "  /lb npc set shop                生成商店 NPC",
                     "  /lb boost start coins 600 2     双倍硬币 10 分钟",
-                    "  /lb hotfix <文件名>             热更新（放 HotFix 目录）",
+                    "",
+                    "更新方式（本版本不支持热更新）：停服 → 换 jar → 起服",
+                    "  /lb reload 只重读 config.yml / messages.yml，不重载已加载的类",
                     "",
                     "详细配置项见 config.yml 里的中文注释。"
             ), java.nio.charset.StandardCharsets.UTF_8);
@@ -361,9 +382,6 @@ public final class LiteBrawlPlugin extends JavaPlugin {
             npcs.stop();
             npcs.removeAll();
         }
-        if (hotfixes != null) {
-            hotfixes.unloadAll();
-        }
         if (teams != null) {
             teams.clearAll();
         }
@@ -374,6 +392,7 @@ public final class LiteBrawlPlugin extends JavaPlugin {
             rotation.stop();
         }
         if (bounty != null) {
+            bounty.stop();
             bounty.clearAll();
         }
         if (lethalBlocks != null) {
@@ -409,7 +428,7 @@ public final class LiteBrawlPlugin extends JavaPlugin {
         reloadRuntime();
     }
 
-    /** 只重建运行时组件，不重读磁盘（热更新覆盖内存配置后走这条）。 */
+    /** 只重建运行时组件，不重读磁盘（网页保存后 / reload 走这条）。 */
     public void reloadRuntime() {
         settings.reload();
         messages.load();
@@ -465,14 +484,6 @@ public final class LiteBrawlPlugin extends JavaPlugin {
             world.setGameRule(org.bukkit.GameRule.DO_DAYLIGHT_CYCLE, dayNight);
             world.setGameRule(org.bukkit.GameRule.DO_WEATHER_CYCLE, weather);
         }
-    }
-
-    /** 热更新用：把规则写进内存 config，然后立刻生效。 */
-    public void applyRuntimeOverrides(Map<String, Object> overrides) {
-        for (Map.Entry<String, Object> entry : overrides.entrySet()) {
-            getConfig().set(entry.getKey(), entry.getValue());
-        }
-        reloadRuntime();
     }
 
     private void registerListeners() {
@@ -605,8 +616,9 @@ public final class LiteBrawlPlugin extends JavaPlugin {
         return cosmetics;
     }
 
-    public HotfixLoader hotfixes() {
-        return hotfixes;
+    /** 即死方块服务（玩家退出时要清掉临时切换的游戏模式，N11）。 */
+    public LethalBlockService lethalBlocks() {
+        return lethalBlocks;
     }
 
     public TabService tab() {
