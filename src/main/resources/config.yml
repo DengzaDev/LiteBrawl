@@ -376,6 +376,44 @@ combat:
   # 箭矢落地后多少秒清除（拾取一律禁止）
   arrow-ground-seconds: 3
 
+# ---------------- 一局闭环 ----------------
+# 连杀阶梯 / 自动再进场 / 战斗结算 / 观战。
+# 四项都只对 maps.yml 里登记过的世界生效：大厅如果不在任何地图世界里，
+# 这些功能都不会触发（与 D3 的世界级副作用口径一致）。
+# 连杀阶梯的文案、阈值、Title、音效在 messages.yml 的 killstreak / multikill 段。
+
+killstreak:
+  # 总开关。关闭后退回旧行为：每 messages.yml 里 streak.every 杀广播一次
+  enabled: true
+  # 多杀窗口（秒）：窗口内连续击杀 2/3/4 人出双杀 / 三杀 / 四杀
+  multikill-window-seconds: 5
+
+# 死亡后自动再进场（S4）。默认关闭：
+# 它会跳过大厅，削弱商店 / 外观的曝光，属于玩法取舍，由服主决定
+respawn:
+  auto:
+    enabled: false
+    # 死亡后多少秒自动进战场（随机出生点 + 现有入场保护）；0 = 下一 tick
+    delay-seconds: 3
+
+# 死亡结算（M2）。纯内存统计、不落库，死亡即清空、退出也清空
+# 统计口径见 docs/core-loop.md（假人不计、环境伤害不计、护甲吸收算在伤害里）
+settlement:
+  enabled: true
+  # CHAT = 聊天消息（默认，可读性最好）；GUI = 聊天 + 一个箱子面板；OFF = 只统计不显示
+  mode: CHAT
+
+# 死亡观战（M1）。默认关闭。
+# 开启后死亡不再直接回大厅，而是切成 spectator 锁击杀者视角（或自由飞行），
+# 用 /spawn 返回大厅，或到秒数自动退出。
+# 与 respawn.auto 互斥：respawn.auto 开着时不进观战（自动再进场优先）
+spectate:
+  enabled: false
+  # 观战多少秒后自动退出回大厅（5-600）
+  seconds: 30
+  # true = 默认锁击杀者视角；false = 自由飞行
+  follow-killer: true
+
 # ---------------- 组队 ----------------
 team:
   max-size: 8

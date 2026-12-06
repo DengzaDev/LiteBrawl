@@ -63,7 +63,11 @@ public final class CombatListener implements Listener {
             event.setCancelled(true);
             return;
         }
-        plugin.combat().recordDamage(victim, attacker, event.getFinalDamage());
+        double dealt = event.getFinalDamage();
+        plugin.combat().recordDamage(victim, attacker, dealt);
+        // 本局结算：只在这条「玩家打玩家」的路径上累计，所以假人、环境伤害天然不计入
+        plugin.settlement().recordDealt(attacker, dealt);
+        plugin.settlement().recordTaken(victim, dealt);
         plugin.combatTag().tag(victim);
         plugin.combatTag().tag(attacker);
     }

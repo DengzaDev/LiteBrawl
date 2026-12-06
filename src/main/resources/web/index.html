@@ -398,6 +398,18 @@ const SECTIONS = [
     { path: 'rules.fall-damage', label: '摔落伤害', type: 'bool' },
     { path: 'rules.confiscate-glass-bottles', label: '没收玻璃瓶', type: 'bool' },
   ]},
+  { id: 'core-loop', title: '一局闭环', desc: '连杀阶梯 / 自动再进场 / 死亡结算 / 观战。四项只对 maps.yml 登记的地图世界生效。',
+ fields: [
+    { path: 'killstreak.enabled', label: '连杀阶梯（关闭退回旧版每 N 杀广播）', type: 'bool' },
+    { path: 'killstreak.multikill-window-seconds', label: '多杀窗口（秒）', type: 'number' },
+    { path: 'respawn.auto.enabled', label: '死亡后自动再进场', type: 'bool' },
+    { path: 'respawn.auto.delay-seconds', label: '自动再进场延迟（秒）', type: 'number' },
+    { path: 'settlement.enabled', label: '死亡结算', type: 'bool' },
+    { path: 'settlement.mode', label: '结算呈现', type: 'select', options: ['CHAT', 'GUI', 'OFF'] },
+    { path: 'spectate.enabled', label: '死亡后观战', type: 'bool' },
+    { path: 'spectate.seconds', label: '观战时长（秒）', type: 'number' },
+    { path: 'spectate.follow-killer', label: '默认锁击杀者视角', type: 'bool' },
+  ]},
   { id: 'bots', title: '假人', desc: '陪练假人。', fields: [
     { path: 'bots.enabled', label: '启用假人', type: 'bool' },
     { path: 'bots.auto', label: '按人数自动开关', type: 'bool' },

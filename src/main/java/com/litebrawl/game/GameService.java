@@ -42,6 +42,9 @@ public final class GameService {
     public void prepareLobby(Player player) {
         playing.remove(player.getUniqueId());
         plugin.quivers().clear(player.getUniqueId());
+        // 回大厅 = 任何进行中的观战/待观战/待自动再进场都作废。
+        // 统一在这里收口，/spawn、返回大厅物品、切图、进服全走同一条路径（D6 的教训）。
+        plugin.spectate().exitState(player.getUniqueId());
 
         if (player.getGameMode() == GameMode.SPECTATOR) {
             player.setGameMode(GameMode.SURVIVAL);
@@ -95,6 +98,15 @@ public final class GameService {
         markPlaying(player);
         plugin.combat().clear(player.getUniqueId());
         plugin.quivers().clear(player.getUniqueId());
+        // 手动「开始」是自动再进场与观战的终止条件：这两条状态必须先作废，
+        // 否则延迟任务会在玩家已经进场后再传送一次。
+        plugin.autoRespawn().cancel(player.getUniqueId());
+        plugin.spectate().exitState(player.getUniqueId());
+        // 观战者用 /start 直接进场时，必须先把模式改回生存，否则会以「隐形幽灵」进场
+        if (player.getGameMode() == GameMode.SPECTATOR) {
+            player.setGameMode(GameMode.SURVIVAL);
+        }
+        plugin.settlement().begin(player);
         player.closeInventory();
         player.setFireTicks(0);
         player.setFallDistance(0.0F);
@@ -217,6 +229,9 @@ public final class GameService {
             killerProfile.addExperience(killExp);
             plugin.profiles().saveAsync(killerProfile);
             plugin.antiFarm().record(killer, victim);
+            // 本局结算：击杀数与收入都记击杀者这一侧
+            plugin.settlement().recordKill(killer);
+            plugin.settlement().recordCoins(killer, killCoins);
 
             if (plugin.settings().killGoldenApples() > 0) {
                 giveOrDrop(killer, new ItemStack(Material.GOLDEN_APPLE, plugin.settings().killGoldenApples()));
@@ -239,6 +254,7 @@ public final class GameService {
                         plugin.boost().applyCoins(killer, stolenBounty) * farmFactor);
                 killerProfile.addCoins(paidBounty);
                 plugin.profiles().saveAsync(killerProfile);
+                plugin.settlement().recordCoins(killer, paidBounty);
                 broadcast(plugin.settings().bountyAnnounceClaim(),
                         "killer", killer.getName(),
                         "victim", victim.getName(),
@@ -259,7 +275,11 @@ public final class GameService {
 
             int streak = plugin.bounty().streak(killer.getUniqueId());
             plugin.boost().onKillStreak(killer, streak);
-            if (plugin.messages().streakEnabled()
+            // 连杀阶梯（S1）：自己的计数器，和赏金的连杀解耦，所以关了赏金也有阶梯播报。
+            // `killstreak.enabled` 关闭时退回旧行为（每 streak.every 杀一句全服广播）。
+            if (plugin.settings().killstreakEnabled()) {
+                plugin.killstreak().onKill(killer);
+            } else if (plugin.messages().streakEnabled()
                     && streak > 1
                     && streak % plugin.messages().streakEvery() == 0) {
                 broadcast(plugin.messages().streakMessage(),
@@ -285,6 +305,7 @@ public final class GameService {
             profile.addCoins(assistCoins);
             profile.addExperience(assistExp);
             plugin.profiles().saveAsync(profile);
+            plugin.settlement().recordCoins(assistant, assistCoins);
 
             Msg.info(assistant, plugin.settings().prefix(),
                     "<gray>助杀</gray> <green>+%coins% 硬币</green> <dark_gray>·</dark_gray> <aqua>+%exp% 经验</aqua>",
@@ -292,18 +313,49 @@ public final class GameService {
                     "exp", String.valueOf(assistExp));
             announceLevelUp(assistant, before, plugin.profiles().levelOf(profile.getExperience()));
         }
+
+        // ---------------- 一局闭环（S1 / S4 / M1 / M2） ----------------
+        // 统计无论如何都要收尾：死亡发生在非地图世界（例如大厅 /kill）时也要把这条记录摘掉，
+        // 但只有地图世界里才产生播报与传送副作用（D3 的口径）。
+        RoundStats round = plugin.settlement().finish(victim);
+        plugin.killstreak().onDeath(victim.getUniqueId());
+        if (!plugin.maps().isMapWorld(victim.getWorld())) {
+            return;
+        }
+        // 死后不再算「战斗中」：否则观战者 / 自动再进场的玩家会被 15 秒标记挡住 /spawn 与返回大厅
+        plugin.combatTag().clear(victim.getUniqueId());
+        plugin.settlement().report(victim, killer, round);
+        if (plugin.spectate().offer(victim, killer)) {
+            return; // 重生后会进观战，不再排自动再进场
+        }
+        if (plugin.autoRespawn().schedule(victim)) {
+            Msg.info(victim, plugin.settings().prefix(), plugin.messages().respawnAutoScheduled(),
+                    "seconds", String.valueOf(plugin.settings().respawnAutoDelaySeconds()));
+        }
     }
 
-    /** 重生：回到地图出生点，然后回大厅状态。 */
+    /** 重生：观战优先，否则回到地图出生点并整理成大厅状态。 */
     public void onRespawn(Player player) {
         // 重生点已由 PlayerRespawnEvent 设定，这里只补一次落地后的状态整理。
-        Bukkit.getScheduler().runTask(plugin, () -> prepareLobby(player));
+        Bukkit.getScheduler().runTask(plugin, () -> {
+            // 观战必须在重生之后下一 tick 才能切模式（死亡界面里改会被服务端覆盖）
+            if (plugin.spectate().activate(player)) {
+                return;
+            }
+            prepareLobby(player);
+        });
     }
 
     public void quit(Player player) {
-        playing.remove(player.getUniqueId());
-        plugin.quivers().clear(player.getUniqueId());
-        plugin.combat().clear(player.getUniqueId());
+        UUID id = player.getUniqueId();
+        playing.remove(id);
+        plugin.quivers().clear(id);
+        plugin.combat().clear(id);
+        // 按玩家维度的新状态同样要清（D6）：延迟任务、观战、连杀阶梯、本局统计
+        plugin.autoRespawn().cancel(id);
+        plugin.spectate().cancel(id);
+        plugin.killstreak().clear(id);
+        plugin.settlement().clear(id);
     }
 
     private void broadcast(String mini, String... placeholders) {

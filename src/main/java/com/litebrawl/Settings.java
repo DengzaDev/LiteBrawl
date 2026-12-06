@@ -117,6 +117,17 @@ public final class Settings {
     private String rotationSwitched =
             "<green>地图已切换：</green><white>%map%</white> <dark_gray>(%world%)</dark_gray>";
 
+    /** 一局闭环：连杀阶梯 / 自动再进场 / 战斗结算 / 观战。 */
+    private boolean killstreakEnabled = true;
+    private int killstreakMultikillWindowSeconds = 5;
+    private boolean respawnAutoEnabled = false;
+    private int respawnAutoDelaySeconds = 3;
+    private boolean settlementEnabled = true;
+    private String settlementMode = "CHAT";
+    private boolean spectateEnabled = false;
+    private int spectateSeconds = 30;
+    private boolean spectateFollowKiller = true;
+
     private Material teamItemMaterial = Material.COMPASS;
     private int teamItemSlot = 7;
     private String teamItemName = "<aqua><bold>组队</bold></aqua>";
@@ -348,6 +359,25 @@ public final class Settings {
         rotationAnnounceSeconds = Math.max(0, Math.min(300, c.getInt("rotation.announce-seconds", 30)));
         rotationAnnounce = c.getString("rotation.announce", rotationAnnounce);
         rotationSwitched = c.getString("rotation.switched", rotationSwitched);
+
+        // 一局闭环。四项都只在地图世界里生效（判定在各自的 Service 里用 MapService.isMapWorld）。
+        killstreakEnabled = c.getBoolean("killstreak.enabled", true);
+        killstreakMultikillWindowSeconds = clamp(c.getInt("killstreak.multikill-window-seconds", 5), 1, 30);
+        // 默认关闭：开着会把「死亡 → 回大厅 → 点开始」换成「死亡 → N 秒后自动进场」，
+        // 跳过大厅会削弱商店/外观的曝光，属于由服主决定的玩法取舍。
+        respawnAutoEnabled = c.getBoolean("respawn.auto.enabled", false);
+        respawnAutoDelaySeconds = clamp(c.getInt("respawn.auto.delay-seconds", 3), 0, 60);
+        settlementEnabled = c.getBoolean("settlement.enabled", true);
+        settlementMode = c.getString("settlement.mode", "CHAT").trim().toUpperCase(Locale.ROOT);
+        if (!settlementMode.equals("CHAT") && !settlementMode.equals("GUI") && !settlementMode.equals("OFF")) {
+            plugin.getLogger().warning("settlement.mode 只能是 CHAT / GUI / OFF，当前值 " + settlementMode
+                    + " 已按 CHAT 处理。");
+            settlementMode = "CHAT";
+        }
+        // 默认关闭：观战会替代「死亡即回大厅」，和 respawn.auto 是互斥的两套节奏。
+        spectateEnabled = c.getBoolean("spectate.enabled", false);
+        spectateSeconds = clamp(c.getInt("spectate.seconds", 30), 5, 600);
+        spectateFollowKiller = c.getBoolean("spectate.follow-killer", true);
 
         teamItemMaterial = material(c, "team.item.material", Material.COMPASS);
         teamItemSlot = clamp(c.getInt("team.item.slot", 7), 0, 35);
@@ -1398,5 +1428,48 @@ public final class Settings {
 
     public String proxyServerName() {
         return proxyServerName;
+    }
+
+    // ---------------- 一局闭环 ----------------
+
+    public boolean killstreakEnabled() {
+        return killstreakEnabled;
+    }
+
+    public int killstreakMultikillWindowSeconds() {
+        return killstreakMultikillWindowSeconds;
+    }
+
+    public long killstreakMultikillWindowMillis() {
+        return killstreakMultikillWindowSeconds * 1000L;
+    }
+
+    public boolean respawnAutoEnabled() {
+        return respawnAutoEnabled;
+    }
+
+    public int respawnAutoDelaySeconds() {
+        return respawnAutoDelaySeconds;
+    }
+
+    public boolean settlementEnabled() {
+        return settlementEnabled;
+    }
+
+    /** CHAT / GUI / OFF，已在 reload 时归一化。 */
+    public String settlementMode() {
+        return settlementMode;
+    }
+
+    public boolean spectateEnabled() {
+        return spectateEnabled;
+    }
+
+    public int spectateSeconds() {
+        return spectateSeconds;
+    }
+
+    public boolean spectateFollowKiller() {
+        return spectateFollowKiller;
     }
 }

@@ -24,6 +24,8 @@ public final class LobbyService {
     }
 
     public void send(Player player) {
+        // 主动回大厅 = 放弃这次自动再进场；晚到的延迟任务不能再把玩家拉回战场
+        plugin.autoRespawn().cancel(player.getUniqueId());
         String server = plugin.settings().lobbyServer();
         if (server == null || server.isBlank()) {
             plugin.game().prepareLobby(player);

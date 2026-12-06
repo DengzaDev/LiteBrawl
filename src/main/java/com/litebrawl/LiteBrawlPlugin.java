@@ -22,10 +22,14 @@ import com.litebrawl.game.GameService;
 import com.litebrawl.game.KitService;
 import com.litebrawl.game.LethalBlockService;
 import com.litebrawl.game.ArrowService;
+import com.litebrawl.game.AutoRespawnService;
+import com.litebrawl.game.KillstreakService;
 import com.litebrawl.game.LobbyService;
 import com.litebrawl.game.MobCleanupService;
 import com.litebrawl.game.ProtectionService;
 import com.litebrawl.game.QuiverService;
+import com.litebrawl.game.SettlementService;
+import com.litebrawl.game.SpectateService;
 import com.litebrawl.listener.ChatListener;
 import com.litebrawl.listener.CombatListener;
 import com.litebrawl.listener.PlayerListener;
@@ -99,6 +103,11 @@ public final class LiteBrawlPlugin extends JavaPlugin {
     private BackupService backups;
     private BoardPanelGui boardPanel;
     private ScoreboardService sidebar;
+    /** 一局闭环：连杀阶梯 / 自动再进场 / 战斗结算 / 观战。 */
+    private KillstreakService killstreak;
+    private AutoRespawnService autoRespawn;
+    private SettlementService settlement;
+    private SpectateService spectate;
 
     @Override
     public void onEnable() {
@@ -122,6 +131,11 @@ public final class LiteBrawlPlugin extends JavaPlugin {
         this.kits = new KitService(this);
         this.quivers = new QuiverService(this);
         this.combat = new CombatService(this);
+        // 一局闭环的四个服务先于 GameService 建好：GameService 的死亡/重生回调会用到它们
+        this.killstreak = new KillstreakService(this);
+        this.autoRespawn = new AutoRespawnService(this);
+        this.settlement = new SettlementService(this);
+        this.spectate = new SpectateService(this);
         this.game = new GameService(this);
         this.buildMode = new com.litebrawl.game.BuildModeService(this);
         this.lethalBlocks = new LethalBlockService(this);
@@ -303,6 +317,19 @@ public final class LiteBrawlPlugin extends JavaPlugin {
 
     @Override
     public void onDisable() {
+        // 延迟任务与观战状态先清：插件卸载后调度器就没了，留下的定时任务会变成「幽灵传送」
+        if (autoRespawn != null) {
+            autoRespawn.cancelAll();
+        }
+        if (spectate != null) {
+            spectate.cancelAll();
+        }
+        if (settlement != null) {
+            settlement.clearAll();
+        }
+        if (killstreak != null) {
+            killstreak.clearAll();
+        }
         if (backups != null) {
             backups.stop();
         }
@@ -411,6 +438,10 @@ public final class LiteBrawlPlugin extends JavaPlugin {
      */
     public void afterMapSwitch() {
         applyWorldRules();
+        // 切图会把人全部送回大厅：所有按玩家维度的一局状态在这里一并作废
+        autoRespawn.cancelAll();
+        spectate.cancelAll();
+        settlement.clearAll();
         for (org.bukkit.entity.Player player : getServer().getOnlinePlayers()) {
             game.prepareLobby(player);
         }
@@ -465,6 +496,8 @@ public final class LiteBrawlPlugin extends JavaPlugin {
         manager.registerEvents(bottles, this);
         manager.registerEvents(settingsGui, this);
         manager.registerEvents(personalGui, this);
+        // 结算面板（settlement.mode = GUI 时才有界面，点击一律取消）
+        manager.registerEvents(settlement.gui(), this);
     }
 
     private void registerCommands() {
@@ -530,6 +563,22 @@ public final class LiteBrawlPlugin extends JavaPlugin {
 
     public ScoreboardService sidebar() {
         return sidebar;
+    }
+
+    public KillstreakService killstreak() {
+        return killstreak;
+    }
+
+    public AutoRespawnService autoRespawn() {
+        return autoRespawn;
+    }
+
+    public SettlementService settlement() {
+        return settlement;
+    }
+
+    public SpectateService spectate() {
+        return spectate;
     }
 
     public BountyService bounty() {

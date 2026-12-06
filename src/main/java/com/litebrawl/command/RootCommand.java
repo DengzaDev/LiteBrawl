@@ -568,6 +568,8 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
                     "seconds", String.valueOf(plugin.combatTag().remainingSeconds(player)));
             return;
         }
+        // 主动回大厅 = 放弃自动再进场（观战状态由 prepareLobby 统一收口）
+        plugin.autoRespawn().cancel(player.getUniqueId());
         plugin.game().prepareLobby(player);
         msg(sender, "<green>已返回出生点。</green>");
     }

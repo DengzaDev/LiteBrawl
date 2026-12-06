@@ -6,6 +6,12 @@
 #    击杀：%killer% %victim% %distance% %weapon%
 #    死亡：%victim%
 #    连杀：%player% %streak%
+#    多杀：%player% %streak% %tier% %chain%
+#    结算：%dealt% %taken% %kills% %hits% %combo% %survived% %earned% %spent% %killer%
+#    观战：%killer%
+#
+#  升级后新增的键会在启动时自动补上默认值（不覆盖你已有的值），
+#  所以老服务器不用手动加，想在文件里看到它们就删掉 messages.yml 让它重建。
 # ============================================================
 
 kill:
@@ -14,11 +20,60 @@ kill:
 death:
   default: "<gray>%victim% 阵亡了</gray>"
 
-# 连杀播报：每 streak.every 次击杀广播一次
+# 旧版连杀播报：killstreak.enabled = false 时才会用到（每 every 次击杀广播一次）
 streak:
   enabled: true
   every: 5
   message: "<gold>%player%</gold> <gray>已经连杀</gray> <red>%streak%</red> <gray>人！</gray>"
+
+# ---------------- 连杀阶梯（S1） ----------------
+# tiers 里加一级就多一个播报点，不用改代码；删掉某一级就不再播报那一杀。
+killstreak:
+  # 全服广播从多少杀开始；低于它只发给击杀者本人（0 = 全部全服广播）
+  broadcast-from: 5
+  # 从多少杀开始给击杀者发 Title（0 = 关闭 Title）
+  title-from: 10
+  # 音效 key（原版音效名），留空 = 不播放
+  sound: "entity.player.levelup"
+  title: "<red><bold>%streak% 连杀</bold></red>"
+  subtitle: "<gray>%player%</gray>"
+  tiers:
+    1: "<gold>%player%</gold> <white>拿下首杀</white>"
+    3: "<gold>%player%</gold> <gray>开始连杀</gray> <red>%streak%</red>"
+    5: "<gold>%player%</gold> <gray>已经连杀</gray> <red>%streak%</red> <gray>人！</gray>"
+    10: "<gold>%player%</gold> <gray>势不可挡</gray> <red>%streak%</red> <gray>连杀</gray>"
+    15: "<gold>%player%</gold> <gray>杀戮机器</gray> <red>%streak%</red> <gray>连杀</gray>"
+    20: "<gold>%player%</gold> <gradient:#f6d365:#fda085><bold>战神</bold></gradient> <red>%streak%</red> <gray>连杀</gray>"
+
+# ---------------- 多杀（窗口 5 秒，见 config.yml 的 killstreak.multikill-window-seconds） ----------------
+multikill:
+  # 从第几连开始全服广播；低于它只发给本人（默认 3：双杀只给自己看，避免混战刷屏）
+  broadcast-from: 3
+  sound: "entity.player.attack.crit"
+  message: "<gold>%player%</gold> <gray>完成</gray> <red>%tier%</red> <dark_gray>·</dark_gray> <white>%streak% 连杀</white>"
+  tiers:
+    2: "双杀"
+    3: "三杀"
+    4: "四杀"
+
+# ---------------- 死亡结算（M2） ----------------
+# 统计口径（假人不计、环境伤害不计、护甲吸收含在内）见 docs/core-loop.md，
+# 这里只管版式；一行一条，可以增删。
+settlement:
+  title: "<dark_gray>—— 本局结算 ——</dark_gray>"
+  lines:
+    - "<gray>造成伤害 <white>%dealt%</white> <dark_gray>·</dark_gray> <gray>受到伤害 <white>%taken%</white> <dark_gray>·</dark_gray> <gray>击杀 <white>%kills%</white>"
+    - "<gray>命中 <white>%hits%</white> <dark_gray>·</dark_gray> <gray>最长连击 <white>%combo%</white> <dark_gray>·</dark_gray> <gray>存活 <white>%survived%</white>"
+    - "<gray>本局硬币 <green>+%earned%</green> <red>-%spent%</red> <dark_gray>·</dark_gray> <gray>击败你的是 <white>%killer%</white>"
+
+# ---------------- 自动再进场 / 观战（S4 / M1） ----------------
+respawn:
+  auto-scheduled: "<gray>%seconds% 秒后自动再进场</gray> <dark_gray>·</dark_gray> <gray>输入 </gray><white>/spawn</white><gray> 回大厅可取消</gray>"
+
+spectate:
+  entered-follow: "<gray>正在观战 <white>%killer%</white> <dark_gray>·</dark_gray> <gray>输入 </gray><white>/spawn</white><gray> 返回大厅</gray>"
+  entered-free: "<gray>自由观战进行中</gray> <dark_gray>·</dark_gray> <gray>输入 </gray><white>/spawn</white><gray> 返回大厅</gray>"
+  timeout: "<gray>观战时间结束，已回到大厅。</gray>"
 
 # 武器名（击杀播报里的 %weapon%）
 weapon:

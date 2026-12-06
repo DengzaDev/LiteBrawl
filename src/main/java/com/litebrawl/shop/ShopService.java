@@ -336,6 +336,8 @@ public final class ShopService {
             player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 0.6F, 1.0F);
             return false;
         }
+        // 本局结算：只在本局统计里记「花掉的硬币」；买了再退款的路径（箭袋到顶）下面会加回去
+        plugin.settlement().recordCoins(player, -item.price());
 
         if (item.special() == ShopItem.Special.COSMETIC) {
             var cosmetic = plugin.cosmetics().get(item.cosmeticId());
@@ -350,6 +352,7 @@ public final class ShopService {
             if (newMax < 0) {
                 // 理论上预检已经挡住；真发生了就退款，绝不吞硬币
                 profile.addCoins(item.price());
+                plugin.settlement().recordCoins(player, item.price());
                 plugin.profiles().saveAsync(profile);
                 Msg.info(player, plugin.settings().prefix(), "<red>箭袋已经到上限了，硬币已退回。</red>");
                 return false;

@@ -42,6 +42,7 @@ public final class PlayerListener implements Listener {
     @EventHandler
     public void onQuit(PlayerQuitEvent event) {
         Player player = event.getPlayer();
+        // game.quit 里现在一并清延迟传送、观战、连杀阶梯与本局统计（D6 的清单在这条路径上）
         plugin.game().quit(player);
         plugin.teams().quit(player);
         plugin.sidebar().remove(player);
@@ -55,6 +56,17 @@ public final class PlayerListener implements Listener {
     }
 
     /** 即死方块改由 LethalBlockService 轮询判定（站桩不移动时事件不会触发）。 */
+
+    /**
+     * 被踢：quit 事件随后也会到，但踢人可能发生在延迟传送的最后一 tick，
+     * 这里提前取消一次，保证不会先被传送再被踢下线（幂等，重复调用无副作用）。
+     */
+    @EventHandler
+    public void onKick(org.bukkit.event.player.PlayerKickEvent event) {
+        Player player = event.getPlayer();
+        plugin.autoRespawn().cancel(player.getUniqueId());
+        plugin.spectate().cancel(player.getUniqueId());
+    }
 
     @EventHandler(priority = EventPriority.LOW)
     public void onDeath(PlayerDeathEvent event) {

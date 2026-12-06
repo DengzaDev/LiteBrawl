@@ -264,6 +264,10 @@ public final class BotService implements Listener {
                 if (!plugin.game().isPlaying(player)) {
                     continue;
                 }
+                // 观战者不是战斗单位：既不能被锁定，也不该把假人引到观战点
+                if (player.getGameMode() == org.bukkit.GameMode.SPECTATOR) {
+                    continue;
+                }
                 // 玩家在个人设置里关掉假人后，不再被锁定
                 if (!plugin.playerSettings().bots(player)) {
                     continue;
@@ -391,6 +395,8 @@ public final class BotService implements Listener {
         profile.addCoins(coins);
         profile.addExperience(exp);
         plugin.profiles().saveAsync(profile);
+        // 结算口径：杀假人不计入击杀数 / 伤害 / 命中，但到手的硬币算本局收入（确实进了钱包）
+        plugin.settlement().recordCoins(killer, coins);
 
         Msg.info(killer, plugin.settings().prefix(),
                 "<gray>击杀</gray> %tier% <dark_gray>·</dark_gray> <green>+%coins% 硬币</green> <dark_gray>·</dark_gray> <aqua>+%exp% 经验</aqua>",
