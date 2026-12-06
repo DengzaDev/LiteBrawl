@@ -106,7 +106,8 @@ public final class DisplayService implements org.bukkit.event.Listener {
         }
         Profile profile = plugin.profiles().getIfLoaded(player.getUniqueId());
         int level = profile == null ? 1 : plugin.profiles().levelOf(profile.getExperience());
-        return Msg.mini(Msg.replace(plugin.settings().levelFormat(), "level", String.valueOf(level)));
+        return Msg.mini(Msg.replace(plugin.messages().text(player, "display.level.format"),
+                "level", String.valueOf(level)));
     }
 
     /** 头顶铭牌的后缀：[称号] + 血量条（Tab 也用这一份）。 */
@@ -115,7 +116,8 @@ public final class DisplayService implements org.bukkit.event.Listener {
         Cosmetic title = plugin.cosmetics().equipped(player, com.litebrawl.cosmetic.CosmeticType.TITLE);
         if (title != null && !title.payload().isBlank()) {
             component = component.append(Msg.mini(
-                    Msg.replace(plugin.settings().titleSuffix(), "title", title.payload())));
+                    Msg.replace(plugin.messages().text(player, "display.title.suffix"),
+                            "title", title.payload())));
         }
         return component.append(health(player));
     }
@@ -131,10 +133,10 @@ public final class DisplayService implements org.bukkit.event.Listener {
         full = Math.max(0, Math.min(total, full));
         String fullText = "❤".repeat(full);
         String emptyText = "♡".repeat(total - full);
-        String rendered = plugin.settings().healthFormat()
+        String rendered = plugin.messages().text(player, "display.health.format")
                 .replace("%full%", fullText)
                 .replace("%empty%", emptyText);
-        return Msg.mini(plugin.settings().healthSeparator() + rendered);
+        return Msg.mini(plugin.messages().text(player, "display.health.separator") + rendered);
     }
 
     /** 在指定记分板上维护某个玩家的队伍（前缀/后缀/颜色）。 */

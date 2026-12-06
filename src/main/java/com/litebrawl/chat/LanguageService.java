@@ -40,6 +40,22 @@ public final class LanguageService {
     /** 玩家语言在 Profile.settings 里的键名。 */
     public static final String SETTING_KEY = "lang";
 
+    /**
+     * 语言来源标记：{@code manual} = 玩家自己用 {@code /lb lang} 设过，{@code auto} = 按客户端语言自动选的。
+     *
+     * <p>为什么要分开存：只有这一个标记能让「手动设过的语言不被客户端语言覆盖」成为硬保证。
+     * 早期版本把手动选择和自动检测都写进 {@link #SETTING_KEY}，一旦玩家手动设的语言文件被删掉
+     * （或被改名），档案里的值解析不出来，下次进服就会用自动检测的结果冲掉——玩家以为自己设过，
+     * 实际被改了。现在 {@code manual} 一旦写上就只认玩家自己的选择。</p>
+     */
+    public static final String SETTING_MODE_KEY = "lang-mode";
+
+    /** {@link #SETTING_MODE_KEY} 的取值：玩家手动设过。 */
+    public static final String MODE_MANUAL = "manual";
+
+    /** {@link #SETTING_MODE_KEY} 的取值：按客户端语言自动选的（可被后续自动检测更新）。 */
+    public static final String MODE_AUTO = "auto";
+
     /** 随插件发布的内置语言；目录里缺了就补一份。 */
     private static final List<String> BUNDLED = List.of("zh_CN.yml", "en_US.yml");
 
@@ -68,7 +84,11 @@ public final class LanguageService {
     /** 本次会话里已经确定的玩家语言（避免每句话都查档案）。 */
     private final Map<UUID, String> session = new ConcurrentHashMap<>();
     /** 数据还没载入时玩家就切换了语言：等载入完成后补写进档案。 */
-    private final Map<UUID, String> pendingSave = new ConcurrentHashMap<>();
+    private final Map<UUID, Choice> pendingSave = new ConcurrentHashMap<>();
+
+    /** 一次待写入的语言选择：代码 + 是否玩家手动设过。 */
+    private record Choice(String code, boolean manual) {
+    }
 
     public LanguageService(LiteBrawlPlugin plugin) {
         this.plugin = plugin;
@@ -92,6 +112,10 @@ public final class LanguageService {
         map.put("display.title-suffix", "display.title.suffix");
         map.put("display.health.format", "display.health.format");
         map.put("display.health.separator", "display.health.separator");
+        map.put("level.format", "display.level.format");
+        map.put("rules.death-message", "msg.death.kill");
+        map.put("rules.death-message-unknown", "msg.death.default");
+        map.put("shop.title", "gui.shop.title");
         map.put("chat.format", "chat.format");
         map.put("boards.title", "board.holo.title");
         map.put("boards.line", "board.holo.line");
@@ -274,12 +298,17 @@ public final class LanguageService {
     }
 
     private LangFile readBuiltin() {
+        String text = readBuiltinText();
+        return text == null ? null : LangFile.parse("zh_CN", text);
+    }
+
+    /** 内置兜底语言的原始文本；读不到返回 null。 */
+    private String readBuiltinText() {
         try (InputStream in = plugin.getResource(BUILTIN_RESOURCE)) {
             if (in == null) {
                 return null;
             }
-            String text = new String(in.readAllBytes(), StandardCharsets.UTF_8);
-            return LangFile.parse("zh_CN", text);
+            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
         } catch (IOException | RuntimeException ex) {
             warn("读取内置兜底语言失败: " + ex.getMessage());
             return null;
@@ -302,14 +331,29 @@ public final class LanguageService {
         }
         String code = catalog.defaultCode();
         File target = new File(folder, code + ".yml");
+        // 语言文件可能压根不在（目录是空的、释放内置文件失败、被服主删了）：
+        // 这时从「内置内容」起一份新的，而不是拿 null 往下走——升级起不来是最糟的失败方式
         YamlConfiguration data = loadSafe(target);
+        if (data == null) {
+            data = new YamlConfiguration();
+            String builtinText = readBuiltinText();
+            if (builtinText != null) {
+                try {
+                    data.loadFromString(builtinText);
+                } catch (Exception ex) {
+                    warn("内置语言内容无法解析，迁移将只写入旧配置里的那几项: " + ex.getMessage());
+                }
+            }
+        }
         LangFile builtin = readBuiltin();
         int imported = 0;
 
-        imported += importInto(data, builtin, loadSafe(new File(plugin.getDataFolder(), "messages.yml")),
-                LEGACY_MESSAGE_KEYS, "messages.yml");
-        imported += importInto(data, builtin, loadSafe(new File(plugin.getDataFolder(), "config.yml")),
-                LEGACY_CONFIG_KEYS, "config.yml");
+        imported += new LegacyTextImporter(LEGACY_MESSAGE_KEYS, plugin.getLogger()::info)
+                .importInto(data, builtin, loadSafe(new File(plugin.getDataFolder(), "messages.yml")),
+                        "messages.yml");
+        imported += new LegacyTextImporter(LEGACY_CONFIG_KEYS, plugin.getLogger()::info)
+                .importInto(data, builtin, loadSafe(new File(plugin.getDataFolder(), "config.yml")),
+                        "config.yml");
 
         if (imported > 0) {
             try {
@@ -331,51 +375,6 @@ public final class LanguageService {
         } catch (IOException ex) {
             warn("无法写入迁移标记: " + ex.getMessage());
         }
-    }
-
-    private int importInto(YamlConfiguration target, LangFile builtin, YamlConfiguration legacy,
-                           Map<String, String> mapping, String sourceName) {
-        if (legacy == null) {
-            return 0;
-        }
-        int imported = 0;
-        for (Map.Entry<String, String> entry : mapping.entrySet()) {
-            Object value = legacy.get(entry.getKey());
-            if (value == null) {
-                continue;
-            }
-            Object current = target.get(entry.getValue());
-            if (current != null && current.equals(value)) {
-                continue;
-            }
-            // 与内置默认相同 = 服主没动过这一项，不需要搬（也让语言文件保持原样的注释）
-            if (builtin != null && sameAsBuiltin(builtin, entry.getValue(), value)) {
-                continue;
-            }
-            target.set(entry.getValue(), value);
-            imported++;
-            plugin.getLogger().info("  迁移 " + sourceName + " 的 " + entry.getKey()
-                    + " → lang/" + catalog.defaultCode() + ".yml 的 " + entry.getValue());
-        }
-        return imported;
-    }
-
-    /** 旧值是否与内置默认一致（字符串按单行、列表逐行比较）。 */
-    private static boolean sameAsBuiltin(LangFile builtin, String key, Object legacyValue) {
-        List<String> builtinLines = builtin.rawLines(key);
-        if (builtinLines.isEmpty()) {
-            return false;
-        }
-        List<String> legacyLines;
-        if (legacyValue instanceof List<?> list) {
-            legacyLines = new ArrayList<>(list.size());
-            for (Object line : list) {
-                legacyLines.add(String.valueOf(line));
-            }
-        } else {
-            legacyLines = List.of(String.valueOf(legacyValue));
-        }
-        return builtinLines.equals(legacyLines);
     }
 
     /**
@@ -456,7 +455,7 @@ public final class LanguageService {
         return catalog.defaultCode();
     }
 
-    /** 玩家语言：手动选择 > 档案里存的 > 按客户端 locale 自动选一次 > 服务器默认。 */
+    /** 玩家语言：手动选择 > 档案里存的（自动模式可随客户端语言更新）> 服务器默认。 */
     public String playerCode(Player player) {
         UUID id = player.getUniqueId();
         String cached = session.get(id);
@@ -467,24 +466,29 @@ public final class LanguageService {
         Profile profile = plugin.profiles().getIfLoaded(id);
         if (profile != null && profile.isHydrated()) {
             String saved = profile.setting(SETTING_KEY, null);
-            String resolved = catalog.resolveToken(saved);
-            if (resolved != null) {
-                session.put(id, resolved);
-                return resolved;
+            if (isManual(profile)) {
+                // 手动设过：只认玩家自己的选择，客户端语言怎么变都不覆盖
+                String resolved = catalog.resolveToken(saved);
+                String effective = resolved == null ? catalog.defaultCode() : resolved;
+                session.put(id, effective);
+                return effective;
             }
-            if (plugin.settings().languageAutoDetect()) {
-                String detected = detect(player);
+            String detected = plugin.settings().languageAutoDetect() ? detect(player) : catalog.defaultCode();
+            if (!detected.equals(saved)) {
                 profile.setSetting(SETTING_KEY, detected);
                 plugin.profiles().saveAsync(profile);
-                session.put(id, detected);
-                return detected;
             }
+            session.put(id, detected);
+            return detected;
         }
         return catalog.defaultCode();
     }
 
     /**
      * 切换玩家语言并持久化。
+     *
+     * <p>手动切换会打上 {@link #MODE_MANUAL} 标记：之后无论客户端语言怎么变、
+     * 无论重启多少次，玩家看到的都是他自己设的这门语言。</p>
      *
      * @param token 语言代码 / 文件名 / 别名
      * @return 规范代码；输入不合法返回 null（调用方负责给可用列表）
@@ -499,23 +503,30 @@ public final class LanguageService {
         Profile profile = plugin.profiles().getIfLoaded(id);
         if (profile != null && profile.isHydrated()) {
             profile.setSetting(SETTING_KEY, code);
+            profile.setSetting(SETTING_MODE_KEY, MODE_MANUAL);
             plugin.profiles().saveAsync(profile);
         } else {
             // 数据还在异步载入：先记住，载入完成后补写，避免这条选择被覆盖掉
-            pendingSave.put(id, code);
+            pendingSave.put(id, new Choice(code, true));
         }
         return code;
     }
 
+    /** 档案里是否标记为「玩家手动设过」。 */
+    public boolean isManual(Profile profile) {
+        return profile != null && MODE_MANUAL.equals(profile.setting(SETTING_MODE_KEY, null));
+    }
+
     private void flushPending(Player player) {
         UUID id = player.getUniqueId();
-        String pending = pendingSave.get(id);
+        Choice pending = pendingSave.get(id);
         if (pending == null) {
             return;
         }
         Profile profile = plugin.profiles().getIfLoaded(id);
         if (profile != null && profile.isHydrated()) {
-            profile.setSetting(SETTING_KEY, pending);
+            profile.setSetting(SETTING_KEY, pending.code());
+            profile.setSetting(SETTING_MODE_KEY, pending.manual() ? MODE_MANUAL : MODE_AUTO);
             plugin.profiles().saveAsync(profile);
             pendingSave.remove(id, pending);
         }
@@ -578,8 +589,9 @@ public final class LanguageService {
      * 进服时确定语言。
      *
      * <p>档案是异步读的，所以 5 tick 后再看；还没载入就每 tick 重试到 10 秒为止。
-     * 档案里已经有语言（手动选过 / 上次自动选过）就什么都不做——玩家换客户端语言
-     * 不会把他手动设的语言冲掉。</p>
+     * 档案里已经标记为「玩家手动设过」就什么都不做——玩家换客户端语言
+     * 不会把他手动设的语言冲掉。没手动设过的按客户端 locale 重新选一次，
+     * 这样玩家在客户端里换了语言，下次进服就跟着变（这正是「自动切换」）。</p>
      */
     public void onJoin(Player player) {
         scheduleEnsure(player, 5L, 10);
@@ -599,16 +611,24 @@ public final class LanguageService {
                 }
                 return;
             }
-            if (catalog.resolveToken(profile.setting(SETTING_KEY, null)) != null) {
+            if (isManual(profile)) {
+                // 手动设过：玩家的选择优先，客户端语言再变也不动
+                String resolved = catalog.resolveToken(profile.setting(SETTING_KEY, null));
+                session.put(player.getUniqueId(), resolved == null ? catalog.defaultCode() : resolved);
                 return;
             }
             if (!plugin.settings().languageAutoDetect()) {
+                session.put(player.getUniqueId(), catalog.defaultCode());
                 return;
             }
             String detected = detect(player);
+            String previous = profile.setting(SETTING_KEY, null);
+            session.put(player.getUniqueId(), detected);
+            if (detected.equals(previous)) {
+                return;
+            }
             profile.setSetting(SETTING_KEY, detected);
             plugin.profiles().saveAsync(profile);
-            session.put(player.getUniqueId(), detected);
             plugin.messages().sendRaw(player, "lang.notice.auto-detected",
                     "lang", catalog.file(detected) == null ? detected : catalog.file(detected).name());
         }, delayTicks);

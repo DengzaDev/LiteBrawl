@@ -7,6 +7,7 @@ import net.kyori.adventure.text.event.ClickEvent;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
+import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
@@ -141,14 +142,16 @@ public final class TeamService implements Listener {
 
     // ---------------- 操作 ----------------
 
-    /** @return null 表示成功，否则是失败原因 */
+    /**
+     * @return null 表示成功，否则是**已经按玩家语言渲染好的**失败原因（不带前缀）
+     */
     public String create(Player player) {
         if (byPlayer.containsKey(player.getUniqueId())) {
-            return "你已经在队伍里了";
+            return error(player, "team.error.already-in-team");
         }
         String name = player.getName();
         if (findByName(name) != null) {
-            name = name + "的队伍";
+            name = plugin.messages().text(player, "team.default-name", "player", name);
         }
         Team team = new Team(name, player.getUniqueId());
         byPlayer.put(player.getUniqueId(), team);
@@ -158,19 +161,19 @@ public final class TeamService implements Listener {
     public String invite(Player from, Player target) {
         Team team = byPlayer.get(from.getUniqueId());
         if (team == null) {
-            return "你还没有队伍";
+            return error(from, "team.error.no-team");
         }
         if (!team.leader.equals(from.getUniqueId())) {
-            return "只有队长可以邀请";
+            return error(from, "team.error.leader-only-invite");
         }
         if (team.size() >= plugin.settings().teamMaxSize()) {
-            return "队伍已满（上限 " + plugin.settings().teamMaxSize() + " 人）";
+            return error(from, "team.error.full", "max", String.valueOf(plugin.settings().teamMaxSize()));
         }
         if (team.members.contains(target.getUniqueId())) {
-            return "对方已经在你的队伍里了";
+            return error(from, "team.error.target-in-your-team");
         }
         if (byPlayer.containsKey(target.getUniqueId())) {
-            return "对方已经有队伍了";
+            return error(from, "team.error.target-has-team");
         }
 
         invites.put(target.getUniqueId(), new Invite(team.name, team.leader,
@@ -178,13 +181,13 @@ public final class TeamService implements Listener {
         // 顺带清掉过期邀请：没人接受的那些原来会一直留在 map 里（D15）
         pruneExpiredInvites();
 
-        Msg.info(from, plugin.settings().prefix(), "<gray>已邀请</gray> <white>%target%</white>",
-                "target", target.getName());
+        plugin.messages().send(from, "team.msg.invited", "target", target.getName());
 
-        Component message = Msg.mini(plugin.settings().prefix()
-                        + "<white>" + from.getName() + "</white> <gray>邀请你加入队伍</gray> <yellow>"
-                        + team.name + "</yellow> ")
-                .append(Msg.mini("<green><bold>[点击接受]</bold></green>")
+        // 邀请消息按**被邀请人**的语言渲染：他看到的是自己看得懂的那句
+        Component message = Msg.mini(plugin.messages().prefix(target)
+                        + plugin.messages().text(target, "team.msg.invite-received",
+                        "from", from.getName(), "team", team.name))
+                .append(Msg.mini(plugin.messages().text(target, "team.msg.invite-accept"))
                         .clickEvent(ClickEvent.runCommand("/team accept")));
         target.sendMessage(message);
         return null;
@@ -194,37 +197,37 @@ public final class TeamService implements Listener {
         pruneExpiredInvites();
         Invite invite = invites.get(player.getUniqueId());
         if (invite == null) {
-            return "没有待处理的邀请";
+            return error(player, "team.error.no-invite");
         }
         if (System.currentTimeMillis() > invite.expiresAt) {
             invites.remove(player.getUniqueId());
-            return "邀请已过期";
+            return error(player, "team.error.invite-expired");
         }
         Team team = findByName(invite.teamName);
         // 名字只是显示用：真正校验的是「队长还是当初邀请你的那个人」，
         // 否则同名队伍会让玩家加入陌生人的队（D4）
         if (team == null || !team.leader.equals(invite.leader)) {
             invites.remove(player.getUniqueId());
-            return "该邀请已失效";
+            return error(player, "team.error.invite-stale");
         }
         if (team.size() >= plugin.settings().teamMaxSize()) {
             invites.remove(player.getUniqueId());
-            return "队伍已满";
+            return error(player, "team.error.full", "max", String.valueOf(plugin.settings().teamMaxSize()));
         }
         if (byPlayer.containsKey(player.getUniqueId())) {
-            return "你已经在队伍里了";
+            return error(player, "team.error.already-in-team");
         }
         team.members.add(player.getUniqueId());
         byPlayer.put(player.getUniqueId(), team);
         invites.remove(player.getUniqueId());
-        broadcastTeam(team, "<green>%player% 加入了队伍</green>", "player", player.getName());
+        broadcastTeam(team, "team.broadcast.join", "player", player.getName());
         return null;
     }
 
     public String leave(Player player) {
         Team team = byPlayer.get(player.getUniqueId());
         if (team == null) {
-            return "你不在队伍里";
+            return error(player, "team.error.not-in-team");
         }
         team.members.remove(player.getUniqueId());
         byPlayer.remove(player.getUniqueId());
@@ -239,10 +242,9 @@ public final class TeamService implements Listener {
             for (UUID member : promoted.members) {
                 byPlayer.put(member, promoted);
             }
-            broadcastTeam(promoted, "<gray>队长已转交给</gray> <white>%player%</white>",
-                    "player", nameOf(nextLeader));
+            broadcastTeam(promoted, "team.broadcast.leader-changed", "player", nameOf(nextLeader));
         } else {
-            broadcastTeam(team, "<gray>%player% 离开了队伍</gray>", "player", player.getName());
+            broadcastTeam(team, "team.broadcast.leave", "player", player.getName());
         }
         return null;
     }
@@ -284,15 +286,18 @@ public final class TeamService implements Listener {
     public void openGui(Player player) {
         TeamHolder holder = new TeamHolder();
         Inventory inventory = Bukkit.createInventory(holder, GUI_SIZE,
-                Msg.mini(plugin.settings().teamGuiTitle()));
+                Msg.mini(plugin.messages().text(player, "gui.team.title")));
         holder.inventory = inventory;
 
         Team team = teamOf(player.getUniqueId());
-        inventory.setItem(SLOT_INFO, infoItem(team));
-        inventory.setItem(SLOT_LEAVE, simple(Material.BARRIER, "<red>离开队伍</red>"));
+        inventory.setItem(SLOT_INFO, infoItem(team, player));
+        inventory.setItem(SLOT_LEAVE, simple(Material.BARRIER,
+                plugin.messages().text(player, "gui.team.item.leave")));
         if (team != null && team.leader.equals(player.getUniqueId())) {
-            inventory.setItem(SLOT_KICK, simple(Material.IRON_DOOR, "<yellow>踢出队员</yellow>"));
-            inventory.setItem(SLOT_DISBAND, simple(Material.TNT, "<dark_red>解散队伍</dark_red>"));
+            inventory.setItem(SLOT_KICK, simple(Material.IRON_DOOR,
+                    plugin.messages().text(player, "gui.team.item.kick")));
+            inventory.setItem(SLOT_DISBAND, simple(Material.TNT,
+                    plugin.messages().text(player, "gui.team.item.disband")));
         }
 
         int slot = HEAD_START;
@@ -306,7 +311,7 @@ public final class TeamService implements Listener {
             if (team != null && team.members.contains(online.getUniqueId())) {
                 continue;
             }
-            inventory.setItem(slot++, head(online));
+            inventory.setItem(slot++, head(online, player));
             holder.candidates.add(online.getUniqueId());
         }
         player.openInventory(inventory);
@@ -321,7 +326,7 @@ public final class TeamService implements Listener {
         TeamHolder holder = new TeamHolder();
         holder.memberMode = true;
         Inventory inventory = Bukkit.createInventory(holder, GUI_SIZE,
-                Msg.mini("<dark_gray>踢出队员"));
+                Msg.mini(plugin.messages().text(player, "gui.team.member-title")));
         holder.inventory = inventory;
 
         int slot = 9;
@@ -333,7 +338,7 @@ public final class TeamService implements Listener {
             if (online == null) {
                 continue;
             }
-            inventory.setItem(slot++, head(online));
+            inventory.setItem(slot++, head(online, player));
             holder.members.add(member);
         }
         player.openInventory(inventory);
@@ -343,21 +348,20 @@ public final class TeamService implements Listener {
     public String kick(Player leader, UUID target) {
         Team team = teamOf(leader.getUniqueId());
         if (team == null) {
-            return "你还没有队伍";
+            return error(leader, "team.error.no-team");
         }
         if (!team.leader.equals(leader.getUniqueId())) {
-            return "只有队长可以踢人";
+            return error(leader, "team.error.leader-only-kick");
         }
         if (!team.members.contains(target)) {
-            return "对方不在队伍里";
+            return error(leader, "team.error.target-not-in-team");
         }
         team.members.remove(target);
         byPlayer.remove(target);
         Player online = Bukkit.getPlayer(target);
         if (online != null) {
-            Msg.info(online, plugin.settings().prefix(), "<red>你被移出了队伍。</red>");
-            broadcastTeam(team, "<gray>%player% 被移出队伍</gray>",
-                    "player", online.getName());
+            plugin.messages().send(online, "team.msg.kicked-you");
+            broadcastTeam(team, "team.broadcast.kick", "player", online.getName());
         }
         return null;
     }
@@ -366,36 +370,43 @@ public final class TeamService implements Listener {
     public String disband(Player leader) {
         Team team = teamOf(leader.getUniqueId());
         if (team == null) {
-            return "你还没有队伍";
+            return error(leader, "team.error.no-team");
         }
         if (!team.leader.equals(leader.getUniqueId())) {
-            return "只有队长可以解散";
+            return error(leader, "team.error.leader-only-disband");
         }
         for (UUID member : new ArrayList<>(team.members)) {
             byPlayer.remove(member);
             Player online = Bukkit.getPlayer(member);
             if (online != null) {
-                Msg.info(online, plugin.settings().prefix(), "<gray>队伍已解散。</gray>");
+                plugin.messages().send(online, "team.msg.disbanded-you");
             }
         }
         return null;
     }
 
-    private ItemStack infoItem(Team team) {
+    /** 失败原因：按玩家自己的语言渲染（不含前缀）。 */
+    private String error(Player player, String key, String... placeholders) {
+        return plugin.messages().text(player, key, placeholders);
+    }
+
+    private ItemStack infoItem(Team team, Player viewer) {
         if (team == null) {
-            return simple(Material.CHEST, "<green>点击创建队伍</green>");
+            return simple(Material.CHEST, plugin.messages().text(viewer, "gui.team.info.create"));
         }
         ItemStack stack = new ItemStack(Material.PAPER);
         ItemMeta meta = stack.getItemMeta();
         if (meta != null) {
-            meta.displayName(Msg.mini("<gold>队伍 " + team.name + "</gold>"));
+            meta.displayName(Msg.mini(plugin.messages().text(viewer, "gui.team.info.name", "name", team.name)));
             List<Component> lore = new ArrayList<>();
-            lore.add(Msg.mini("<gray>人数：<white>" + team.size() + "/"
-                    + plugin.settings().teamMaxSize() + "</white></gray>"));
-            lore.add(Msg.mini("<gray>成员：</gray>"));
+            lore.add(Msg.mini(plugin.messages().text(viewer, "gui.team.info.size",
+                    "size", String.valueOf(team.size()),
+                    "max", String.valueOf(plugin.settings().teamMaxSize()))));
+            lore.add(Msg.mini(plugin.messages().text(viewer, "gui.team.info.members")));
             for (UUID member : team.members()) {
                 lore.add(Msg.mini("<dark_gray> · </dark_gray><white>" + nameOf(member) + "</white>"
-                        + (member.equals(team.leader) ? "<gold> (队长)</gold>" : "")));
+                        + (member.equals(team.leader)
+                        ? plugin.messages().text(viewer, "gui.team.info.leader-mark") : "")));
             }
             meta.lore(lore);
             stack.setItemMeta(meta);
@@ -403,11 +414,11 @@ public final class TeamService implements Listener {
         return stack;
     }
 
-    private ItemStack head(Player target) {
+    private ItemStack head(Player target, Player viewer) {
         ItemStack stack = com.litebrawl.util.Heads.of(target);
         if (stack.getItemMeta() instanceof SkullMeta skull) {
             skull.displayName(Msg.mini("<white>" + target.getName() + "</white>"));
-            skull.lore(List.of(Msg.mini("<gray>点击邀请加入队伍</gray>")));
+            skull.lore(List.of(Msg.mini(plugin.messages().text(viewer, "gui.team.head.invite"))));
             stack.setItemMeta(skull);
         }
         return stack;
@@ -443,18 +454,22 @@ public final class TeamService implements Listener {
         if (slot == SLOT_INFO) {
             if (teamOf(player.getUniqueId()) == null) {
                 String error = create(player);
-                Msg.info(player, plugin.settings().prefix(), error == null
-                        ? "<green>队伍已创建，点头颅邀请队友</green>"
-                        : "<red>%error%</red>", "error", error == null ? "" : error);
+                if (error == null) {
+                    plugin.messages().send(player, "team.msg.created");
+                } else {
+                    plugin.messages().sendText(player, error);
+                }
             }
             player.closeInventory();
             return;
         }
         if (slot == SLOT_LEAVE) {
             String error = leave(player);
-            Msg.info(player, plugin.settings().prefix(), error == null
-                    ? "<gray>你已离开队伍</gray>"
-                    : "<red>%error%</red>", "error", error == null ? "" : error);
+            if (error == null) {
+                plugin.messages().send(player, "team.msg.left");
+            } else {
+                plugin.messages().sendText(player, error);
+            }
             player.closeInventory();
             return;
         }
@@ -466,9 +481,11 @@ public final class TeamService implements Listener {
         }
         if (slot == SLOT_DISBAND) {
             String error = disband(player);
-            Msg.info(player, plugin.settings().prefix(), error == null
-                    ? "<gray>队伍已解散</gray>"
-                    : "<red>%error%</red>", "error", error == null ? "" : error);
+            if (error == null) {
+                plugin.messages().send(player, "team.msg.disbanded");
+            } else {
+                plugin.messages().sendText(player, error);
+            }
             player.closeInventory();
             return;
         }
@@ -496,18 +513,18 @@ public final class TeamService implements Listener {
                 openMemberGui(player);
                 return;
             }
-            Msg.info(player, plugin.settings().prefix(), "<red>%error%</red>", "error", error);
+            plugin.messages().sendText(player, error);
             return;
         }
         Player target = Bukkit.getPlayer(targetId);
         if (target == null) {
-            Msg.info(player, plugin.settings().prefix(), "<gray>对方已经下线了。</gray>");
+            plugin.messages().send(player, "team.msg.target-offline");
             player.closeInventory();
             return;
         }
         String error = invite(player, target);
         if (error != null) {
-            Msg.info(player, plugin.settings().prefix(), "<red>%error%</red>", "error", error);
+            plugin.messages().sendText(player, error);
         }
         player.closeInventory();
     }
@@ -539,14 +556,20 @@ public final class TeamService implements Listener {
         return null;
     }
 
-    private void broadcastTeam(Team team, String mini, String... placeholders) {
-        Component component = Msg.mini(plugin.settings().prefix() + Msg.replace(mini, placeholders));
+    /**
+     * 队伍播报：**每个队员按自己的语言**收到同一条消息。
+     *
+     * <p>队里中英文混着的时候，「XX 加入了队伍」对每个人都要是他看得懂的那句。</p>
+     */
+    private void broadcastTeam(Team team, String key, String... placeholders) {
+        List<CommandSender> recipients = new ArrayList<>();
         for (UUID member : team.members()) {
             Player online = Bukkit.getPlayer(member);
             if (online != null) {
-                online.sendMessage(component);
+                recipients.add(online);
             }
         }
+        plugin.messages().sendEach(recipients, key, lang -> placeholders);
     }
 
     /** 清掉已经过期的邀请，避免 Map 长服上只增不减（D15）。 */

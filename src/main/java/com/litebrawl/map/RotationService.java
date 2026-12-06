@@ -82,13 +82,16 @@ public final class RotationService {
         remainingSeconds--;
         int announce = plugin.settings().rotationAnnounceSeconds();
         if (announce > 0 && remainingSeconds == announce) {
-            String message = plugin.settings().rotationAnnounce()
-                    .replace("%seconds%", String.valueOf(announce));
             String winner = plugin.votes().winner();
             if (plugin.settings().rotationVoteMode() && winner != null) {
-                message = message + " <gray>当前票数最高：</gray><white>" + winner + "</white>";
+                // 票选模式下附上当前领先者；文案按每个玩家自己的语言渲染
+                plugin.messages().broadcast("rotation.announce-vote",
+                        "seconds", String.valueOf(announce),
+                        "map", winner);
+            } else {
+                plugin.messages().broadcast("rotation.announce",
+                        "seconds", String.valueOf(announce));
             }
-            broadcast(message);
         }
         if (remainingSeconds <= 0) {
             rotate();
@@ -118,9 +121,9 @@ public final class RotationService {
 
         plugin.maps().setActive(next.id());
         plugin.votes().reset();
-        broadcast(plugin.settings().rotationSwitched()
-                .replace("%map%", next.displayName())
-                .replace("%world%", next.worldName()));
+        plugin.messages().broadcast("rotation.switched",
+                "map", next.displayName(),
+                "world", next.worldName());
 
         // 应用世界规则 + 把所有人送回新地图大厅（与 /maps select 走同一条收尾逻辑）
         plugin.afterMapSwitch();
@@ -133,13 +136,5 @@ public final class RotationService {
             }
         }
         return -1;
-    }
-
-    private void broadcast(String miniText) {
-        var component = Msg.mini(plugin.settings().prefix() + miniText);
-        Bukkit.getConsoleSender().sendMessage(component);
-        for (Player player : Bukkit.getOnlinePlayers()) {
-            player.sendMessage(component);
-        }
     }
 }

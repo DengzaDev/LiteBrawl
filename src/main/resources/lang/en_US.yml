@@ -225,8 +225,76 @@ gui:
         - "<gray>Right click for cosmetics / inventory layouts</gray>"
   team:
     title: "<dark_gray>Team"
+    member-title: "<dark_gray>Remove member"
+    item:
+      leave: "<red>Leave team</red>"
+      kick: "<yellow>Remove member</yellow>"
+      disband: "<dark_red>Disband team</dark_red>"
+    info:
+      create: "<green>Click to create a team</green>"
+      name: "<gold>Team %name%</gold>"
+      size: "<gray>Members: <white>%size%/%max%</white></gray>"
+      members: "<gray>Members:</gray>"
+      leader-mark: "<gold> (leader)</gold>"
+    head:
+      invite: "<gray>Click to invite to your team</gray>"
   shop:
     title: "<dark_gray>General Store"
+
+# ---------------- team ----------------
+team:
+  default-name: "%player%'s team"
+  error:
+    already-in-team: "<red>You are already in a team</red>"
+    no-team: "<red>You are not in a team</red>"
+    not-in-team: "<red>You are not in a team</red>"
+    leader-only-invite: "<red>Only the leader can invite</red>"
+    leader-only-kick: "<red>Only the leader can remove members</red>"
+    leader-only-disband: "<red>Only the leader can disband</red>"
+    full: "<red>Team is full (max %max%)</red>"
+    target-in-your-team: "<red>That player is already in your team</red>"
+    target-has-team: "<red>That player already has a team</red>"
+    target-not-in-team: "<red>That player is not in your team</red>"
+    no-invite: "<red>No pending invitation</red>"
+    invite-expired: "<red>The invitation has expired</red>"
+    invite-stale: "<red>That invitation is no longer valid</red>"
+  broadcast:
+    join: "<green>%player% joined the team</green>"
+    leader-changed: "<gray>Leader handed over to</gray> <white>%player%</white>"
+    leave: "<gray>%player% left the team</gray>"
+    kick: "<gray>%player% was removed from the team</gray>"
+  msg:
+    invited: "<gray>Invited</gray> <white>%target%</white>"
+    invite-received: "<white>%from%</white> <gray>invited you to join the team</gray> <yellow>%team%</yellow> "
+    invite-accept: "<green><bold>[Click to accept]</bold></green>"
+    created: "<green>Team created, click a head to invite teammates</green>"
+    joined: "<green>Joined the team</green>"
+    left: "<gray>You left the team</gray>"
+    disbanded: "<gray>The team was disbanded</gray>"
+    disbanded-you: "<gray>The team was disbanded.</gray>"
+    kicked-you: "<red>You were removed from the team.</red>"
+    target-offline: "<gray>That player is offline.</gray>"
+
+# ---------------- shop ----------------
+shop:
+  combat-blocked: "<red>You cannot open the shop while in combat, come back to the lobby.</red>"
+  delivery-failed: "<red>Your purchased items could not be delivered</red> <gray>· The save failed, they are kept, try joining a battle again.</gray>"
+  error:
+    cosmetic-missing: "<red>This cosmetic no longer exists.</red>"
+    already-owned: "<red>You already own</red> <white>%name%</white><red>.</red>"
+    quiver-full: "<red>Your quiver is already at the limit (%max% arrows).</red>"
+    pending-full: "<red>Too many items waiting to be delivered (%max%)</red> <gray>· Join a battle to use them up first.</gray>"
+    not-enough-coins: "<red>Not enough coins</red> <dark_gray>·</dark_gray> <gray>You need <gold>%price%</gold>, you have <gold>%have%</gold></gray>"
+    quiver-refunded: "<red>Your quiver is already at the limit, the coins were refunded.</red>"
+    queue-refunded: "<red>The delivery queue is full, the coins were refunded.</red>"
+  bought:
+    cosmetic: "<green>Unlocked and equipped</green> <white>%name%</white> <dark_gray>·</dark_gray> <gold>-%price%</gold> <gray>coins</gray>"
+    quiver: "<green>Quiver limit raised to</green> <white>%max%</white> <gray>arrows</gray> <dark_gray>·</dark_gray> <gold>-%price%</gold> <gray>coins</gray>"
+    item: "<green>Bought</green> <white>%name%</white> <dark_gray>·</dark_gray> <gold>-%price%</gold> <gray>coins</gray>"
+  balance:
+    name: "<gold>My coins</gold>"
+    coins: "<gray>Balance: <gold>%coins%</gold></gray>"
+    level: "<gray>Level: <yellow>Lv.%level%</yellow></gray>"
 
 # ---------------- back to lobby ----------------
 lobby:
@@ -243,8 +311,14 @@ bounty:
 
 rotation:
   announce: "<gray>Map rotation in %seconds%s…</gray>"
+  announce-vote: "<gray>Map rotation in %seconds%s…</gray> <gray>Currently leading:</gray> <white>%map%</white>"
   switched: "<green>Map switched:</green> <white>%map%</white> <dark_gray>(%world%)</dark_gray>"
 
 boost:
   start: "<gold>Double %type%</gold> <gray>active</gray> <dark_gray>·</dark_gray> <white>x%multiplier%</white> <gray>for %seconds%s (%scope%)</gray>"
   end: "<gray>%type% boost ended.</gray>"
+  scope:
+    all: "everyone"
+  type:
+    coins: "coins"
+    exp: "exp"

@@ -16,6 +16,7 @@ import java.io.InputStreamReader;
 import java.io.Reader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -136,6 +137,19 @@ public final class MessageService {
         Msg.send(to, text(to, key, placeholders));
     }
 
+    /**
+     * 发一条**已经本地化好**的文本（带前缀）。
+     *
+     * <p>给「在业务层自己按玩家语言取好词」的场合用，比如组队失败原因带着
+     * {@code %max%} 这类需要业务层才知道的占位符值。</p>
+     */
+    public void sendText(CommandSender to, String text) {
+        if (to == null || text == null || text.isEmpty()) {
+            return;
+        }
+        Msg.send(to, prefix(to) + text);
+    }
+
     /** 逐行发一组文本（面板、列表）。 */
     public void sendLines(CommandSender to, String key, String... placeholders) {
         if (to == null) {
@@ -153,6 +167,16 @@ public final class MessageService {
      * 全息榜与 NPC 名不在这里，它们走 {@link #server(String, String...)}。</p>
      */
     public void broadcast(String key, String... placeholders) {
+        broadcastWith(key, lang -> placeholders);
+    }
+
+    /**
+     * 广播，且**占位符的值随收件人语言变化**时用这个重载。
+     *
+     * <p>典型场景：加成播报里的 {@code %type%} 是「硬币 / 经验」这类词，
+     * 中文玩家和英文玩家看到的必须不是一个词——所以这个值不能提前算死。</p>
+     */
+    public void broadcastWith(String key, Placeholders placeholders) {
         Map<String, String> langs = new LinkedHashMap<>();
         for (Player player : Bukkit.getOnlinePlayers()) {
             langs.put(player.getName(), code(player));
@@ -165,7 +189,33 @@ public final class MessageService {
             }
         }
         Bukkit.getConsoleSender().sendMessage(
-                Msg.mini(prefix(null) + textFor(catalog().defaultCode(), key, placeholders)));
+                Msg.mini(prefix(null) + Msg.replace(catalog().text(catalog().defaultCode(), key),
+                        placeholders.forLanguage(catalog().defaultCode()))));
+    }
+
+    /**
+     * 把一条文案发给一组人，**每人按自己的语言**渲染。
+     *
+     * <p>组队播报用这个：队员里中英文混着，一条「XX 加入了队伍」必须每个人看到自己那门语言。</p>
+     */
+    public void sendEach(Collection<? extends CommandSender> recipients, String key, Placeholders placeholders) {
+        if (recipients == null) {
+            return;
+        }
+        for (CommandSender recipient : recipients) {
+            if (recipient == null) {
+                continue;
+            }
+            String lang = code(recipient);
+            String body = Msg.replace(catalog().text(lang, key), placeholders.forLanguage(lang));
+            Msg.send(recipient, prefix(recipient) + body);
+        }
+    }
+
+    /** 占位符解析器：按收件人语言给出这一次的占位符值。 */
+    @FunctionalInterface
+    public interface Placeholders {
+        String[] forLanguage(String langCode);
     }
 
     /**
@@ -178,13 +228,20 @@ public final class MessageService {
     public static Map<String, String> renderPerRecipient(LangCatalog catalog,
                                                          Map<String, String> recipientLanguages,
                                                          String key, String... placeholders) {
+        return renderPerRecipient(catalog, recipientLanguages, key, lang -> placeholders);
+    }
+
+    /** 同上，但占位符随收件人语言变化。 */
+    public static Map<String, String> renderPerRecipient(LangCatalog catalog,
+                                                         Map<String, String> recipientLanguages,
+                                                         String key, Placeholders placeholders) {
         Map<String, String> out = new LinkedHashMap<>();
         if (catalog == null) {
             return out;
         }
         for (Map.Entry<String, String> entry : recipientLanguages.entrySet()) {
             out.put(entry.getKey(),
-                    Msg.replace(catalog.text(entry.getValue(), key), placeholders));
+                    Msg.replace(catalog.text(entry.getValue(), key), placeholders.forLanguage(entry.getValue())));
         }
         return out;
     }

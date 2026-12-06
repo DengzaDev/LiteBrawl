@@ -225,8 +225,76 @@ gui:
         - "<gray>右键打开个人设置（外观 / 物品栏预设）</gray>"
   team:
     title: "<dark_gray>组队"
+    member-title: "<dark_gray>踢出队员"
+    item:
+      leave: "<red>离开队伍</red>"
+      kick: "<yellow>踢出队员</yellow>"
+      disband: "<dark_red>解散队伍</dark_red>"
+    info:
+      create: "<green>点击创建队伍</green>"
+      name: "<gold>队伍 %name%</gold>"
+      size: "<gray>人数：<white>%size%/%max%</white></gray>"
+      members: "<gray>成员：</gray>"
+      leader-mark: "<gold> (队长)</gold>"
+    head:
+      invite: "<gray>点击邀请加入队伍</gray>"
   shop:
     title: "<dark_gray>杂货铺"
+
+# ---------------- 组队 ----------------
+team:
+  default-name: "%player%的队伍"
+  error:
+    already-in-team: "<red>你已经在队伍里了</red>"
+    no-team: "<red>你还没有队伍</red>"
+    not-in-team: "<red>你不在队伍里</red>"
+    leader-only-invite: "<red>只有队长可以邀请</red>"
+    leader-only-kick: "<red>只有队长可以踢人</red>"
+    leader-only-disband: "<red>只有队长可以解散</red>"
+    full: "<red>队伍已满（上限 %max% 人）</red>"
+    target-in-your-team: "<red>对方已经在你的队伍里了</red>"
+    target-has-team: "<red>对方已经有队伍了</red>"
+    target-not-in-team: "<red>对方不在队伍里</red>"
+    no-invite: "<red>没有待处理的邀请</red>"
+    invite-expired: "<red>邀请已过期</red>"
+    invite-stale: "<red>该邀请已失效</red>"
+  broadcast:
+    join: "<green>%player% 加入了队伍</green>"
+    leader-changed: "<gray>队长已转交给</gray> <white>%player%</white>"
+    leave: "<gray>%player% 离开了队伍</gray>"
+    kick: "<gray>%player% 被移出队伍</gray>"
+  msg:
+    invited: "<gray>已邀请</gray> <white>%target%</white>"
+    invite-received: "<white>%from%</white> <gray>邀请你加入队伍</gray> <yellow>%team%</yellow> "
+    invite-accept: "<green><bold>[点击接受]</bold></green>"
+    created: "<green>队伍已创建，点头颅邀请队友</green>"
+    joined: "<green>已加入队伍</green>"
+    left: "<gray>你已离开队伍</gray>"
+    disbanded: "<gray>队伍已解散</gray>"
+    disbanded-you: "<gray>队伍已解散。</gray>"
+    kicked-you: "<red>你被移出了队伍。</red>"
+    target-offline: "<gray>对方已经下线了。</gray>"
+
+# ---------------- 商店 ----------------
+shop:
+  combat-blocked: "<red>战斗中不能打开商店，回大厅再买。</red>"
+  delivery-failed: "<red>商店购买的道具暂时无法发放</red> <gray>· 数据保存失败，已保留，请稍后再进一次战场。</gray>"
+  error:
+    cosmetic-missing: "<red>这个外观不存在了。</red>"
+    already-owned: "<red>你已经拥有</red> <white>%name%</white><red> 了。</red>"
+    quiver-full: "<red>箭袋已经到上限了（%max% 支）。</red>"
+    pending-full: "<red>背包里的待发放道具太多了（%max% 件）</red> <gray>· 先进战场消耗一下再来买。</gray>"
+    not-enough-coins: "<red>硬币不足</red> <dark_gray>·</dark_gray> <gray>需要 <gold>%price%</gold>，你有 <gold>%have%</gold></gray>"
+    quiver-refunded: "<red>箭袋已经到上限了，硬币已退回。</red>"
+    queue-refunded: "<red>待发放队列已满，硬币已退回。</red>"
+  bought:
+    cosmetic: "<green>已解锁并装备</green> <white>%name%</white> <dark_gray>·</dark_gray> <gold>-%price%</gold> <gray>硬币</gray>"
+    quiver: "<green>箭袋上限提升到</green> <white>%max%</white> <gray>支</gray> <dark_gray>·</dark_gray> <gold>-%price%</gold> <gray>硬币</gray>"
+    item: "<green>已购买</green> <white>%name%</white> <dark_gray>·</dark_gray> <gold>-%price%</gold> <gray>硬币</gray>"
+  balance:
+    name: "<gold>我的硬币</gold>"
+    coins: "<gray>余额：<gold>%coins%</gold></gray>"
+    level: "<gray>等级：<yellow>Lv.%level%</yellow></gray>"
 
 # ---------------- 返回大厅 ----------------
 lobby:
@@ -243,8 +311,14 @@ bounty:
 
 rotation:
   announce: "<gray>%seconds% 秒后轮换地图…</gray>"
+  announce-vote: "<gray>%seconds% 秒后轮换地图…</gray> <gray>当前票数最高：</gray><white>%map%</white>"
   switched: "<green>地图已切换：</green><white>%map%</white> <dark_gray>(%world%)</dark_gray>"
 
 boost:
   start: "<gold>双倍%type%</gold> <gray>开启</gray> <dark_gray>·</dark_gray> <white>x%multiplier%</white> <gray>持续 %seconds% 秒（%scope%）</gray>"
   end: "<gray>%type%加成已结束。</gray>"
+  scope:
+    all: "全服"
+  type:
+    coins: "硬币"
+    exp: "经验"

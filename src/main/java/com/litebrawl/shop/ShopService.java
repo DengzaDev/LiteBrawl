@@ -125,11 +125,10 @@ public final class ShopService {
 
     public void open(Player player) {
         if (plugin.settings().shopLobbyOnly() && plugin.game().isPlaying(player)) {
-            Msg.info(player, plugin.settings().prefix(),
-                    "<red>战斗中不能打开商店，回大厅再买。</red>");
+            plugin.messages().send(player, "shop.combat-blocked");
             return;
         }
-        String title = plugin.getConfig().getString("shop.title", "<dark_gray>杂货铺");
+        String title = plugin.messages().text(player, "gui.shop.title");
         ShopHolder holder = new ShopHolder();
         Inventory inventory = Bukkit.createInventory(holder, rows * 9, Msg.mini(title));
         holder.inventory(inventory);
@@ -174,10 +173,12 @@ public final class ShopService {
         ItemStack stack = new ItemStack(Material.GOLD_NUGGET);
         ItemMeta meta = stack.getItemMeta();
         if (meta != null) {
-            meta.displayName(Msg.mini("<gold>我的硬币</gold>"));
+            meta.displayName(Msg.mini(plugin.messages().text(player, "shop.balance.name")));
             meta.lore(List.of(
-                    Msg.mini("<gray>余额：<gold>" + profile.getCoins() + "</gold></gray>"),
-                    Msg.mini("<gray>等级：<yellow>Lv." + plugin.profiles().levelOf(profile.getExperience()) + "</yellow></gray>")
+                    Msg.mini(plugin.messages().text(player, "shop.balance.coins",
+                            "coins", String.valueOf(profile.getCoins()))),
+                    Msg.mini(plugin.messages().text(player, "shop.balance.level",
+                            "level", String.valueOf(plugin.profiles().levelOf(profile.getExperience()))))
             ));
             stack.setItemMeta(meta);
         }
@@ -217,8 +218,7 @@ public final class ShopService {
                     if (!player.isOnline()) {
                         return;
                     }
-                    Msg.info(player, plugin.settings().prefix(),
-                            "<red>商店购买的道具暂时无法发放</red> <gray>· 数据保存失败，已保留，请稍后再进一次战场。</gray>");
+                    plugin.messages().send(player, "shop.delivery-failed");
                 });
                 return;
             }
@@ -355,19 +355,18 @@ public final class ShopService {
         Profile profile = plugin.profiles().get(player);
         // 数据还在异步载入时不要扣钱：载入完成会整体覆盖这个占位对象，刚扣的款和刚买的东西都会消失
         if (!profile.isHydrated()) {
-            Msg.info(player, plugin.settings().prefix(), "<yellow>数据还在加载，请稍后再试。</yellow>");
+            plugin.messages().send(player, "game.data-loading");
             return false;
         }
 
         if (item.special() == ShopItem.Special.COSMETIC) {
             var cosmetic = plugin.cosmetics().get(item.cosmeticId());
             if (cosmetic == null) {
-                Msg.info(player, plugin.settings().prefix(), "<red>这个外观不存在了。</red>");
+                plugin.messages().send(player, "shop.error.cosmetic-missing");
                 return false;
             }
             if (plugin.cosmetics().owns(player, cosmetic)) {
-                Msg.info(player, plugin.settings().prefix(),
-                        "<red>你已经拥有</red> <white>%name%</white><red> 了。</red>",
+                plugin.messages().send(player, "shop.error.already-owned",
                         "name", Msg.plain(Msg.mini(cosmetic.name())));
                 player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 0.6F, 1.0F);
                 return false;
@@ -377,8 +376,8 @@ public final class ShopService {
         if (item.special() == ShopItem.Special.QUIVER) {
             int maxPossible = plugin.settings().kitArrows() + plugin.settings().quiverMaxBonus();
             if (plugin.quivers().maxFor(player) >= maxPossible) {
-                Msg.info(player, plugin.settings().prefix(),
-                        "<red>箭袋已经到上限了（%max% 支）。</red>", "max", String.valueOf(maxPossible));
+                plugin.messages().send(player, "shop.error.quiver-full",
+                        "max", String.valueOf(maxPossible));
                 player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 0.6F, 1.0F);
                 return false;
             }
@@ -388,8 +387,7 @@ public final class ShopService {
         // 队列是一列文本，攒太多会让整行保存失败，连硬币经验一起不落库。
         boolean queuesForBattle = item.special() == ShopItem.Special.NONE;
         if (queuesForBattle && profile.pendingItemsFull()) {
-            Msg.info(player, plugin.settings().prefix(),
-                    "<red>背包里的待发放道具太多了（%max% 件）</red> <gray>· 先进战场消耗一下再来买。</gray>",
+            plugin.messages().send(player, "shop.error.pending-full",
                     "max", String.valueOf(Profile.MAX_PENDING_ITEMS));
             player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 0.6F, 1.0F);
             return false;
@@ -399,8 +397,7 @@ public final class ShopService {
         // 原来是「先 getCoins() 预检 + 再 takeCoins() 丢掉返回值」，两次加锁之间有空窗，
         // 任何把经济挪到异步线程的改动都会立刻变成免费购买（D7）。
         if (!profile.takeCoins(item.price())) {
-            Msg.info(player, plugin.settings().prefix(),
-                    "<red>硬币不足</red> <dark_gray>·</dark_gray> <gray>需要 <gold>%price%</gold>，你有 <gold>%have%</gold></gray>",
+            plugin.messages().send(player, "shop.error.not-enough-coins",
                     "price", String.valueOf(item.price()),
                     "have", String.valueOf(profile.getCoins()));
             player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 0.6F, 1.0F);
@@ -413,8 +410,7 @@ public final class ShopService {
             var cosmetic = plugin.cosmetics().get(item.cosmeticId());
             plugin.cosmetics().unlockAndEquip(player, cosmetic);
             plugin.profiles().saveAsync(profile);
-            Msg.info(player, plugin.settings().prefix(),
-                    "<green>已解锁并装备</green> <white>%name%</white> <dark_gray>·</dark_gray> <gold>-%price%</gold> <gray>硬币</gray>",
+            plugin.messages().send(player, "shop.bought.cosmetic",
                     "name", Msg.plain(Msg.mini(cosmetic.name())),
                     "price", String.valueOf(item.price()));
         } else if (item.special() == ShopItem.Special.QUIVER) {
@@ -424,12 +420,11 @@ public final class ShopService {
                 profile.addCoins(item.price());
                 plugin.settlement().recordCoins(player, item.price());
                 plugin.profiles().saveAsync(profile);
-                Msg.info(player, plugin.settings().prefix(), "<red>箭袋已经到上限了，硬币已退回。</red>");
+                plugin.messages().send(player, "shop.error.quiver-refunded");
                 return false;
             }
             // upgrade() 内部已经把扩容写进 Profile 并异步保存，这里不再重复保存
-            Msg.info(player, plugin.settings().prefix(),
-                    "<green>箭袋上限提升到</green> <white>%max%</white> <gray>支</gray> <dark_gray>·</dark_gray> <gold>-%price%</gold> <gray>硬币</gray>",
+            plugin.messages().send(player, "shop.bought.quiver",
                     "max", String.valueOf(newMax),
                     "price", String.valueOf(item.price()));
         } else {
@@ -439,13 +434,11 @@ public final class ShopService {
                 profile.addCoins(item.price());
                 plugin.settlement().recordCoins(player, item.price());
                 plugin.profiles().saveAsync(profile);
-                Msg.info(player, plugin.settings().prefix(),
-                        "<red>待发放队列已满，硬币已退回。</red>");
+                plugin.messages().send(player, "shop.error.queue-refunded");
                 return false;
             }
             plugin.profiles().saveAsync(profile);
-            Msg.info(player, plugin.settings().prefix(),
-                    "<green>已购买</green> <white>%name%</white> <dark_gray>·</dark_gray> <gold>-%price%</gold> <gray>硬币</gray>",
+            plugin.messages().send(player, "shop.bought.item",
                     "name", Msg.plain(Msg.mini(item.name())),
                     "price", String.valueOf(item.price()));
         }

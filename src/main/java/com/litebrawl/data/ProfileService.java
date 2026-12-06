@@ -137,8 +137,7 @@ public final class ProfileService {
         Bukkit.getScheduler().runTask(plugin, () -> {
             Player online = Bukkit.getPlayer(uuid);
             if (online != null && online.isOnline()) {
-                com.litebrawl.util.Msg.info(online, plugin.settings().prefix(),
-                        "<red>数据加载失败</red> <gray>· 正在重试，请稍等再操作（余额显示可能不是最新）。</gray>");
+                plugin.messages().send(online, "game.data-load-failed");
             }
         });
     }

@@ -37,17 +37,25 @@ import java.util.Set;
 public final class BoostService {
 
     public enum BoostType {
-        COINS("硬币"),
-        EXP("经验");
+        COINS("硬币", "boost.type.coins"),
+        EXP("经验", "boost.type.exp");
 
         private final String label;
+        private final String langKey;
 
-        BoostType(String label) {
+        BoostType(String label, String langKey) {
             this.label = label;
+            this.langKey = langKey;
         }
 
+        /** 中文标签（控制台 / 配置文件里的旧文案用）。 */
         public String label() {
             return label;
+        }
+
+        /** 语言键：播报时按每个玩家自己的语言取这个名字。 */
+        public String langKey() {
+            return langKey;
         }
     }
 
@@ -162,8 +170,8 @@ public final class BoostService {
         }
         for (BoostType type : expired) {
             active.remove(type);
-            broadcast(plugin.settings().boostEndMessage()
-                    .replace("%type%", type.label()));
+            plugin.messages().broadcastWith("boost.end",
+                    lang -> new String[]{"type", plugin.messages().textFor(lang, type.langKey())});
         }
         if (!expired.isEmpty()) {
             save();
@@ -215,11 +223,14 @@ public final class BoostService {
         }
         for (BoostType type : types) {
             active.put(type, new Active(type, multiplier, endsAt, normalized));
-            broadcast(plugin.settings().boostStartMessage()
-                    .replace("%type%", type.label())
-                    .replace("%multiplier%", format(multiplier))
-                    .replace("%seconds%", String.valueOf(seconds))
-                    .replace("%scope%", normalized.isEmpty() ? "全服" : String.join(",", normalized)));
+            String scope = normalized.isEmpty()
+                    ? plugin.messages().textFor(plugin.messages().catalog().defaultCode(), "boost.scope.all")
+                    : String.join(",", normalized);
+            plugin.messages().broadcastWith("boost.start", lang -> new String[]{
+                    "type", plugin.messages().textFor(lang, type.langKey()),
+                    "multiplier", format(multiplier),
+                    "seconds", String.valueOf(seconds),
+                    "scope", scope});
         }
         save();
         return null;
@@ -230,7 +241,8 @@ public final class BoostService {
         for (BoostType type : types) {
             if (active.remove(type) != null) {
                 removed = true;
-                broadcast(plugin.settings().boostEndMessage().replace("%type%", type.label()));
+                plugin.messages().broadcastWith("boost.end",
+                        lang -> new String[]{"type", plugin.messages().textFor(lang, type.langKey())});
             }
         }
         if (!removed) {
@@ -452,13 +464,5 @@ public final class BoostService {
 
     private static String format(double value) {
         return value == Math.floor(value) ? String.valueOf((int) value) : String.valueOf(value);
-    }
-
-    private void broadcast(String mini) {
-        var component = Msg.mini(plugin.settings().prefix() + mini);
-        Bukkit.getConsoleSender().sendMessage(component);
-        for (Player player : Bukkit.getOnlinePlayers()) {
-            player.sendMessage(component);
-        }
     }
 }
