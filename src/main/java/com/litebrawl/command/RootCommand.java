@@ -98,8 +98,15 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
         }
         switch (sub) {
             case "reload" -> {
-                plugin.reload();
+                int replayed = plugin.reload();
                 plugin.messages().send(sender, "cmd.admin.reloaded");
+                // 有热更新在跑时要说清楚：重读配置后覆盖已经重放过一遍，
+                // 否则管理员会以为「reload 之后补丁就没了」（H1）
+                if (replayed > 0) {
+                    plugin.messages().send(sender, "cmd.admin.reloaded-hotfix",
+                            "count", String.valueOf(replayed),
+                            "patches", String.valueOf(plugin.hotfixes().loadedIds().size()));
+                }
             }
             case "coins" -> economy(sender, args, true);
             case "exp" -> economy(sender, args, false);

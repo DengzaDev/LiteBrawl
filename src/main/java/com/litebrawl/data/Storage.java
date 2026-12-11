@@ -53,6 +53,15 @@ public interface Storage extends AutoCloseable {
      */
     boolean backupTo(java.io.File target);
 
+    /**
+     * 进程内能不能导出一份一致的副本。
+     *
+     * <p>SQLite 可以（{@code VACUUM INTO}）；MySQL 不行，只能 {@code mysqldump}。
+     * 「完整备份」的结果文案要据此如实说明有没有把数据库装进去——只报文件名和
+     * 「N 个配置文件」会让服主以为玩家数据也备了（L6）。</p>
+     */
+    boolean supportsInProcessExport();
+
     @Override
     void close() throws Exception;
 

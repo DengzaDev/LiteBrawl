@@ -438,8 +438,14 @@ public final class LiteBrawlPlugin extends JavaPlugin {
             profiles.shutdown();
         }
         if (hotfixes != null) {
-            // 停服前把热更新撤掉：还原被覆盖的配置，免得下次启动读到残留的内存值
-            hotfixes.unloadAll();
+            // 停服前把热更新撤掉：只还原内存配置，绝不重建运行时——
+            // 这一步会重启八个已经 stop() 掉的调度器，服务端还会拒绝给已禁用的插件注册任务（H2）。
+            // 单独 try：无论这里出什么事，都不能拦住下面的 storage.close()
+            try {
+                hotfixes.shutdown();
+            } catch (Exception ex) {
+                getLogger().warning("撤销热更新失败（继续关闭数据库）: " + ex.getMessage());
+            }
         }
         if (storage != null) {
             try {
@@ -450,12 +456,27 @@ public final class LiteBrawlPlugin extends JavaPlugin {
         }
     }
 
-    /** /litebrawl reload：重读磁盘配置 + 重建运行时组件。 */
-    public void reload() {
+    /**
+     * /litebrawl reload：重读磁盘配置 + 重建运行时组件。
+     *
+     * <p>{@code reloadConfig()} 会把配置对象换成从磁盘重读的<b>新实例</b>，热更新写进旧实例的
+     * 覆盖会全部消失，而加载器里还记着那些补丁（界面上仍显示「已加载、覆盖 N 项」）。
+     * 所以重读之后、重建运行时之前先让加载器把覆盖重放一遍，保证「说生效的就是真生效的」（H1）。</p>
+     *
+     * @return 重放的配置键数（0 表示没有热更新覆盖配置）
+     */
+    public int reload() {
         reloadConfig();
+        // 必须在 reloadRuntime() 之前：运行时组件重建时读的是内存配置，覆盖得已经就位
+        int replayed = hotfixes == null ? 0 : hotfixes.reapplyAfterConfigReload();
         reloadRuntime();
         // 档位与白名单是运行时配置项：reload 之后立刻按新配置重新判定
         refreshHotfixPolicy();
+        if (replayed > 0) {
+            getLogger().info("[热更新] 重读配置后已重放 " + replayed + " 项补丁覆盖（"
+                    + hotfixes.loadedIds().size() + " 个补丁仍在加载中）");
+        }
+        return replayed;
     }
 
     /**
@@ -472,19 +493,24 @@ public final class LiteBrawlPlugin extends JavaPlugin {
     }
 
     /**
-     * 热更新用：把规则写进内存 config，然后立刻生效。
+     * 只把覆盖写进内存配置，<b>不</b>重建运行时。
      *
-     * <p>语义与原版一致：写完要重建运行时，否则改掉的数值要等到下一次
-     * {@code /lb reload} 才生效，服主会以为补丁没生效。</p>
+     * <p>热更新加载器分两步走：写配置（{@code writeConfigOverrides}）和重建运行时
+     * （{@link #reloadRuntime()}）分开，这样「撤销补丁」和「重读配置后重放覆盖」可以只动内存。
+     * 停服路径上重建运行时会重启已停止的调度器，那是必须避免的（H2）。</p>
+     *
+     * <p>值写 {@code null} 表示删掉这个键（{@code ConfigurationSection#set(path, null)} 即移除）。</p>
+     *
+     * <p><b>只给热更新加载器用</b>：它自己记账（哪个键被哪个补丁压着）。绕开加载器直接调这里，
+     * 账本会对不上，卸载补丁时就会还原错值。</p>
      */
-    public void applyRuntimeOverrides(java.util.Map<String, Object> overrides) {
+    public void writeConfigOverrides(java.util.Map<String, Object> overrides) {
         if (overrides == null || overrides.isEmpty()) {
             return;
         }
         for (java.util.Map.Entry<String, Object> entry : overrides.entrySet()) {
             getConfig().set(entry.getKey(), entry.getValue());
         }
-        reloadRuntime();
     }
 
     /** 只重建运行时组件，不重读磁盘（网页保存后 / reload 走这条）。 */

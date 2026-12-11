@@ -1,6 +1,7 @@
 package com.litebrawl.backup;
 
 import com.litebrawl.LiteBrawlPlugin;
+import com.litebrawl.data.Storage;
 import org.bukkit.scheduler.BukkitTask;
 
 import java.io.File;
@@ -26,8 +27,8 @@ import java.util.zip.ZipOutputStream;
  *   <li>SQLite 数据库（用 {@code VACUUM INTO} 导出，运行中也能拿到一致副本）</li>
  * </ul>
  *
- * <p>MySQL 模式不导出数据库（无法在进程内安全导出），会在结果里说明，
- * 需要的话请用 mysqldump。</p>
+ * <p><b>MySQL 模式装不进数据库</b>（无法在进程内安全导出），所以结果文案必须如实说明，
+ * 不能只报「N 个配置文件」让服主以为玩家数据也备了（L6）。</p>
  */
 public final class BackupService {
 
@@ -111,10 +112,53 @@ public final class BackupService {
 
         int removed = prune();
         String text = "已备份到 backups/" + target.getName()
-                + "（" + files + " 个配置文件" + (dbIncluded ? " + 数据库" : "")
+                + "（" + files + " 个配置文件" + databaseNote(dbIncluded)
                 + "，清理旧备份 " + removed + " 份）";
         plugin.getLogger().info("(" + reason + ") " + text);
         return text;
+    }
+
+    /**
+     * 数据库那一段文案：装了就说装了，没装就说清楚为什么没装。
+     *
+     * <p>原来只有 {@code dbIncluded ? " + 数据库" : ""}，MySQL 模式下服主看到
+     * 「已备份到 backups/xxx.zip（6 个配置文件…）」会以为玩家数据也在里面（L6）。</p>
+     */
+    private String databaseNote(boolean included) {
+        Storage storage = plugin.storage();
+        return databaseNoteText(included,
+                plugin.settings().backupIncludeDatabase(),
+                storage == null || storage.supportsInProcessExport(),
+                storageTypeNote());
+    }
+
+    /**
+     * {@link #databaseNote(boolean)} 的纯函数部分（便于单测：不碰插件实例）。
+     *
+     * @param included        数据库有没有真的进 zip
+     * @param includeSetting  配置里 backup.include-database
+     * @param exportSupported 当前后端能不能在进程内导出
+     * @param storageLabel    数据源描述，例如「MYSQL 模式」
+     */
+    static String databaseNoteText(boolean included, boolean includeSetting,
+                                   boolean exportSupported, String storageLabel) {
+        if (included) {
+            return " + 数据库";
+        }
+        if (!includeSetting) {
+            return "，数据库未包含（backup.include-database = false）";
+        }
+        if (!exportSupported) {
+            // MySQL：本插件不做 mysqldump，只能明说
+            return "，数据库未包含（" + storageLabel + " 无法在进程内导出，玩家数据请另外用 mysqldump 备份）";
+        }
+        return "，数据库未包含（导出失败，看日志里的「导出数据库快照失败」）";
+    }
+
+    /** 数据源类型，用来把「为什么没导出」说清楚。 */
+    private String storageTypeNote() {
+        String name = plugin.settings().storageType();
+        return name == null || name.isBlank() ? "当前存储后端" : name.trim() + " 模式";
     }
 
     /** 列出已有备份，最新的在前。 */

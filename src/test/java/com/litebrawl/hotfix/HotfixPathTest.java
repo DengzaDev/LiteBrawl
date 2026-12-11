@@ -440,6 +440,60 @@ final class HotfixTestSupport {
         out.write((value >>> 8) & 0xFF);
     }
 
+    /**
+     * 把 zip 里每个条目「声明」的解压后大小改成 {@code declaredSize}，内容一个字节都不动。
+     *
+     * <p>用来造 M3 的载荷：目录里写 64 字节、实际解出几 MB。只改 uncompressed size
+     * （LFH +18/+22 与 CD +20/+24 里的后一个字段），压缩后大小保持真实，
+     * 这样 {@code ZipFile} 仍然读得动，只是 {@code entry.getSize()} 撒谎。</p>
+     */
+    static void forgeUncompressedSize(Path zip, int declaredSize) throws IOException {
+        byte[] bytes = Files.readAllBytes(zip);
+        int eocd = -1;
+        for (int i = bytes.length - 22; i >= 0; i--) {
+            if ((bytes[i] & 0xFF) == 0x50 && (bytes[i + 1] & 0xFF) == 0x4b
+                    && (bytes[i + 2] & 0xFF) == 0x05 && (bytes[i + 3] & 0xFF) == 0x06) {
+                eocd = i;
+                break;
+            }
+        }
+        if (eocd < 0) {
+            throw new IOException("找不到 EOCD: " + zip);
+        }
+        int cdOffset = readInt(bytes, eocd + 16);
+        int entries = readShort(bytes, eocd + 10);
+        int record = cdOffset;
+        for (int i = 0; i < entries; i++) {
+            if (readInt(bytes, record) != 0x02014b50) {
+                throw new IOException("中央目录结构不对: " + zip);
+            }
+            writeInt(bytes, record + 24, declaredSize);
+            int localOffset = readInt(bytes, record + 42);
+            writeInt(bytes, localOffset + 22, declaredSize);
+            int nameLen = readShort(bytes, record + 28);
+            int extraLen = readShort(bytes, record + 30);
+            int commentLen = readShort(bytes, record + 32);
+            record += 46 + nameLen + extraLen + commentLen;
+        }
+        Files.write(zip, bytes);
+    }
+
+    private static int readInt(byte[] data, int offset) {
+        return (data[offset] & 0xFF) | ((data[offset + 1] & 0xFF) << 8)
+                | ((data[offset + 2] & 0xFF) << 16) | ((data[offset + 3] & 0xFF) << 24);
+    }
+
+    private static int readShort(byte[] data, int offset) {
+        return (data[offset] & 0xFF) | ((data[offset + 1] & 0xFF) << 8);
+    }
+
+    private static void writeInt(byte[] data, int offset, int value) {
+        data[offset] = (byte) (value & 0xFF);
+        data[offset + 1] = (byte) ((value >>> 8) & 0xFF);
+        data[offset + 2] = (byte) ((value >>> 16) & 0xFF);
+        data[offset + 3] = (byte) ((value >>> 24) & 0xFF);
+    }
+
     /** 给补丁包签名（就地写回包内的 hotfix.sig）。 */
     static void sign(Path zip, PrivateKey key) throws Exception {
         byte[] digest = HotfixDigest.compute(zip);
@@ -510,10 +564,16 @@ final class HotfixTestSupport {
      */
     static final class FakeHost implements HotfixLoader.Host {
         private final Path dataFolder;
-        private final FileConfiguration config = new YamlConfiguration();
+        private FileConfiguration config = new YamlConfiguration();
         final List<String> logs = new ArrayList<>();
         final List<String> warnings = new ArrayList<>();
         String version = "1.1.0";
+        /** {@link #reloadRuntime()} 被调了几次（停服路径上必须一次都不涨）。 */
+        int runtimeReloads;
+        /** true 时 {@link #writeOverrides(Map)} 直接抛异常（测「一步失败不许拦住后面的关库」）。 */
+        boolean failWrites;
+        /** 非 null 时直接返回它，用来测「模块 enable() 抛异常」这条路径（M2）。 */
+        HotfixModule forcedModule;
 
         FakeHost(Path dataFolder) throws IOException {
             this.dataFolder = dataFolder;
@@ -530,8 +590,20 @@ final class HotfixTestSupport {
             return config;
         }
 
+        /**
+         * 模拟 Bukkit 的 {@code reloadConfig()}：把配置对象<b>换成</b>从磁盘重读的新实例。
+         *
+         * <p>这正是 H1 的成因：旧对象里的覆盖随对象一起被丢掉。</p>
+         */
+        void swapConfig(YamlConfiguration disk) {
+            this.config = disk;
+        }
+
         @Override
-        public void applyOverrides(Map<String, Object> overrides) {
+        public void writeOverrides(Map<String, Object> overrides) {
+            if (failWrites) {
+                throw new IllegalStateException("模拟写配置失败");
+            }
             if (overrides == null) {
                 return;
             }
@@ -541,8 +613,18 @@ final class HotfixTestSupport {
         }
 
         @Override
+        public HotfixModule instantiateModule(String moduleName, java.net.URLClassLoader loader)
+                throws Exception {
+            if (forcedModule != null) {
+                return forcedModule;
+            }
+            return HotfixLoader.Host.super.instantiateModule(moduleName, loader);
+        }
+
+        @Override
         public void reloadRuntime() {
-            // 单测里没有运行时组件要重建
+            // 单测里没有运行时组件要重建，只记次数
+            runtimeReloads++;
         }
 
         @Override

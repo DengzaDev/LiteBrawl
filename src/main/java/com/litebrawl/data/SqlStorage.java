@@ -327,6 +327,12 @@ public final class SqlStorage implements Storage {
         }
     }
 
+    /** 进程内导出：只有 SQLite 的 {@code VACUUM INTO} 能做到一致副本。 */
+    @Override
+    public boolean supportsInProcessExport() {
+        return !mysql;
+    }
+
     private void ensureOpen() throws SQLException {
         if (connection == null || connection.isClosed()) {
             try {

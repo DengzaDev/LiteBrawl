@@ -43,6 +43,8 @@ cmd:
     admin: "<gray>—— <white>LiteBrawl</white> ——</gray><newline><white>/maps create <目录名> <显示名></white> <dark_gray>创建地图</dark_gray><newline><white>/maps list|select|delete</white> <dark_gray>地图列表/切换/删除</dark_gray><newline><white>/map setspawn [地图id]</white> <dark_gray>把脚下设为出生点（同世界多图时指定 id）</dark_gray><newline><white>/map scan [半径]</white> <dark_gray>扫描地图里已有的出生方块（默认用配置半径）</dark_gray><newline><white>/map info</white> <dark_gray>当前地图信息</dark_gray><newline><white>/map bar set|remove|list <榜单></white> <dark_gray>全息排行榜</dark_gray><newline><white>/map next</white> <dark_gray>立即切到下一张地图</dark_gray><newline><white>/litebrawl coins|exp give|take|set <玩家> <数量></white><newline><white>/litebrawl reload</white> <dark_gray>重载配置</dark_gray><newline><white>/litebrawl lang</white> <dark_gray>查看/切换语言（玩家也能用）</dark_gray><newline><white>/litebrawl link <玩家名></white> <dark_gray>替玩家发网页面板绑定码</dark_gray><newline><white>/litebrawl backup <now|list></white> <dark_gray>完整备份（配置 + 数据库）</dark_gray><newline><white>/litebrawl build</white> <dark_gray>开关建造模式（默认关闭，重启重置）</dark_gray><newline><white>/shop</white> <white>/stats</white> <white>/top</white> <white>/sb</white>"
   admin:
     reloaded: "<green>配置已重载。</green> <gray>(存储类型变更需要重启服务器)</gray>"
+    # 有热更新在跑时追加一句：重读配置后补丁的覆盖已经重放过一遍（H1）
+    reloaded-hotfix: "<gray>已按加载顺序重放 <white>%patches%</white> 个热更新的 <white>%count%</white> 项配置覆盖，仍是生效状态。</gray>"
   hotfix:
     usage: "<gray>/lb hotfix <list|info|check|load|reload|reloadall|unload|export|policy|keys></gray>"
     folder: "<gray>补丁目录：<white>%folder%</white></gray>"

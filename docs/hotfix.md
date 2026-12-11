@@ -141,7 +141,8 @@ auto-disable-after: 3600     # 秒；到时自动卸载并还原配置
 ## 4. 三个档位怎么选
 
 档位是**运行时配置项**：改 `config.yml` 的 `hotfix.level` 之后执行 `/lb reload` 立刻生效，
-不用发新 jar。
+不用发新 jar。已经加载的补丁不会被卸掉，它们的配置覆盖会在 `/lb reload` 之后被**重放**一遍
+（见 §7 的说明），不会出现「界面说还开着、实际已经失效」。
 
 | | `strict` | `balanced`（**默认，推荐**） | `permissive` |
 | --- | --- | --- | --- |
@@ -277,6 +278,21 @@ lb reload   lb status   lb boost   lb coins   lb exp   lb backup   maps list   m
 
 > `check` 与 `load` 建议配对用：先 `check` 看结果，确认没问题再 `load`。
 
+### `/lb reload` 与热更新的关系（重要）
+
+`/lb reload` 会**重读磁盘上的 `config.yml`**（`reloadConfig()` 把内存里的配置对象整个换成
+一个新实例）。这一步之后，加载器会按**加载顺序**把已加载补丁的覆盖重新写回去，并重建运行时：
+
+1. 同一个键被多个补丁覆盖时，栈顶（最后加载的那个）生效；
+2. `unload` 一个补丁只会撤掉它自己那一层：别的补丁还压着同一个键，写回的是**它们**的值；
+   没有别人压着了，才还原成「磁盘上 reload 进来的值」；
+3. `/lb reload` 的命令回执会额外告诉你重放了几个补丁、几项覆盖；控制台打印
+   `[热更新] 重读配置后已重放 N 项补丁覆盖`。
+
+也就是说：**reload 之后补丁仍然是生效的**，`/lb hotfix list`、`/lb hotfix info`、
+网页面板报的状态与内存里的实际值一致。反过来说，如果你 reload 之后想让补丁彻底消失，
+要显式 `/lb hotfix unload <id>`。
+
 ---
 
 ## 8. 常见拒绝原因与日志怎么读
@@ -293,7 +309,8 @@ lb reload   lb status   lb boost   lb coins   lb exp   lb backup   maps list   m
 | `拒绝加载 xxx：规则键 web.token 命中永远禁止的前缀` | 想改被禁的键 | 换个键；改 `rule-deny-prefixes` 要想清楚 |
 | `拒绝加载 xxx：console 动作不在白名单内: op someone` | 用了白名单外的命令 | 换命令，或自己改白名单（只能收窄，不能放宽） |
 | `拒绝加载 xxx：delay 的内层动作不合法` | delay 里套了非法动作 | 内层动作也要合规 |
-| `模块初始化失败，已回滚配置: ...` | 模块的 `enable()` 抛异常 | 配置已自动还原，改模块再来 |
+| 模块初始化失败，已回滚配置: ... | 模块的 `enable()` 抛异常 | 配置已自动还原、模块已 `disable()`、ClassLoader 已关闭；改模块再来 |
+| `包里的 class 文件实际解压后共 N 字节，超过上限` | 上限按**真实解压**字节数算（不信包里声明的尺寸） | 缩小 class，或调 `hotfix.max-class-bytes` |
 | `本档位（STRICT）不允许代码补丁：包内含有 .class 文件` | strict 档不许跑代码 | 去掉 `.class`，或换档位 |
 
 **原则：热更新失败永远不让服务器起不来。** 补丁坏了只是这个补丁不生效，服务器照常跑。
@@ -387,6 +404,8 @@ cp event.hotfix /path/to/server/plugins/LiteBrawl/HotFix/
 | `/lb hotfix` 回「热更新未启用」 | `config.yml` 的 `hotfix.enabled` 还是 false，改完要 `/lb reload` |
 | 改了 `hotfix.level` 没反应 | 改完要 `/lb reload`；然后 `/lb hotfix policy` 看当前档位 |
 | 加载成功但数值没变 | 看 `/lb hotfix info <id>` 里覆盖了哪些键；键名写错的话会覆盖到别的键上 |
+| `/lb reload` 之后补丁还在生效吗 | 在。reload 会按加载顺序重放覆盖，回执与日志都会写明重放了几项 |
+| 两个补丁改了同一个键 | 后加载的生效；`unload` 一个只撤它那层，另一个的值会被写回 |
 | 加载成功但下次重启失效 | 热更新只改内存里的 config，不落库（这是有意的） |
 | 补丁里的 `console:` 不执行 | 白名单外的命令会被**整包拒绝**，不是忽略——查日志 |
 | 找不到补丁文件 | 只认 `HotFix/` **直属**的 `*.hotfix`；扩展名可以省略（自动补 `.hotfix`） |

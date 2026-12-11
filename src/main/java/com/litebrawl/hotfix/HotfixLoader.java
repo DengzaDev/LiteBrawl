@@ -38,8 +38,13 @@ import java.util.zip.ZipFile;
  *   <li>L2 代码补丁：包里带 {@code .class}，strict 档禁止，balanced 档要求签名，permissive 档放行。</li>
  * </ul>
  *
- * <p>事务顺序沿用原版：<b>先备模块 → 再动配置 → 失败则回滚配置 + 关 ClassLoader</b>。
+ * <p>事务顺序：<b>先备模块 → 再动配置 → 失败则撤模块副作用 + 撤配置 + 关 ClassLoader</b>。
  * 动作放在模块启用成功之后执行，避免「模块没起来但广播已经说生效了」。</p>
+ *
+ * <p>配置覆盖不是「每个补丁各存一份加载前的值」，而是按<b>键</b>维护一张覆盖账本
+ * （哪个补丁压了什么值）。这样两个补丁改同一个键时，卸载一个只抽掉它那层，
+ * 另一个仍然生效（M1）；{@code /lb reload} 换了配置对象之后，也能把账本整体重放回去，
+ * 让「显示已加载」和「实际生效」保持一致（H1）。</p>
  */
 public final class HotfixLoader {
 
@@ -62,10 +67,18 @@ public final class HotfixLoader {
         /** 内存里的配置（热更新只改它，不落库）。 */
         FileConfiguration config();
 
-        /** 把一批覆盖写进内存配置。 */
-        void applyOverrides(Map<String, Object> overrides);
+        /**
+         * 把一批覆盖<b>只</b>写进内存配置，不重建运行时。
+         *
+         * <p>值写 {@code null} 表示把这个键从配置里删掉（还原「配置本来就没这个键」）。</p>
+         *
+         * <p>为什么必须和「重建运行时」拆成两步：卸补丁、以及重读配置后重放覆盖，这两条路
+         * 都只该动内存。尤其停服路径上顺手重建运行时会把已经 {@code stop()} 掉的调度器
+         * 再 {@code start()} 一遍（H2）。</p>
+         */
+        void writeOverrides(Map<String, Object> overrides);
 
-        /** 重建运行时组件（卸载补丁还原配置后要调）。 */
+        /** 重建运行时组件（应用 / 卸载补丁后要调；关服路径上绝不调）。 */
         void reloadRuntime();
 
         void log(String message);
@@ -77,6 +90,24 @@ public final class HotfixLoader {
 
         /** 插件版本号（{@code requires} 匹配用）。 */
         String pluginVersion();
+
+        /**
+         * 把缓存目录里的模块类实例化成 {@link HotfixModule}。
+         *
+         * <p>默认实现就是生产路径：{@code initialize=false} 先只加载不初始化，
+         * 避免模块的静态初始化块在校验之前就跑起来。</p>
+         *
+         * <p>放在宿主接口上是为了留一个测试接缝：「模块 {@code enable()} 抛异常后副作用
+         * 必须撤干净」（M2）需要一个真会抛异常的模块，而测试 classpath 上同名的类会被
+         * 「这个类名已经被加载过」那条守卫挡在外面。</p>
+         */
+        default HotfixModule instantiateModule(String moduleName, URLClassLoader loader) throws Exception {
+            Class<?> raw = Class.forName(moduleName, false, loader);
+            if (!HotfixModule.class.isAssignableFrom(raw)) {
+                throw new IllegalStateException(moduleName + " 没有实现 " + HotfixModule.class.getName());
+            }
+            return (HotfixModule) raw.getDeclaredConstructor().newInstance();
+        }
     }
 
     /** 真实插件的宿主实现。 */
@@ -98,9 +129,9 @@ public final class HotfixLoader {
         }
 
         @Override
-        public void applyOverrides(Map<String, Object> overrides) {
-            // 走插件自己的实现：写进内存 config 之后立刻重建运行时（原版语义）
-            plugin.applyRuntimeOverrides(overrides);
+        public void writeOverrides(Map<String, Object> overrides) {
+            // 只写内存 config，不重建运行时（重建由调用方按需发起）
+            plugin.writeConfigOverrides(overrides);
         }
 
         @Override
@@ -188,7 +219,6 @@ public final class HotfixLoader {
         private final HotfixModule module;
         private final URLClassLoader loader;
         private final Map<String, Object> rules;
-        private final Map<String, Object> previous;
         private final String moduleName;
         private final String source;
         private final String fingerprint;
@@ -196,19 +226,53 @@ public final class HotfixLoader {
         private final long loadedAt;
 
         Loaded(String id, String description, HotfixModule module, URLClassLoader loader,
-               Map<String, Object> rules, Map<String, Object> previous, String moduleName,
+               Map<String, Object> rules, String moduleName,
                String source, String fingerprint, List<String> warnedKeys) {
             this.id = id;
             this.description = description;
             this.module = module;
             this.loader = loader;
             this.rules = rules;
-            this.previous = previous;
             this.moduleName = moduleName;
             this.source = source;
             this.fingerprint = fingerprint;
             this.warnedKeys = List.copyOf(warnedKeys);
             this.loadedAt = System.currentTimeMillis();
+        }
+    }
+
+    /**
+     * 一个被补丁覆盖的配置键的账本。
+     *
+     * <p>栈里按加载顺序记「哪个补丁写了什么值」，于是卸载一个补丁时能算出这个键
+     * <b>接下来应该是什么</b>：栈里还有别的补丁就取栈顶，栈空了才还原成加载前的值。</p>
+     *
+     * <p>原来每个补丁各记一份「加载前的值」，两个补丁覆盖同一个键时，先卸载的那个会把
+     * 后加载那个的覆盖一起写回成原值——卸载 A 顺手打掉 B，而 B 仍显示为已加载（M1）。</p>
+     */
+    private static final class OverrideKey {
+        private Object baseValue;
+        private boolean basePresent;
+        private final Map<String, Object> stack = new LinkedHashMap<>();
+
+        OverrideKey(Object baseValue, boolean basePresent) {
+            this.baseValue = baseValue;
+            this.basePresent = basePresent;
+        }
+
+        /** 换一个基准（{@code /lb reload} 之后基准是磁盘上的新值）。覆盖栈不动。 */
+        void rebase(Object value, boolean present) {
+            this.baseValue = value;
+            this.basePresent = present;
+        }
+
+        /** 当前生效值 = 栈顶。栈空时返回 null，调用方应当改用 {@link #baseValue}。 */
+        Object effective() {
+            Object value = null;
+            for (Object candidate : stack.values()) {
+                value = candidate;
+            }
+            return value;
         }
     }
 
@@ -233,6 +297,13 @@ public final class HotfixLoader {
     private final File folder;
     private final Map<String, Loaded> loaded =
             java.util.Collections.synchronizedMap(new LinkedHashMap<>());
+    /**
+     * 配置键 → 覆盖账本（键被哪些补丁压着、加了什么值）。
+     *
+     * <p>与 {@link #loaded} 分开：卸载一个补丁要按<b>键</b>算出下一个生效值，
+     * 而不是把「加载前的值」直接写回去（M1）。</p>
+     */
+    private final Map<String, OverrideKey> overrides = new LinkedHashMap<>();
 
     /** 生产构造：包住真实的插件。 */
     public HotfixLoader(LiteBrawlPlugin plugin, HotfixPolicy policy) {
@@ -341,8 +412,8 @@ public final class HotfixLoader {
         }
 
         String id = null;
-        // 放在 try 外：异常时要用它回滚已应用的配置
-        Map<String, Object> previous = new LinkedHashMap<>();
+        // 放在 try 外：异常时要用它们把已经做出去的东西撤回来（配置覆盖 / 模块副作用 / ClassLoader）
+        boolean overridesClaimed = false;
         HotfixModule module = null;
         URLClassLoader loader = null;
         try (ZipFile zip = new ZipFile(file)) {
@@ -433,7 +504,6 @@ public final class HotfixLoader {
                         warnedKeys.add(path);
                         host.warn("热更新 " + id + " 覆盖了高影响的配置键 " + path);
                     }
-                    previous.putIfAbsent(path, host.config().get(path));
                     if (listOp == 0) {
                         rules.put(path, resolveRuleValue(path, value));
                     } else {
@@ -452,7 +522,12 @@ public final class HotfixLoader {
             //    放在动配置之前，这样「模块根本加载不了」不会留下改过的配置。
             if (hasModule) {
                 File cacheDir = new File(folder, ".cache/" + sanitize(id));
-                int extracted = extractClasses(zip, cacheDir);
+                int extracted;
+                try {
+                    extracted = extractClasses(zip, cacheDir);
+                } catch (PatchRejected rejected) {
+                    return "拒绝加载 " + file.getName() + "：" + rejected.getMessage();
+                }
                 if (extracted == 0) {
                     return "manifest 声明了 module，但压缩包里没有任何 .class 文件";
                 }
@@ -462,31 +537,33 @@ public final class HotfixLoader {
                     return "模块类名 " + moduleName + " 已经被加载过，热更新只能加载新类名";
                 }
                 loader = new URLClassLoader(new URL[]{cacheDir.toURI().toURL()}, parent);
-                // initialize=false：先只加载不初始化，避免模块的静态初始化块在校验前就跑起来
-                Class<?> raw = Class.forName(moduleName, false, loader);
-                if (!HotfixModule.class.isAssignableFrom(raw)) {
-                    closeLoader(loader);
-                    loader = null;
-                    return moduleName + " 没有实现 " + HotfixModule.class.getName();
+                try {
+                    module = host.instantiateModule(moduleName, loader);
+                } catch (Exception ex) {
+                    host.warn("热更新 " + id + " 的模块装载失败: " + ex);
+                    rollback(id, null, loader, false);
+                    return "模块装载失败: " + ex.getMessage();
                 }
-                module = (HotfixModule) raw.getDeclaredConstructor().newInstance();
             }
 
-            // 1) 规则：覆盖内存里的 config
+            // 1) 规则：覆盖内存里的 config，并在「键 → 覆盖栈」账本里压一层
             if (!rules.isEmpty()) {
-                host.applyOverrides(rules);
+                claimOverrides(id, rules);
+                overridesClaimed = true;
+                host.writeOverrides(rules);
+                host.reloadRuntime();
             }
 
             // 2) 启用模块。这一步可能当场抛异常（模块自己的初始化代码），
-            //    此时配置已经改了，必须回滚，否则会留下「配置生效但模块没起来」的半成品状态。
+            //    此时配置已经改了，必须整体回滚，否则会留下「配置生效但模块没起来」的半成品状态。
             if (module != null) {
                 try {
                     module.enable(host.plugin(), manifest);
                 } catch (Exception ex) {
-                    host.warn("热更新 " + id + " 的模块初始化失败，回滚配置: " + ex);
-                    rollbackConfig(previous);
-                    closeLoader(loader);
-                    loader = null;
+                    host.warn("热更新 " + id + " 的模块初始化失败，正在撤销这次加载: " + ex);
+                    // enable() 可能已经注册了监听器 / 排了任务：只回滚配置 + 关 ClassLoader
+                    // 会把它们留成「引用已关闭 ClassLoader 的幽灵监听器」（M2）
+                    rollback(id, module, loader, overridesClaimed);
                     return "模块初始化失败，已回滚配置: " + ex.getMessage();
                 }
             }
@@ -497,7 +574,7 @@ public final class HotfixLoader {
             }
 
             String description = manifest.getString("description", "");
-            loaded.put(id, new Loaded(id, description, module, loader, rules, previous,
+            loaded.put(id, new Loaded(id, description, module, loader, rules,
                     hasModule ? moduleName : "", file.getName(), fingerprint, warnedKeys));
 
             // 自动关闭：auto-disable-after 秒后自己 unload 并还原配置，适合「临时活动加成」
@@ -517,32 +594,85 @@ public final class HotfixLoader {
             if (id != null) {
                 loaded.remove(id);
             }
-            // 中途失败：把已经改掉的配置还原，别留半成品
-            rollbackConfig(previous);
-            closeLoader(loader);
+            // 中途失败：配置覆盖、模块副作用、ClassLoader 一个都不留
+            rollback(id, module, loader, overridesClaimed);
             return ex.getClass().getSimpleName() + ": " + ex.getMessage();
+        }
+    }
+
+    /**
+     * 撤掉一次没成功 / 要下线的加载。
+     *
+     * <p>顺序是「模块副作用 → 配置覆盖 → ClassLoader」：模块自己的 {@code disable()}
+     * 里可能还要读配置，反过来先关 ClassLoader 会让它连类都加载不了。</p>
+     *
+     * <p>任何一步失败都只记日志：这里通常在处理另一个异常，抛出去只会掩盖原始原因。</p>
+     */
+    private void rollback(String id, HotfixModule module, URLClassLoader loader, boolean overridesClaimed) {
+        disableQuietly(id, module);
+        closeLoader(loader);
+        if (!overridesClaimed || id == null) {
+            return;
+        }
+        try {
+            Map<String, Object> restored = releaseOverrides(id);
+            if (restored.isEmpty()) {
+                return;
+            }
+            host.writeOverrides(restored);
+            host.reloadRuntime();
+            host.log("已回滚 " + restored.size() + " 项被热更新改动过的配置");
+        } catch (RuntimeException ex) {
+            host.warn("回滚配置失败: " + ex.getMessage());
+        }
+    }
+
+    /** 调模块的 {@code disable()}，异常只告警。 */
+    private void disableQuietly(String id, HotfixModule module) {
+        if (module == null) {
+            return;
+        }
+        try {
+            module.disable();
+        } catch (RuntimeException ex) {
+            host.warn("热更新 " + id + " 的模块卸载失败: " + ex);
         }
     }
 
     /** 卸载并还原被覆盖的配置。 */
     public String unload(String id) {
+        return doUnload(id, true);
+    }
+
+    /**
+     * 卸载一个补丁。
+     *
+     * @param rebuildRuntime 要不要重建运行时。命令路径要（改完立刻生效）；
+     *        {@link #shutdown()} 传 {@code false}：关服时把已经 {@code stop()} 掉的调度器
+     *        再 {@code start()} 一遍既没意义，服务端还会拒绝为「已禁用的插件」注册任务（H2）
+     */
+    private String doUnload(String id, boolean rebuildRuntime) {
         Loaded entry = loaded.remove(id);
         if (entry == null) {
             return "没有加载过热更新: " + id;
         }
-        try {
-            if (entry.module != null) {
-                entry.module.disable();
-            }
-        } catch (RuntimeException ex) {
-            host.warn("热更新 " + id + " 的模块卸载失败: " + ex);
-        }
+        disableQuietly(id, entry.module);
         closeLoader(entry.loader);
-        if (!entry.previous.isEmpty()) {
-            // 写回原值并重建运行时（applyOverrides 内部已经带上了 reloadRuntime）
-            host.applyOverrides(entry.previous);
-            host.log("已还原 " + entry.previous.size() + " 项被热更新改动过的配置");
+        Map<String, Object> restored = releaseOverrides(id);
+        if (restored.isEmpty()) {
+            return null;
         }
+        host.writeOverrides(restored);
+        if (rebuildRuntime) {
+            try {
+                host.reloadRuntime();
+            } catch (RuntimeException ex) {
+                // 补丁确实已经卸下、配置也还原了：运行时重建失败只告警，
+                // 不能反过来让调用方以为「没卸载成功」再点一次
+                host.warn("热更新 " + id + " 卸载后重建运行时失败: " + ex.getMessage());
+            }
+        }
+        host.log("已还原 " + restored.size() + " 项被热更新改动过的配置");
         return null;
     }
 
@@ -603,7 +733,9 @@ public final class HotfixLoader {
                 entry.description == null ? "" : entry.description,
                 entry.moduleName,
                 entry.fingerprint,
-                Map.copyOf(entry.rules),
+                // 规则里带 null 是合法的（`key: remove` 表示删掉这个键），
+                // Map.copyOf 会直接 NPE，所以用允许 null 的不可变包装
+                java.util.Collections.unmodifiableMap(new LinkedHashMap<>(entry.rules)),
                 entry.warnedKeys,
                 entry.loadedAt);
     }
@@ -750,11 +882,111 @@ public final class HotfixLoader {
         }
     }
 
-    /** 卸载全部补丁（停服时调用）。 */
-    public void unloadAll() {
+    /**
+     * 停服前撤掉全部补丁：<b>只还原内存配置，绝不重建运行时</b>。
+     *
+     * <p>原来的 {@code onDisable → unloadAll() → applyOverrides → reloadRuntime()}
+     * 会在关服路径上把 sidebar / rotation / tab / display / boost / bottles / mobCleanup / bots
+     * 八个已经 {@code stop()} 掉的调度器重新 {@code start()} 一遍；服务端拒绝给已禁用的插件
+     * 注册任务时还会抛异常，直接拦住后面的 {@code storage.close()}（H2）。</p>
+     *
+     * <p>本方法不向外抛任何异常：关服时一步失败不能拖垮后面的关库。</p>
+     */
+    public void shutdown() {
         for (String id : loadedIds()) {
-            unload(id);
+            try {
+                doUnload(id, false);
+            } catch (RuntimeException ex) {
+                host.warn("停服时撤销热更新 " + id + " 失败（继续关闭其它组件）: " + ex.getMessage());
+                loaded.remove(id);
+            }
         }
+        synchronized (overrides) {
+            overrides.clear();
+        }
+    }
+
+    /**
+     * 重读磁盘配置之后的补救：把覆盖账本的基准换成新配置，再把栈顶重新写回去。
+     *
+     * <p>{@code /lb reload} 会 {@code reloadConfig()}，也就是把 {@code getConfig()} 换成
+     * 从磁盘重读的<b>新对象</b>：补丁写进旧对象的所有覆盖当场消失，而 {@code loaded} 里还记着
+     * 这些补丁，{@code /lb hotfix list}、{@code info}、网页面板照旧报「已加载、覆盖 N 项」——
+     * 界面说生效、实际已失效（H1）。这里按加载顺序重放一遍，状态与内存重新一致。</p>
+     *
+     * <p>只写内存、不重建运行时：调用方（{@code LiteBrawlPlugin.reload()}）紧接着会重建一次。</p>
+     *
+     * <p>基准也随之换成磁盘上的值：这样之后 {@code unload} 还原的是磁盘配置，而不是
+     * 上一次加载时留在内存里的旧值（二次覆盖）。</p>
+     *
+     * @return 重放的配置键数；0 表示没有补丁覆盖配置
+     */
+    public int reapplyAfterConfigReload() {
+        Map<String, Object> changes = new LinkedHashMap<>();
+        synchronized (overrides) {
+            for (Map.Entry<String, OverrideKey> item : overrides.entrySet()) {
+                OverrideKey key = item.getValue();
+                // 新配置对象就是「没被补丁改过」的样子，拿它当基准
+                key.rebase(host.config().get(item.getKey()), host.config().contains(item.getKey()));
+                if (key.stack.isEmpty()) {
+                    continue;
+                }
+                changes.put(item.getKey(), key.effective());
+            }
+        }
+        if (changes.isEmpty()) {
+            return 0;
+        }
+        host.writeOverrides(changes);
+        return changes.size();
+    }
+
+    /**
+     * 在账本里给某个补丁压一层覆盖。
+     *
+     * <p>基准值取「第一次被覆盖之前」的配置值；之后同一个键再有补丁压上来，
+     * 基准不动、栈加一层。</p>
+     */
+    private void claimOverrides(String id, Map<String, Object> rules) {
+        synchronized (overrides) {
+            for (Map.Entry<String, Object> rule : rules.entrySet()) {
+                String path = rule.getKey();
+                OverrideKey key = overrides.get(path);
+                if (key == null) {
+                    key = new OverrideKey(host.config().get(path), host.config().contains(path));
+                    overrides.put(path, key);
+                }
+                key.stack.put(id, rule.getValue());
+            }
+        }
+    }
+
+    /**
+     * 撤销某个补丁引入的全部覆盖，返回「这些键现在应该是什么」。
+     *
+     * <p>只抽掉这个补丁那一层：别的补丁还压着同一个键时，写回的是<b>它们</b>的值（M1）；
+     * 栈空了才还原成加载前的值（原本没有这个键就写 {@code null}＝删掉）。</p>
+     */
+    private Map<String, Object> releaseOverrides(String id) {
+        Map<String, Object> changes = new LinkedHashMap<>();
+        synchronized (overrides) {
+            java.util.Iterator<Map.Entry<String, OverrideKey>> it = overrides.entrySet().iterator();
+            while (it.hasNext()) {
+                Map.Entry<String, OverrideKey> item = it.next();
+                OverrideKey key = item.getValue();
+                if (!key.stack.containsKey(id)) {
+                    continue;
+                }
+                key.stack.remove(id);
+                if (key.stack.isEmpty()) {
+                    changes.put(item.getKey(), key.basePresent ? key.baseValue : null);
+                    it.remove();
+                } else {
+                    changes.put(item.getKey(), key.effective());
+                }
+            }
+        }
+        return changes;
     }
 
     // ---------------- 包结构检查 ----------------
@@ -794,12 +1026,26 @@ public final class HotfixLoader {
     /**
      * 检查包结构：重名条目、越界路径、class 数量与体积上限。
      *
+     * <p><b>三个上限一律按真实解压出来的字节数算，不看压缩包目录里声明的大小</b>：
+     * 后者是压缩包自己写的，可以伪造——把 DEFLATE 条目的 size 写成 100、实际解出几 GB，
+     * 声明尺寸这条闸就形同虚设（M3）。所以这里逐条真读一遍，读到超限立刻停手：</p>
+     * <ul>
+     *   <li>整包真实解压总量 ≤ {@code hotfix.max-patch-bytes}；</li>
+     *   <li>class 文件个数 ≤ {@code hotfix.max-class-files}；</li>
+     *   <li>class 文件真实解压总量 ≤ {@code hotfix.max-class-bytes}。</li>
+     * </ul>
+     *
      * @throws PatchRejected 命中任一条即拒绝整包
      */
     private PackageInfo inspectPackage(ZipFile zip) throws PatchRejected, IOException {
         PackageInfo info = new PackageInfo();
         java.util.Set<String> seen = new java.util.HashSet<>();
         long totalBytes = 0L;
+        long classBytes = 0L;
+        long totalLimit = policy.maxPatchBytes();
+        long classLimit = policy.maxClassBytes();
+        int classCountLimit = policy.maxClassFiles();
+        byte[] buffer = new byte[8192];
         Enumeration<? extends ZipEntry> entries = zip.entries();
         while (entries.hasMoreElements()) {
             ZipEntry entry = entries.nextElement();
@@ -819,28 +1065,37 @@ public final class HotfixLoader {
             if (hasDotDotSegment(name)) {
                 throw new PatchRejected("压缩包条目里有 .. 路径穿越，拒绝解压: " + name);
             }
-            long size = entry.getSize();
-            if (size > 0) {
-                totalBytes += size;
-            }
-            if (name.endsWith(".class")) {
+            boolean isClass = name.endsWith(".class");
+            if (isClass) {
                 info.hasClass = true;
                 info.classCount++;
-                info.classBytes += size < 0 ? 0L : size;
+                if (info.classCount > classCountLimit) {
+                    throw new PatchRejected("包里的 class 文件有 " + info.classCount + " 个，超过上限 "
+                            + classCountLimit + " 个");
+                }
             }
-        }
-        // 防 zip 炸弹：包本身不大，但解压后可以非常大
-        if (totalBytes > policy.maxPatchBytes()) {
-            throw new PatchRejected("压缩包解压后共 " + totalBytes + " 字节，超过上限 "
-                    + policy.maxPatchBytes() + " 字节");
-        }
-        if (info.classCount > policy.maxClassFiles()) {
-            throw new PatchRejected("包里的 class 文件有 " + info.classCount + " 个，超过上限 "
-                    + policy.maxClassFiles() + " 个");
-        }
-        if (info.classBytes > policy.maxClassBytes()) {
-            throw new PatchRejected("包里的 class 文件共 " + info.classBytes + " 字节，超过上限 "
-                    + policy.maxClassBytes() + " 字节");
+            long entryBytes = 0L;
+            try (InputStream in = zip.getInputStream(entry)) {
+                int read;
+                while ((read = in.read(buffer)) > 0) {
+                    entryBytes += read;
+                    totalBytes += read;
+                    if (isClass) {
+                        classBytes += read;
+                        if (classBytes > classLimit) {
+                            throw new PatchRejected("包里的 class 文件实际解压后共 " + classBytes
+                                    + " 字节，超过上限 " + classLimit + " 字节");
+                        }
+                    }
+                    if (totalBytes > totalLimit) {
+                        throw new PatchRejected("压缩包实际解压后超过上限 " + totalLimit
+                                + " 字节（hotfix.max-patch-bytes）");
+                    }
+                }
+            }
+            if (isClass) {
+                info.classBytes += entryBytes;
+            }
         }
         return info;
     }
@@ -918,11 +1173,22 @@ public final class HotfixLoader {
         return target.startsWith(normalizedRoot) ? target : null;
     }
 
-    /** 解压包里的 .class 条目（其余条目一律忽略，但照样参与摘要计算）。 */
-    private int extractClasses(ZipFile zip, File cacheDir) throws IOException {
+    /**
+     * 解压包里的 .class 条目（其余条目一律忽略，但照样参与摘要计算）。
+     *
+     * <p>写盘时按<b>真实读出</b>的字节累计，超过 {@code hotfix.max-class-bytes} 立刻中止并删掉
+     * 半成品：这是最靠近磁盘的一道闸，前面的 {@link #inspectPackage} 哪怕统计被绕过，
+     * 也不会把超大文件留在 {@code HotFix/.cache/} 里（M3）。class 个数在这里再数一遍，
+     * 同样是为了不依赖前一步。</p>
+     */
+    private int extractClasses(ZipFile zip, File cacheDir) throws IOException, PatchRejected {
         Path root = cacheDir.toPath().normalize();
         clearDirectory(root);
         Files.createDirectories(root);
+        byte[] buffer = new byte[8192];
+        long classLimit = policy.maxClassBytes();
+        int classCountLimit = policy.maxClassFiles();
+        long written = 0L;
         int count = 0;
         Enumeration<? extends ZipEntry> entries = zip.entries();
         while (entries.hasMoreElements()) {
@@ -940,12 +1206,40 @@ public final class HotfixLoader {
             if (parent != null) {
                 Files.createDirectories(parent);
             }
-            try (InputStream in = zip.getInputStream(entry)) {
-                Files.copy(in, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            try (InputStream in = zip.getInputStream(entry);
+                 java.io.OutputStream out = Files.newOutputStream(target)) {
+                int read;
+                while ((read = in.read(buffer)) > 0) {
+                    written += read;
+                    if (written > classLimit) {
+                        throw new PatchRejected("包里的 class 文件实际解压后共 " + written
+                                + " 字节，超过上限 " + classLimit + " 字节");
+                    }
+                    out.write(buffer, 0, read);
+                }
+            } catch (PatchRejected rejected) {
+                deleteQuietly(target);
+                throw rejected;
+            } catch (IOException ex) {
+                deleteQuietly(target);
+                throw ex;
             }
             count++;
+            if (count > classCountLimit) {
+                throw new PatchRejected("包里的 class 文件有 " + count + " 个，超过上限 "
+                        + classCountLimit + " 个");
+            }
         }
         return count;
+    }
+
+    /** 删掉写了一半的文件（失败也不管，下次 clearDirectory 会清掉）。 */
+    private static void deleteQuietly(Path path) {
+        try {
+            Files.deleteIfExists(path);
+        } catch (IOException ignored) {
+            // 交给下一次 clearDirectory
+        }
     }
 
     /** 清空缓存目录（只删这个目录里的东西，不碰目录本身与它的父目录）。 */
@@ -1059,19 +1353,6 @@ public final class HotfixLoader {
             current.removeAll(delta);
         }
         return current;
-    }
-
-    /** 把 previous 里记录的原始值写回内存配置（null 表示这个键原本不存在，会被删掉）。 */
-    private void rollbackConfig(Map<String, Object> previous) {
-        if (previous == null || previous.isEmpty()) {
-            return;
-        }
-        try {
-            host.applyOverrides(previous);
-            host.log("已回滚 " + previous.size() + " 项被热更新改动过的配置");
-        } catch (RuntimeException ex) {
-            host.warn("回滚配置失败: " + ex.getMessage());
-        }
     }
 
     // ---------------- 路径解析 ----------------
