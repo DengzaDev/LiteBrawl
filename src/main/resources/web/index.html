@@ -123,6 +123,56 @@
   #icp-bar { text-align: center; padding: 28px 12px 40px; color: var(--muted); font-size: 12px; }
   #icp-bar a { color: var(--muted); text-decoration: none; border-bottom: 1px dotted var(--line); }
   #icp-bar a:hover { color: var(--accent); border-bottom-color: var(--accent); }
+
+  /* ---------------- 视觉增强 ---------------- */
+  /* 滚动条：细一档，融进深色主题 */
+  * { scrollbar-width: thin; scrollbar-color: #333a49 transparent; }
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: #2c3342; border-radius: 999px; border: 2px solid var(--bg); }
+  ::-webkit-scrollbar-thumb:hover { background: #3d4658; }
+
+  /* 顶栏：按钮不允许被 flex 压缩（「重载」原来会被裁掉半个字） */
+  .topbar { box-shadow: 0 10px 24px -20px #000; }
+  .topbar button, .topbar label, .topbar #state { flex-shrink: 0; white-space: nowrap; }
+
+  /* 按钮：轻微抬起 + 光晕，主操作更显眼 */
+  button { transition: transform .12s ease, box-shadow .18s ease, background .18s ease, border-color .18s ease;
+    box-shadow: 0 4px 14px -8px rgba(79,140,255,.9); }
+  button:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 8px 20px -8px rgba(79,140,255,.95); }
+  button:active:not(:disabled) { transform: translateY(0); box-shadow: 0 2px 8px -6px rgba(79,140,255,.9); }
+  button.ghost { box-shadow: none; }
+  button.ghost:hover:not(:disabled) { box-shadow: 0 6px 18px -12px #000; }
+
+  /* 导航：过渡 + 激活态多一条内阴影，位置感更强 */
+  .nav-item { transition: background .15s ease, color .15s ease; }
+  .nav-item.active { box-shadow: inset 2px 0 0 var(--accent); }
+
+  /* 卡片：默认轻微投影，悬停提亮边框 */
+  .card { box-shadow: 0 1px 2px rgba(0,0,0,.28); transition: border-color .2s ease, box-shadow .2s ease; }
+  .card:hover { border-color: #333b4b; box-shadow: 0 10px 28px -22px #000; }
+
+  /* 状态数值用等宽数字，竖排对齐不抖 */
+  .stat b { font-variant-numeric: tabular-nums; }
+
+  /* 输入聚焦：一圈柔光环，比只换边框更容易看见 */
+  input:focus, select:focus, textarea:focus { box-shadow: 0 0 0 3px rgba(79,140,255,.15); }
+
+  /* 步骤胶囊：悬停与激活区分更明显 */
+  .step { transition: background .15s ease, border-color .15s ease, color .15s ease; }
+  .step:hover { border-color: #3a4354; color: var(--text); }
+  .step.active { background: rgba(79,140,255,.16); }
+
+  tbody tr { transition: background .12s ease; }
+
+  /* 窄屏：右栏移到下方，别把中间挤成一条缝 */
+  @media (max-width: 1180px) {
+    .app:not(.player) { grid-template-columns: 190px 1fr; grid-template-rows: 1fr auto; }
+    .app:not(.player) aside { grid-column: 1 / -1; border-left: none; border-top: 1px solid var(--line);
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 12px;
+      align-content: start; max-height: 30vh; }
+    .app:not(.player) aside .card { margin-bottom: 0; }
+  }
 </style>
 </head>
 <body>
