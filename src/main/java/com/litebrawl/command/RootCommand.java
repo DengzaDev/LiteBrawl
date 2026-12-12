@@ -583,7 +583,13 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
         }
         boolean known = target != null;
         if (target == null) {
-            // 没缓存过：离线模式会按名字推导 UUID，至少能让已经进过服的玩家用上
+            // 正版服上 getOfflinePlayer(name) 会同步请求 Mojang，名字不存在时会卡住主线程
+            if (Bukkit.getOnlineMode()) {
+                msg(sender, "<red>缓存里没有这个玩家</red> <gray>·</gray> "
+                        + "<gray>让他先登录过一次，或让他自己在游戏里打</gray> <white>/link</white>");
+                return;
+            }
+            // 离线模式按名字推导 UUID，不会联网
             target = Bukkit.getOfflinePlayer(name);
         }
         if (!known && !target.hasPlayedBefore()) {

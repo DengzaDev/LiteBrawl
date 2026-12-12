@@ -174,7 +174,19 @@ public final class MapService {
         if (dir == null || dir.isBlank()) {
             return "目录名不能为空";
         }
-        File folder = new File(Bukkit.getWorldContainer(), dir);
+        // 目录名只允许字母数字和 _-，挡掉 ../ 之类跑出服务器目录的写法
+        if (!dir.matches("[A-Za-z0-9_\\-]{1,64}")) {
+            return "目录名只能用字母、数字、下划线和连字符: " + dir;
+        }
+        File container = Bukkit.getWorldContainer();
+        File folder = new File(container, dir);
+        try {
+            if (!folder.getCanonicalPath().startsWith(container.getCanonicalPath())) {
+                return "目录名不合法（不能指向服务器目录之外）: " + dir;
+            }
+        } catch (java.io.IOException ex) {
+            return "无法解析目录路径: " + ex.getMessage();
+        }
         if (!folder.isDirectory()) {
             return "服务器目录下没有这个世界文件夹: " + dir;
         }

@@ -40,6 +40,29 @@ public final class ChatListener implements Listener {
             return;
         }
         Player player = event.getPlayer();
+
+        // 违禁词过滤：命中就按配置替换或整条拦截
+        if (plugin.settings().chatFilterEnabled() && !plugin.chatFilter().isEmpty()) {
+            String plain = Msg.plain(event.message());
+            if (plugin.chatFilter().contains(plain)) {
+                boolean block = "BLOCK".equals(plugin.settings().chatFilterAction());
+                if (block) {
+                    event.setCancelled(true);
+                } else {
+                    String cleaned = plugin.chatFilter().filter(plain, plugin.settings().chatFilterReplaceWith());
+                    event.message(Component.text(cleaned));
+                }
+                if (plugin.settings().chatFilterNotify()) {
+                    Msg.info(player, plugin.settings().prefix(), block
+                            ? "<red>这条消息包含违禁词，已拦截</red>"
+                            : "<gray>消息里的部分内容已被替换</gray>");
+                }
+                if (block) {
+                    return;
+                }
+            }
+        }
+
         Profile profile = plugin.profiles().getIfLoaded(player.getUniqueId());
         int level = profile == null ? 1 : plugin.profiles().levelOf(profile.getExperience());
 

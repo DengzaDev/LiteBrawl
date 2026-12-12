@@ -1345,6 +1345,34 @@ public final class Settings {
         return plugin.getConfig().getBoolean("web.enabled", true);
     }
 
+    /** 网页底部的备案号；空字符串表示不显示。 */
+    public String webIcp() {
+        return plugin.getConfig().getString("web.icp", "");
+    }
+
+    // ---------------- 违禁词过滤 ----------------
+
+    public boolean chatFilterEnabled() {
+        return plugin.getConfig().getBoolean("chat-filter.enabled", false);
+    }
+
+    public String chatFilterFile() {
+        return plugin.getConfig().getString("chat-filter.file", "banned-words.txt");
+    }
+
+    /** REPLACE = 替换敏感词；BLOCK = 整条拦截。 */
+    public String chatFilterAction() {
+        return plugin.getConfig().getString("chat-filter.action", "REPLACE").trim().toUpperCase(Locale.ROOT);
+    }
+
+    public String chatFilterReplaceWith() {
+        return plugin.getConfig().getString("chat-filter.replace-with", "***");
+    }
+
+    public boolean chatFilterNotify() {
+        return plugin.getConfig().getBoolean("chat-filter.notify", true);
+    }
+
     public String webBind() {
         return plugin.getConfig().getString("web.bind", "127.0.0.1");
     }

@@ -501,6 +501,21 @@ bots:
       coins: 1
       exp: 1
 
+# ---------------- 违禁词过滤 ----------------
+# 词表放在 plugins/LiteBrawl/banned-words.txt，一行一个词
+#   - # 开头是注释，空行忽略
+#   - 中文直接写；英文不区分大小写
+#   - 加载后构建 AC 自动机，匹配开销与词库大小无关
+#     （1 万词约 5 MB 内存；建议控制在 10 万词以内）
+chat-filter:
+  enabled: false
+  file: banned-words.txt
+  # REPLACE = 把命中的词替换成 replace-with；BLOCK = 整条消息发不出去
+  action: REPLACE
+  replace-with: "***"
+  # 替换或拦截时私聊提醒发送者
+  notify: true
+
 # ---------------- 世界规则 ----------------
 # 地图默认是"静态"的：时间不走、天气不变，保证每一局环境一致
 # 想做成动态地图就把对应项改成 true
@@ -584,6 +599,8 @@ web:
   token: ""
   # 首次启动是否自动打开浏览器
   open-browser: true
+  # 网页底部的备案号（例如 京ICP备12345678号-1）；留空则不显示
+  icp: ""
 
 # ---------------- 自动备份 ----------------
 # 把所有配置文件和数据库打成 zip 放到 plugins/LiteBrawl/backups/

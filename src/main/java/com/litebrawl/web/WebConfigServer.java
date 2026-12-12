@@ -187,6 +187,8 @@ public final class WebConfigServer {
         sb.append(",\"bots\":").append(plugin.bots().count());
         sb.append(",\"tps\":").append(String.format(Locale.ROOT, "%.1f", Bukkit.getTPS()[0]));
         sb.append(",\"activeMap\":").append(q(plugin.maps().activeId() == null ? "" : plugin.maps().activeId()));
+        // 页面底部备案号；空串表示不显示
+        sb.append(",\"icp\":").append(q(plugin.settings().webIcp()));
 
         sb.append(",\"maps\":[");
         boolean first = true;

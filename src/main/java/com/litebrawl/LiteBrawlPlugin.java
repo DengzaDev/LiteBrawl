@@ -67,6 +67,7 @@ public final class LiteBrawlPlugin extends JavaPlugin {
     private CombatService combat;
     private GameService game;
     private com.litebrawl.game.BuildModeService buildMode;
+    private com.litebrawl.filter.ChatFilterService chatFilter;
     private LethalBlockService lethalBlocks;
     private BountyService bounty;
     private RotationService rotation;
@@ -124,6 +125,7 @@ public final class LiteBrawlPlugin extends JavaPlugin {
         this.combat = new CombatService(this);
         this.game = new GameService(this);
         this.buildMode = new com.litebrawl.game.BuildModeService(this);
+        this.chatFilter = new com.litebrawl.filter.ChatFilterService(this);
         this.lethalBlocks = new LethalBlockService(this);
         this.bounty = new BountyService(this);
         this.rotation = new RotationService(this);
@@ -184,6 +186,7 @@ public final class LiteBrawlPlugin extends JavaPlugin {
         bots.start();
         hotfixes.autoLoad();
         applyWorldRules();
+        reloadChatFilter();
 
         getLogger().info("LiteBrawl 已启用 · 存储=" + storage.describe());
         if (maps.active().isEmpty()) {
@@ -398,6 +401,7 @@ public final class LiteBrawlPlugin extends JavaPlugin {
         mobCleanup.restart();
         bots.restart();
         applyWorldRules();
+        reloadChatFilter();
     }
 
     /**
@@ -506,6 +510,35 @@ public final class LiteBrawlPlugin extends JavaPlugin {
 
     public com.litebrawl.game.BuildModeService buildMode() {
         return buildMode;
+    }
+
+    public com.litebrawl.filter.ChatFilterService chatFilter() {
+        return chatFilter;
+    }
+
+    /** 重新读取违禁词表（reload 或网页改完词表后调用）。 */
+    public void reloadChatFilter() {
+        if (chatFilter == null) {
+            return;
+        }
+        java.io.File file = new java.io.File(getDataFolder(), settings.chatFilterFile());
+        // 首次启动把模板词表复制出来，省得用户自己找格式
+        if (!file.exists()) {
+            try {
+                saveResource(file.getName(), false);
+            } catch (IllegalArgumentException ignored) {
+                // jar 里没有这个资源就跳过，用空词表启动
+            }
+        }
+        int count = chatFilter.load(file);
+        if (!settings.chatFilterEnabled()) {
+            return;
+        }
+        if (count == 0) {
+            getLogger().info("违禁词过滤已开启，但 " + file.getName() + " 里没有词条");
+        } else {
+            getLogger().info("违禁词过滤已加载 " + count + " 条");
+        }
     }
 
     public ShopService shop() {

@@ -119,6 +119,10 @@
     border-radius: 10px; font-size: 13px; opacity: 0; transition: .2s; pointer-events: none; max-width: 60ch; }
   #toast.show { opacity: 1; transform: translate(-50%, 0); }
   #toast.err { border-color: var(--err); background: #2c1c24; color: #ffd9e2; }
+  /* 底部备案号：只有配置了 web.icp 才显示 */
+  #icp-bar { text-align: center; padding: 28px 12px 40px; color: var(--muted); font-size: 12px; }
+  #icp-bar a { color: var(--muted); text-decoration: none; border-bottom: 1px dotted var(--line); }
+  #icp-bar a:hover { color: var(--accent); border-bottom-color: var(--accent); }
 </style>
 </head>
 <body>
@@ -943,8 +947,9 @@ async function saveChanges(auto) {
 async function loadState() {
   const box = document.getElementById('status');
   if (!box) return;
+  let s = null;
   try {
-    const s = JSON.parse(await api('/api/state'));
+    s = JSON.parse(await api('/api/state'));
     box.innerHTML = `
       <div class="stat"><span>版本</span><b>${s.version}</b></div>
       <div class="stat"><span>在线 / 战场</span><b>${s.online} / ${s.playing}</b></div>
@@ -958,6 +963,23 @@ async function loadState() {
       ${s.boosts.map(b => `<div class="stat"><span>${b.type} x${b.multiplier}</span><b class="ok">${b.remaining}s</b></div>`).join('')}`;
   } catch (e) {
     box.textContent = '状态读取失败：' + e.message;
+  }
+  // 底部备案号：配置了才显示，并链到工信部备案系统
+  const icp = document.getElementById('icp-bar');
+  if (icp) {
+    const code = (s && s.icp) ? String(s.icp).trim() : '';
+    if (code) {
+      icp.innerHTML = '';
+      const a = document.createElement('a');
+      a.href = 'https://beian.miit.gov.cn/';
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.textContent = code;
+      icp.appendChild(a);
+      icp.hidden = false;
+    } else {
+      icp.hidden = true;
+    }
   }
 }
 
@@ -1038,5 +1060,6 @@ if (PLAYER_MODE) {
   setInterval(loadState, 5000);
 }
 </script>
+<footer id="icp-bar" hidden></footer>
 </body>
 </html>
