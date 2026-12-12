@@ -81,13 +81,16 @@ public final class NpcService implements Listener {
         private Location location;
         private String skin;
         private String name;
+        /** 所属地图 id；空字符串表示「全局」，任何地图都显示。 */
+        private String mapId;
 
-        private Npc(String id, NpcType type, Location location, String skin, String name) {
+        private Npc(String id, NpcType type, Location location, String skin, String name, String mapId) {
             this.id = id;
             this.type = type;
             this.location = location;
             this.skin = skin;
             this.name = name;
+            this.mapId = mapId == null ? "" : mapId;
         }
     }
 
@@ -125,10 +128,28 @@ public final class NpcService implements Listener {
             Location location = new Location(world,
                     section.getDouble("x"), section.getDouble("y"), section.getDouble("z"),
                     (float) section.getDouble("yaw"), 0.0F);
+            // 老数据没有 map 字段：按世界名反查地图，查不到就当「全局」
+            String mapId = section.getString("map");
+            if (mapId == null) {
+                mapId = mapIdOfWorld(world.getName());
+            }
             npcs.put(id, new Npc(id, type, location,
-                    section.getString("skin", ""), section.getString("name", "")));
+                    section.getString("skin", ""), section.getString("name", ""), mapId));
         }
         spawnAll();
+    }
+
+    /** 世界名 -> 地图 id；没注册成地图的世界返回空串（当作全局 NPC）。 */
+    private String mapIdOfWorld(String worldName) {
+        if (worldName == null || worldName.isBlank()) {
+            return "";
+        }
+        for (com.litebrawl.map.LiteMap map : plugin.maps().all()) {
+            if (worldName.equals(map.worldName())) {
+                return map.id();
+            }
+        }
+        return "";
     }
 
     public void save() {
@@ -143,6 +164,7 @@ public final class NpcService implements Listener {
             yml.set(base + "yaw", npc.location.getYaw());
             yml.set(base + "skin", npc.skin);
             yml.set(base + "name", npc.name);
+            yml.set(base + "map", npc.mapId);
         }
         try {
             if (!file.getParentFile().exists() && !file.getParentFile().mkdirs()) {
@@ -159,7 +181,9 @@ public final class NpcService implements Listener {
     public String create(NpcType type, Location location, Player creator) {
         String id = type.id() + "_" + (npcs.size() + 1);
         String skin = creator == null ? "" : creator.getName();
-        Npc npc = new Npc(id, type, location.clone(), skin, type.label());
+        // 归到「当前地图」名下：在 A 图放的 NPC 只在 A 图出现
+        String mapId = plugin.maps().active().map(com.litebrawl.map.LiteMap::id).orElse("");
+        Npc npc = new Npc(id, type, location.clone(), skin, type.label(), mapId);
         npcs.put(id, npc);
         save();
         spawn(npc);
@@ -240,61 +264,37 @@ public final class NpcService implements Listener {
     }
 
     /**
-     * 跟随地图切换：把 NPC 整体搬到新地图出生点附近。
+     * 跟随地图切换：只显示「属于当前地图」的 NPC。
      *
-     * <p>NPC 存的是绝对坐标，换图后它们还留在旧世界，玩家在新图看不到。
-     * 这里<b>不</b>按「相对出生点」算——NPC 常常放在大厅，离出生点几十格远，
-     * 那样算会飞到奇怪的位置。改成保留 NPC 之间的相对布局、整体平移到新图出生点，
-     * 所以「商店在左、外观在右」这种排布换图后仍然一致。</p>
-     *
-     * @return 迁移数量；{@code -1} 表示目标地图没设出生点、无从迁移
+     * <p>每张图各有一套 NPC：在 A 图放的只在 A 图出现，位置原样保留、不会迁移。
+     * {@code mapId} 为空的是老数据（或没归到任何地图），当作全局 NPC，任何图都显示。</p>
      */
-    public int relocateTo(com.litebrawl.map.LiteMap target) {
-        if (target == null) {
-            return 0;
-        }
-        if (!target.hasSpawn()) {
-            return -1;
-        }
-        Location spawn = target.spawn();
-        if (spawn == null || spawn.getWorld() == null || npcs.isEmpty()) {
-            return 0;
-        }
-        // 以当前所有 NPC 的质心为锚点，平移后布局不变
-        double cx = 0;
-        double cy = 0;
-        double cz = 0;
+    public void onMapSwitch() {
+        int shown = 0;
+        int hidden = 0;
         for (Npc npc : npcs.values()) {
-            cx += npc.location.getX();
-            cy += npc.location.getY();
-            cz += npc.location.getZ();
-        }
-        int total = npcs.size();
-        cx /= total;
-        cy /= total;
-        cz /= total;
-
-        int moved = 0;
-        for (Npc npc : npcs.values()) {
-            double dx = Math.max(-24.0, Math.min(24.0, npc.location.getX() - cx));
-            double dy = Math.max(-8.0, Math.min(8.0, npc.location.getY() - cy));
-            double dz = Math.max(-24.0, Math.min(24.0, npc.location.getZ() - cz));
-            Location next = spawn.clone().add(dx, dy, dz);
-            if (npc.location.getWorld() != null
-                    && npc.location.getWorld().equals(next.getWorld())
-                    && npc.location.distanceSquared(next) < 0.01) {
-                continue;
+            if (visibleHere(npc)) {
+                spawn(npc);
+                shown++;
+            } else {
+                despawn(npc.id);
+                hidden++;
             }
-            npc.location = next;
-            // spawn() 内部会先 despawn 旧的再生成
-            spawn(npc);
-            moved++;
         }
-        if (moved > 0) {
-            save();
-            plugin.getLogger().info("已把 " + moved + " 个 NPC 迁移到 " + target.displayName());
+        if (shown + hidden > 0) {
+            plugin.getLogger().info("地图切换：显示 " + shown + " 个 NPC，隐藏 " + hidden + " 个");
         }
-        return moved;
+    }
+
+    /** 这个 NPC 在当前地图上是否应该出现。 */
+    private boolean visibleHere(Npc npc) {
+        if (npc.mapId == null || npc.mapId.isBlank()) {
+            return true;   // 全局 NPC
+        }
+        return plugin.maps().active()
+                .map(com.litebrawl.map.LiteMap::id)
+                .map(npc.mapId::equals)
+                .orElse(true);
     }
 
     private Npc nearest(Location location, double radius) {
@@ -316,11 +316,15 @@ public final class NpcService implements Listener {
 
     public List<String> list() {
         List<String> result = new ArrayList<>();
+        String activeId = plugin.maps().active().map(com.litebrawl.map.LiteMap::id).orElse("");
         for (Npc npc : npcs.values()) {
-            result.add(npc.id + " " + npc.type.id() + " @ "
+            boolean here = visibleHere(npc);
+            String mapLabel = npc.mapId == null || npc.mapId.isBlank() ? "全局" : npc.mapId;
+            result.add((here ? "" : "[仅 " + mapLabel + "] ") + npc.id + " " + npc.type.id() + " @ "
                     + (npc.location.getWorld() == null ? "?" : npc.location.getWorld().getName())
                     + " " + Math.round(npc.location.getX()) + "," + Math.round(npc.location.getY())
                     + "," + Math.round(npc.location.getZ())
+                    + " map=" + mapLabel
                     + (npc.skin == null || npc.skin.isBlank() ? "" : " skin=" + npc.skin));
         }
         return result;
@@ -340,6 +344,11 @@ public final class NpcService implements Listener {
     public void start() {
         guard = plugin.getServer().getScheduler().runTaskTimer(plugin, () -> {
             for (Npc npc : npcs.values()) {
+                if (!visibleHere(npc)) {
+                    // 切图后旧的应该消失；这里兜底，防止事件路径漏掉
+                    despawn(npc.id);
+                    continue;
+                }
                 if (!exists(npc)) {
                     spawn(npc);
                 }
@@ -387,6 +396,11 @@ public final class NpcService implements Listener {
     }
 
     private void spawn(Npc npc) {
+        // 不属于当前地图的 NPC 不生成，也不残留实体
+        if (!visibleHere(npc)) {
+            despawn(npc.id);
+            return;
+        }
         World world = npc.location.getWorld();
         if (world == null) {
             return;
