@@ -408,6 +408,15 @@ public final class LiteBrawlPlugin extends JavaPlugin {
      */
     public void afterMapSwitch() {
         applyWorldRules();
+        // NPC 存的是绝对坐标，换图后必须先搬过去，否则玩家在新图看不到它们
+        var activeMap = maps.active().orElse(null);
+        if (activeMap != null) {
+            int moved = npcs.relocateTo(activeMap);
+            if (moved < 0) {
+                getLogger().warning("地图 " + activeMap.id()
+                        + " 还没设出生点，NPC 无法迁移（先 /map setspawn）");
+            }
+        }
         for (org.bukkit.entity.Player player : getServer().getOnlinePlayers()) {
             game.prepareLobby(player);
         }

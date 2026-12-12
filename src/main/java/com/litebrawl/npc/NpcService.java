@@ -239,6 +239,64 @@ public final class NpcService implements Listener {
         return true;
     }
 
+    /**
+     * 跟随地图切换：把 NPC 整体搬到新地图出生点附近。
+     *
+     * <p>NPC 存的是绝对坐标，换图后它们还留在旧世界，玩家在新图看不到。
+     * 这里<b>不</b>按「相对出生点」算——NPC 常常放在大厅，离出生点几十格远，
+     * 那样算会飞到奇怪的位置。改成保留 NPC 之间的相对布局、整体平移到新图出生点，
+     * 所以「商店在左、外观在右」这种排布换图后仍然一致。</p>
+     *
+     * @return 迁移数量；{@code -1} 表示目标地图没设出生点、无从迁移
+     */
+    public int relocateTo(com.litebrawl.map.LiteMap target) {
+        if (target == null) {
+            return 0;
+        }
+        if (!target.hasSpawn()) {
+            return -1;
+        }
+        Location spawn = target.spawn();
+        if (spawn == null || spawn.getWorld() == null || npcs.isEmpty()) {
+            return 0;
+        }
+        // 以当前所有 NPC 的质心为锚点，平移后布局不变
+        double cx = 0;
+        double cy = 0;
+        double cz = 0;
+        for (Npc npc : npcs.values()) {
+            cx += npc.location.getX();
+            cy += npc.location.getY();
+            cz += npc.location.getZ();
+        }
+        int total = npcs.size();
+        cx /= total;
+        cy /= total;
+        cz /= total;
+
+        int moved = 0;
+        for (Npc npc : npcs.values()) {
+            double dx = Math.max(-24.0, Math.min(24.0, npc.location.getX() - cx));
+            double dy = Math.max(-8.0, Math.min(8.0, npc.location.getY() - cy));
+            double dz = Math.max(-24.0, Math.min(24.0, npc.location.getZ() - cz));
+            Location next = spawn.clone().add(dx, dy, dz);
+            if (npc.location.getWorld() != null
+                    && npc.location.getWorld().equals(next.getWorld())
+                    && npc.location.distanceSquared(next) < 0.01) {
+                continue;
+            }
+            npc.location = next;
+            // spawn() 内部会先 despawn 旧的再生成
+            spawn(npc);
+            moved++;
+        }
+        if (moved > 0) {
+            save();
+            plugin.getLogger().info("已把 " + moved + " 个 NPC 迁移到 " + target.displayName());
+        }
+        return moved;
+    }
+
     private Npc nearest(Location location, double radius) {
         Npc best = null;
         double bestDistance = radius * radius;
