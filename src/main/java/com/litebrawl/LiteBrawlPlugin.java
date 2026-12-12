@@ -188,7 +188,7 @@ public final class LiteBrawlPlugin extends JavaPlugin {
         applyWorldRules();
         reloadChatFilter();
 
-        getLogger().info("LiteBrawl 已启用 · 存储=" + storage.describe());
+        printBanner();
         if (maps.active().isEmpty()) {
             getLogger().warning("还没有配置任何地图。使用 /maps create <目录名> <显示名> 开始。");
         }
@@ -245,28 +245,81 @@ public final class LiteBrawlPlugin extends JavaPlugin {
         }
     }
 
+    /**
+     * 启动横幅：一眼看清版本、存储、地图、网页、备份状态。
+     *
+     * <p>用制表线而不是 ASCII art——中文字符宽度不好对齐，字符画在日志里容易歪。
+     * 每行都以键名开头，grep「存储」「地图」仍能命中。</p>
+     */
+    private void printBanner() {
+        var activeMap = maps.active().orElse(null);
+        String mapLine = activeMap == null
+                ? "未配置（/maps create）"
+                : maps.all().size() + " 张 · 当前「" + activeMap.displayName() + "」";
+        String webLine;
+        if (!settings.webEnabled()) {
+            webLine = "已关闭";
+        } else {
+            webLine = (settings.webSslEnabled() ? "https" : "http") + "://"
+                    + settings.webBind() + ":" + settings.webPort()
+                    + (settings.webSslEnabled() ? "  [加密]" : "");
+        }
+        String backupLine = settings.backupEnabled() && settings.backupIntervalHours() > 0
+                ? "每 " + settings.backupIntervalHours() + " 小时 · 保留 " + settings.backupKeep() + " 份"
+                : "仅手动";
+        String filterLine = settings.chatFilterEnabled()
+                ? chatFilter.wordCount() + " 条词条 · " + settings.chatFilterAction()
+                : "未开启";
+
+        String line = "  ══════════════════════════════════════════════════════";
+        getLogger().info(line);
+        getLogger().info("   LiteBrawl " + getPluginMeta().getVersion() + "   已启用");
+        getLogger().info(line);
+        getLogger().info("   存储     " + shortStorage());
+        getLogger().info("   地图     " + mapLine);
+        getLogger().info("   网页     " + webLine);
+        getLogger().info("   备份     " + backupLine);
+        getLogger().info("   违禁词   " + filterLine);
+        getLogger().info(line);
+    }
+
+    /** 把 "SQLite D:\\...\\litebrawl.db" 缩成 "SQLite · litebrawl.db"，横幅才对得齐。 */
+    private String shortStorage() {
+        String describe = storage.describe();
+        int space = describe.indexOf(' ');
+        if (space <= 0) {
+            return describe;
+        }
+        String type = describe.substring(0, space);
+        String path = describe.substring(space + 1).trim();
+        int slash = Math.max(path.lastIndexOf('\\'), path.lastIndexOf('/'));
+        String name = slash >= 0 ? path.substring(slash + 1) : path;
+        return type + " · " + name;
+    }
+
     /** 首次安装时打印一份上手清单，顺便写一份 txt 到插件目录。 */
     private void printFirstRunGuide() {
         String[] lines = {
                 "",
-                "========================================",
-                " LiteBrawl 首次安装 · 三步开玩",
-                "========================================",
-                " 1) 把地图世界文件夹放进服务端根目录",
-                " 2) /maps create <文件夹名> <显示名>",
-                " 3) /map setspawn   然后   /map scan",
+                "  ┌─ 首次安装 · 三步开玩 ──────────────────────────────",
+                "  │  ① 把地图世界文件夹放进服务端根目录",
+                "  │  ② /maps create <文件夹名> <显示名>",
+                "  │  ③ /map setspawn   然后   /map scan",
+                "  └────────────────────────────────────────────────────",
                 "",
-                " 可选：",
-                "   /map bar set <榜单>   在脚下生成全息榜（左键/右键切时间维度）",
-                "   /lb npc set shop      在脚下生成商店 NPC",
-                "   /lb boost start coins 600 2   开 10 分钟双倍硬币",
-                "   /lb status            随时查看运行状态",
+                "  ┌─ 可选 ─────────────────────────────────────────────",
+                "  │  /map bar set <榜单>          脚下生成全息榜（左右键切时间）",
+                "  │  /lb npc set shop             脚下生成商店 NPC",
+                "  │  /lb boost start coins 600 2  开 10 分钟双倍硬币",
+                "  │  /lb status                   随时查看运行状态",
+                "  └────────────────────────────────────────────────────",
                 "",
-                " 配置都在 plugins/LiteBrawl/ 下：",
-                "   config.yml    主配置（装备/经济/地图/假人/外观…）",
-                "   messages.yml  播报文案",
-                "   详细说明见插件目录的 README.md",
-                "========================================",
+                "  ┌─ 配置文件 plugins/LiteBrawl/ ───────────────────────",
+                "  │  config.yml      主配置（装备/经济/地图/假人/外观…）",
+                "  │  messages.yml    播报文案",
+                "  │  快速上手.txt     同一份清单",
+                "  └────────────────────────────────────────────────────",
+                "",
         };
         for (String line : lines) {
             getLogger().info(line);
