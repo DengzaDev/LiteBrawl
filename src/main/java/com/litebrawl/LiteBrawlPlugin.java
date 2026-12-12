@@ -402,6 +402,11 @@ public final class LiteBrawlPlugin extends JavaPlugin {
         bots.restart();
         applyWorldRules();
         reloadChatFilter();
+        // 端口 / HTTPS 证书改了要重建监听。延迟半秒再重启：
+        // 否则会把正在处理的 /api/reload 请求连接直接掐断，前端看到"响应中断"。
+        if (web != null) {
+            getServer().getScheduler().runTaskLater(this, () -> web.restart(), 10L);
+        }
     }
 
     /**

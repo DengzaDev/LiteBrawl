@@ -60,10 +60,17 @@ public final class WebConfigServer {
         }
         String bind = plugin.settings().webBind();
         int port = plugin.settings().webPort();
+        boolean ssl = plugin.settings().webSslEnabled();
         try {
-            server = HttpServer.create(new InetSocketAddress(bind, port), 0);
-        } catch (IOException ex) {
-            plugin.getLogger().warning("网页管理启动失败（端口 " + port + "）: " + ex.getMessage());
+            server = ssl ? createHttpsServer(bind, port)
+                    : HttpServer.create(new InetSocketAddress(bind, port), 0);
+        } catch (Exception ex) {
+            plugin.getLogger().warning("网页管理启动失败（" + (ssl ? "HTTPS" : "HTTP")
+                    + " 端口 " + port + "）: " + ex.getMessage());
+            if (ssl) {
+                plugin.getLogger().warning("HTTPS 没能起来，本次不会回退成 HTTP；"
+                        + "检查 web.ssl.keystore / password，或先把 web.ssl.enabled 关掉");
+            }
             return;
         }
         server.createContext("/", this::handleIndex);
@@ -137,15 +144,66 @@ public final class WebConfigServer {
         }
     }
 
+    /** 重启网页服务：改了端口/证书后调用，避免为了换证书重启整个服务器。 */
+    public void restart() {
+        stop();
+        start();
+    }
+
     public void stop() {        if (server != null) {
             server.stop(0);
             server = null;
         }
     }
 
+    /**
+     * 按配置创建 HTTPS 服务端。
+     *
+     * <p>证书用 JDK 自带的 KeyStore 读取：{@code .p12} 按 PKCS12、{@code .jks} 按 JKS。
+     * 失败时直接抛出，由调用方决定是否拒绝启动——不静默回退成 HTTP，
+     * 否则管理员以为开了 HTTPS，实际还在明文传输 token。</p>
+     */
+    private com.sun.net.httpserver.HttpsServer createHttpsServer(String bind, int port) throws Exception {
+        String keystoreName = plugin.settings().webSslKeystore();
+        String password = plugin.settings().webSslPassword();
+        File file = new File(plugin.getDataFolder(), keystoreName);
+        if (!file.isFile()) {
+            throw new IOException("找不到证书文件: " + file.getAbsolutePath());
+        }
+        if (password == null || password.isEmpty()) {
+            throw new IOException("web.ssl.password 不能为空");
+        }
+        String type = keystoreName.toLowerCase(Locale.ROOT).endsWith(".jks") ? "JKS" : "PKCS12";
+        java.security.KeyStore keyStore = java.security.KeyStore.getInstance(type);
+        try (InputStream in = Files.newInputStream(file.toPath())) {
+            keyStore.load(in, password.toCharArray());
+        }
+        javax.net.ssl.KeyManagerFactory kmf = javax.net.ssl.KeyManagerFactory
+                .getInstance(javax.net.ssl.KeyManagerFactory.getDefaultAlgorithm());
+        kmf.init(keyStore, password.toCharArray());
+        javax.net.ssl.SSLContext context = javax.net.ssl.SSLContext.getInstance("TLS");
+        context.init(kmf.getKeyManagers(), null, null);
+
+        com.sun.net.httpserver.HttpsServer https =
+                com.sun.net.httpserver.HttpsServer.create(new InetSocketAddress(bind, port), 0);
+        https.setHttpsConfigurator(new com.sun.net.httpserver.HttpsConfigurator(context) {
+            @Override
+            public void configure(com.sun.net.httpserver.HttpsParameters params) {
+                javax.net.ssl.SSLEngine engine = getSSLContext().createSSLEngine();
+                params.setNeedClientAuth(false);
+                params.setCipherSuites(engine.getEnabledCipherSuites());
+                params.setProtocols(engine.getEnabledProtocols());
+                params.setSSLParameters(getSSLContext().getDefaultSSLParameters());
+            }
+        });
+        plugin.getLogger().info("HTTPS 已启用（证书: " + keystoreName + "，类型 " + type + "）");
+        return https;
+    }
+
     /** 不含 token 的地址，用于日志打印。 */
     public String baseUrl() {
-        return "http://" + plugin.settings().webBind() + ":" + plugin.settings().webPort();
+        String scheme = plugin.settings().webSslEnabled() ? "https" : "http";
+        return scheme + "://" + plugin.settings().webBind() + ":" + plugin.settings().webPort();
     }
 
     /** 带 token 的地址，只在自动打开浏览器时用（会进浏览器历史）。 */
@@ -999,6 +1057,12 @@ public final class WebConfigServer {
             h = h.substring(0, colon);
         }
         h = h.replace("[", "").replace("]", "");
+        // 配置的域名白名单：用域名访问（尤其 HTTPS）时 Host 是域名，必须放行
+        for (String allowed : plugin.settings().webAllowedHosts()) {
+            if (allowed.equals(h)) {
+                return true;
+            }
+        }
         return h.equals("localhost") || h.equals("127.0.0.1") || h.equals("::1")
                 || h.equals("0.0.0.0") || h.equals(plugin.settings().webBind().toLowerCase(Locale.ROOT));
     }

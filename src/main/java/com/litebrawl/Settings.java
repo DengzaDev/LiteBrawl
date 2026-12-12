@@ -1350,6 +1350,36 @@ public final class Settings {
         return plugin.getConfig().getString("web.icp", "");
     }
 
+    /** 是否用 HTTPS 提供网页控制台。 */
+    public boolean webSslEnabled() {
+        return plugin.getConfig().getBoolean("web.ssl.enabled", false);
+    }
+
+    /** 证书文件（PKCS12 或 JKS），相对于插件数据目录。 */
+    public String webSslKeystore() {
+        return plugin.getConfig().getString("web.ssl.keystore", "web.p12");
+    }
+
+    public String webSslPassword() {
+        return plugin.getConfig().getString("web.ssl.password", "");
+    }
+
+    /**
+     * 允许的 Host 白名单（小写）。
+     *
+     * <p>默认只认本机；用域名访问（尤其是 HTTPS）时必须把域名加进来，
+     * 否则 Host 校验会直接 403。</p>
+     */
+    public List<String> webAllowedHosts() {
+        List<String> result = new ArrayList<>();
+        for (String raw : plugin.getConfig().getStringList("web.allowed-hosts")) {
+            if (raw != null && !raw.isBlank()) {
+                result.add(raw.trim().toLowerCase(Locale.ROOT));
+            }
+        }
+        return result;
+    }
+
     // ---------------- 违禁词过滤 ----------------
 
     public boolean chatFilterEnabled() {

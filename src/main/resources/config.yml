@@ -601,6 +601,16 @@ web:
   open-browser: true
   # 网页底部的备案号（例如 京ICP备12345678号-1）；留空则不显示
   icp: ""
+  # 允许访问的 Host 白名单；用域名访问时必须填，例如 [ mc.example.com ]
+  # 只从本机 127.0.0.1 访问的话留空即可
+  allowed-hosts: []
+  # HTTPS 证书：开启后控制台走 https，需要提供 PKCS12/JKS 证书文件
+  ssl:
+    enabled: false
+    # 证书文件，放在 plugins/LiteBrawl/ 下；.p12 按 PKCS12 读，.jks 按 JKS 读
+    keystore: web.p12
+    # keystore 密码（与 keytool 生成时一致）
+    password: ""
 
 # ---------------- 自动备份 ----------------
 # 把所有配置文件和数据库打成 zip 放到 plugins/LiteBrawl/backups/
