@@ -88,7 +88,7 @@ public final class ShopService {
                 plugin.getLogger().warning("shop.items." + key + " 的 material 无效: " + rawMaterial);
                 continue;
             }
-            int page = Math.max(0, entry.getInt("page", 0));
+            int page = Math.max(0, Math.min(64, entry.getInt("page", 0)));
             int slot = entry.getInt("slot", 0);
             if (slot < 0 || slot >= contentSize) {
                 plugin.getLogger().warning("shop.items." + key + " 的 slot " + slot

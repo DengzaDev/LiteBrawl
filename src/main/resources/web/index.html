@@ -393,6 +393,7 @@
       <h4>快捷操作</h4>
       <div class="actions">
         <button class="ghost" data-action="backup">备份配置文件</button>
+        <button class="ghost" data-action="backups">查看备份列表</button>
         <button class="ghost" data-action="map_next">立即切到下一张图</button>
         <button class="ghost" data-action="scan">扫描出生方块</button>
         <button class="ghost" data-action="boost_stop">关闭所有加成</button>
@@ -1278,6 +1279,7 @@ async function loadState() {
       <div class="stat"><span>假人</span><b>${s.bots}</b></div>
       <div class="stat"><span>TPS</span><b class="${s.tps >= 18 ? 'ok' : 'warn'}">${s.tps}</b></div>
       <div class="stat"><span>地图</span><b>${s.maps.length}</b></div>
+      <div class="stat"><span>商品 / 外观</span><b>${s.shopItems} / ${s.cosmeticItems}</b></div>
       <div class="stat"><span>当前地图</span><b>${escapeHtml(s.activeMap || '无')}</b></div>
       <div class="stat"><span>轮换</span><b>${escapeHtml(s.rotation.mode)}${s.rotation.remaining > 0 ? ' · ' + s.rotation.remaining + 's' : ''}</b></div>
       <div class="stat"><span>投票数</span><b>${s.rotation.votes}</b></div>

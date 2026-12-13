@@ -38,7 +38,7 @@ public final class ShopItem {
         this.page = Math.max(0, page);
         this.slot = slot;
         this.material = material;
-        this.amount = Math.max(1, amount);
+        this.amount = Math.max(1, Math.min(material.getMaxStackSize(), amount));
         this.price = Math.max(0L, price);
         this.name = name == null || name.isBlank() ? key : name;
         this.lore = lore == null ? List.of() : List.copyOf(lore);

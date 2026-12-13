@@ -283,6 +283,8 @@ public final class WebConfigServer {
         sb.append(",\"playing\":").append(Bukkit.getOnlinePlayers().stream()
                 .filter(plugin.game()::isPlaying).count());
         sb.append(",\"bots\":").append(plugin.bots().count());
+        sb.append(",\"shopItems\":").append(plugin.shop().items().size());
+        sb.append(",\"cosmeticItems\":").append(plugin.cosmetics().all().size());
         sb.append(",\"tps\":").append(String.format(Locale.ROOT, "%.1f", Bukkit.getTPS()[0]));
         sb.append(",\"activeMap\":").append(q(plugin.maps().activeId() == null ? "" : plugin.maps().activeId()));
         // 页面底部备案号；空串表示不显示
@@ -740,6 +742,10 @@ public final class WebConfigServer {
                 plugin.getServer().getScheduler().runTaskAsynchronously(plugin,
                         () -> plugin.backups().create("网页"));
                 yield "已在后台开始备份（结果看控制台日志，或用 /lb backup list 查看）";
+            }
+            case "backups" -> {
+                List<String> backups = plugin.backups().list();
+                yield backups.isEmpty() ? "还没有备份" : String.join(" | ", backups);
             }
             case "map_next" -> {
                 plugin.rotation().rotate();
