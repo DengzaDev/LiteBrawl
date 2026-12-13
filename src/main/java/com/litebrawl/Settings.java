@@ -128,7 +128,7 @@ public final class Settings {
     private int protectionSeconds = 3;
     private boolean protectionBlockDamage = true;
 
-    private boolean hotfixAutoLoad = true;
+    private boolean hotfixAutoLoad = false;
 
     private boolean tabEnabled = true;
     private int tabUpdateSeconds = 5;
@@ -360,7 +360,7 @@ public final class Settings {
         protectionSeconds = Math.max(0, Math.min(60, c.getInt("protection.seconds", 3)));
         protectionBlockDamage = c.getBoolean("protection.block-dealing", true);
 
-        hotfixAutoLoad = c.getBoolean("hotfix.auto-load", true);
+        hotfixAutoLoad = c.getBoolean("hotfix.auto-load", false);
 
         tabEnabled = c.getBoolean("tab.enabled", true);
         tabUpdateSeconds = Math.max(1, Math.min(60, c.getInt("tab.update-seconds", 5)));
@@ -541,7 +541,11 @@ public final class Settings {
         if (table == null || table.isBlank()) {
             return "litebrawl_profiles";
         }
-        return table.replaceAll("[^A-Za-z0-9_]", "");
+        String sanitized = table.replaceAll("[^A-Za-z0-9_]", "");
+        if (sanitized.isBlank()) {
+            return "litebrawl_profiles";
+        }
+        return sanitized.length() > 64 ? sanitized.substring(0, 64) : sanitized;
     }
 
     private static int clamp(int value, int min, int max) {

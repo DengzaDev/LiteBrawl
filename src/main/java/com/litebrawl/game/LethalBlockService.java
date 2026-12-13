@@ -46,7 +46,8 @@ public final class LethalBlockService {
             return;
         }
         for (Player player : Bukkit.getOnlinePlayers()) {
-            if (player.isDead() || player.getGameMode() == GameMode.SPECTATOR) {
+            if (!plugin.game().isPlaying(player) || player.isDead()
+                    || player.getGameMode() == GameMode.SPECTATOR) {
                 continue;
             }
             if (player.hasPermission("litebrawl.bypass.lethal")) {
@@ -54,7 +55,7 @@ public final class LethalBlockService {
             }
             Location location = player.getLocation();
             World world = location.getWorld();
-            if (world == null) {
+            if (world == null || !plugin.maps().isManagedWorld(world)) {
                 continue;
             }
             Material below = world.getBlockAt(location.getBlockX(), location.getBlockY() - 1,
@@ -79,7 +80,7 @@ public final class LethalBlockService {
             }
             Location location = living.getLocation();
             World world = location.getWorld();
-            if (world == null) {
+            if (world == null || !plugin.maps().isManagedWorld(world)) {
                 continue;
             }
             Material below = world.getBlockAt(location.getBlockX(), location.getBlockY() - 1,

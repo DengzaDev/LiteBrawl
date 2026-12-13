@@ -45,8 +45,15 @@ public final class BoardService implements Listener {
     private final LiteBrawlPlugin plugin;
     private final File file;
     private final Map<String, Panel> panels = new LinkedHashMap<>();
+    private final Map<BoardType, List<BoardRow>> cache = new LinkedHashMap<>();
+    private final java.util.Set<String> pendingRefresh = new java.util.HashSet<>();
+    private long generation;
+    private volatile boolean stopping;
 
     private BukkitTask task;
+
+    private record BoardRow(String name, String value) {
+    }
 
     /** 一块榜单面板。 */
     private static final class Panel {
@@ -147,6 +154,8 @@ public final class BoardService implements Listener {
     }
 
     public void reload() {
+        generation++;
+        pendingRefresh.clear();
         removeAllEntities();
         load();
         refreshAll();
@@ -155,12 +164,16 @@ public final class BoardService implements Listener {
     // ---------------- 生命周期 ----------------
 
     public void start() {
+        stopping = false;
         refreshAll();
         long ticks = plugin.settings().boardUpdateSeconds() * 20L;
         task = Bukkit.getScheduler().runTaskTimer(plugin, this::refreshAll, ticks, ticks);
     }
 
     public void shutdown() {
+        stopping = true;
+        generation++;
+        pendingRefresh.clear();
         if (task != null) {
             task.cancel();
             task = null;
@@ -235,11 +248,74 @@ public final class BoardService implements Listener {
     }
 
     private void refresh(String family) {
+        if (stopping) {
+            return;
+        }
         Panel panel = panels.get(family);
         if (panel == null || panel.location.getWorld() == null) {
             return;
         }
-        Component text = buildText(panel.type);
+        BoardType type = panel.type;
+        long requestGeneration = generation;
+        if (!pendingRefresh.add(family)) {
+            return;
+        }
+        plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> {
+            List<BoardRow> rows;
+            try {
+                rows = loadRows(type);
+            } catch (RuntimeException ex) {
+                plugin.getLogger().warning("异步读取全息榜失败 (" + type.id() + "): " + ex.getMessage());
+                rows = List.of();
+            }
+            List<BoardRow> loaded = rows;
+            if (!plugin.isEnabled()) {
+                return;
+            }
+            plugin.getServer().getScheduler().runTask(plugin, () -> {
+                pendingRefresh.remove(family);
+                if (stopping) {
+                    return;
+                }
+                if (requestGeneration != generation) {
+                    refresh(family);
+                    return;
+                }
+                Panel current = panels.get(family);
+                if (current == null || current.type != type) {
+                    if (current != null) {
+                        refresh(family);
+                    }
+                    return;
+                }
+                cache.put(type, loaded);
+                render(family, type);
+            });
+        });
+    }
+
+    private List<BoardRow> loadRows(BoardType type) {
+        List<Profile> top = plugin.profiles().topPeriod(type.period(), type.column(),
+                plugin.settings().boardMaxLines());
+        List<BoardRow> rows = new ArrayList<>(top.size());
+        for (Profile profile : top) {
+            String value = switch (type.column()) {
+                case "experience" -> String.valueOf(plugin.profiles().levelOf(profile.getExperience()));
+                case "coins" -> String.valueOf(profile.getCoins());
+                case "deaths" -> String.valueOf(profile.getDeaths());
+                default -> String.valueOf(profile.getKills());
+            };
+            rows.add(new BoardRow(profile.getName(), value));
+        }
+        return rows;
+    }
+
+    private void render(String family, BoardType type) {
+        Panel panel = panels.get(family);
+        if (panel == null || panel.location.getWorld() == null) {
+            return;
+        }
+        Component text = buildText(type);
 
         TextDisplay display = findEntity(panel.location, DISPLAY_TAG + family, TextDisplay.class);
         if (display == null) {
@@ -288,25 +364,18 @@ public final class BoardService implements Listener {
 
     private Component buildText(BoardType type) {
         String label = label(type);
-        List<Profile> top = plugin.profiles().topPeriod(type.period(), type.column(),
-                plugin.settings().boardMaxLines());
+        List<BoardRow> top = cache.getOrDefault(type, List.of());
 
         Component result = Msg.mini(Msg.replace(plugin.settings().boardTitle(), "board", label));
         if (top.isEmpty()) {
             return result.append(Component.newline()).append(Msg.mini(plugin.settings().boardEmpty()));
         }
         int rank = 1;
-        for (Profile profile : top) {
-            String value = switch (type.column()) {
-                case "experience" -> String.valueOf(plugin.profiles().levelOf(profile.getExperience()));
-                case "coins" -> String.valueOf(profile.getCoins());
-                case "deaths" -> String.valueOf(profile.getDeaths());
-                default -> String.valueOf(profile.getKills());
-            };
+        for (BoardRow row : top) {
             String line = Msg.replace(plugin.settings().boardLine(),
                     "rank", String.valueOf(rank++),
-                    "player", profile.getName(),
-                    "value", value);
+                    "player", row.name(),
+                    "value", row.value());
             result = result.append(Component.newline()).append(Msg.mini(line));
         }
         if (type.cycle().size() > 1) {

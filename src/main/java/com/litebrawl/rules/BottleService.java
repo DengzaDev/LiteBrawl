@@ -52,7 +52,9 @@ public final class BottleService implements Listener {
             return;
         }
         for (Player player : Bukkit.getOnlinePlayers()) {
-            sweep(player);
+            if (plugin.game().isPlaying(player)) {
+                sweep(player);
+            }
         }
     }
 
@@ -83,6 +85,9 @@ public final class BottleService implements Listener {
             return;
         }
         Player player = event.getPlayer();
+        if (!plugin.game().isPlaying(player)) {
+            return;
+        }
         Bukkit.getScheduler().runTask(plugin, () -> {
             if (player.isOnline()) {
                 sweep(player);
@@ -97,6 +102,9 @@ public final class BottleService implements Listener {
             return;
         }
         if (!(event.getEntity() instanceof Player)) {
+            return;
+        }
+        if (!plugin.game().isPlaying((Player) event.getEntity())) {
             return;
         }
         if (event.getItem().getItemStack().getType() == Material.GLASS_BOTTLE) {

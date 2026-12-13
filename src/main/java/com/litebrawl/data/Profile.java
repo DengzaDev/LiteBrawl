@@ -26,6 +26,8 @@ public final class Profile {
     private int kills;
     private int deaths;
     private int assists;
+    private int quiverBonus;
+    private String pendingItems = "";
     private volatile boolean dirty;
     /** 每次修改自增，用于判断异步保存期间是否又被改过。 */
     private long revision;
@@ -53,6 +55,8 @@ public final class Profile {
         public final int kills;
         public final int deaths;
         public final int assists;
+        public final int quiverBonus;
+        public final String pendingItems;
         public final String cosmetics;
         public final String settings;
         /** 生成快照时的版本号，保存完成后用它判断要不要清 dirty。 */
@@ -66,6 +70,8 @@ public final class Profile {
             this.kills = profile.kills;
             this.deaths = profile.deaths;
             this.assists = profile.assists;
+            this.quiverBonus = profile.quiverBonus;
+            this.pendingItems = profile.pendingItems;
             this.cosmetics = profile.serializeCosmeticsLocked();
             this.settings = profile.serializeSettingsLocked();
             this.revision = profile.revision;
@@ -202,6 +208,47 @@ public final class Profile {
     public synchronized void addAssists(int amount) {
         this.assists = Math.max(0, this.assists + amount);
         touch();
+    }
+
+    public synchronized int quiverBonus() {
+        return quiverBonus;
+    }
+
+    public synchronized void setQuiverBonus(int quiverBonus) {
+        this.quiverBonus = Math.max(0, quiverBonus);
+        touch();
+    }
+
+    /** 商店待发放物品的序列化串；编码格式由 ShopService 负责。 */
+    public synchronized String pendingItems() {
+        return pendingItems;
+    }
+
+    public synchronized void setPendingItems(String pendingItems) {
+        this.pendingItems = pendingItems == null ? "" : pendingItems;
+        touch();
+    }
+
+    /**
+     * 在同一把锁内完成扣款和权益变更，保证保存快照不会只看到其中一半。
+     */
+    public synchronized boolean spendCoinsAtomically(long amount, Runnable changes) {
+        if (amount < 0L || changes == null) {
+            return false;
+        }
+        if (coins < amount) {
+            return false;
+        }
+        coins -= amount;
+        changes.run();
+        touch();
+        return true;
+    }
+
+    /** 从数据库加载购买状态时不制造脏数据。 */
+    public synchronized void loadPurchaseState(int quiverBonus, String pendingItems) {
+        this.quiverBonus = Math.max(0, quiverBonus);
+        this.pendingItems = pendingItems == null ? "" : pendingItems;
     }
 
     public boolean isDirty() {

@@ -100,12 +100,14 @@ public final class LiteBrawlPlugin extends JavaPlugin {
     private BackupService backups;
     private BoardPanelGui boardPanel;
     private ScoreboardService sidebar;
+    private boolean placeholderStarted;
 
     @Override
     public void onEnable() {
         boolean firstInstall = !new java.io.File(getDataFolder(), "config.yml").exists();
         this.firstRun = firstInstall;
         saveDefaultConfig();
+        migrateHotfixSafety();
         this.settings = new Settings(this);
 
         this.storage = new SqlStorage(this, settings);
@@ -187,6 +189,7 @@ public final class LiteBrawlPlugin extends JavaPlugin {
         hotfixes.autoLoad();
         applyWorldRules();
         reloadChatFilter();
+        startPlaceholderApi();
 
         printBanner();
         if (maps.active().isEmpty()) {
@@ -359,6 +362,7 @@ public final class LiteBrawlPlugin extends JavaPlugin {
 
     @Override
     public void onDisable() {
+        stopPlaceholderApi();
         if (backups != null) {
             backups.stop();
         }
@@ -391,7 +395,7 @@ public final class LiteBrawlPlugin extends JavaPlugin {
             npcs.removeAll();
         }
         if (hotfixes != null) {
-            hotfixes.unloadAll();
+            hotfixes.unloadAllQuietly();
         }
         if (teams != null) {
             teams.clearAll();
@@ -435,6 +439,9 @@ public final class LiteBrawlPlugin extends JavaPlugin {
     /** /litebrawl reload：重读磁盘配置 + 重建运行时组件。 */
     public void reload() {
         reloadConfig();
+        if (hotfixes != null) {
+            hotfixes.reapplyLoadedRules();
+        }
         reloadRuntime();
     }
 
@@ -478,7 +485,7 @@ public final class LiteBrawlPlugin extends JavaPlugin {
     }
 
     /**
-     * 把 {@code world.*} 配置应用到所有已加载世界。
+     * 把 {@code world.*} 配置只应用到已注册地图世界。
      *
      * <p>昼夜更替 = {@code doDaylightCycle}，天气轮换 = {@code doWeatherCycle}；
      * 两个都默认关闭，让地图保持静态（时间不走、天气不变），保证每局环境一致。</p>
@@ -486,7 +493,15 @@ public final class LiteBrawlPlugin extends JavaPlugin {
     public void applyWorldRules() {
         boolean dayNight = settings.dayNightCycle();
         boolean weather = settings.weatherCycle();
-        for (org.bukkit.World world : getServer().getWorlds()) {
+        java.util.Set<org.bukkit.World> managed = java.util.Collections.newSetFromMap(
+                new java.util.IdentityHashMap<>());
+        for (var map : maps.all()) {
+            org.bukkit.World world = map.world();
+            if (world != null) {
+                managed.add(world);
+            }
+        }
+        for (org.bukkit.World world : managed) {
             world.setGameRule(org.bukkit.GameRule.DO_DAYLIGHT_CYCLE, dayNight);
             world.setGameRule(org.bukkit.GameRule.DO_WEATHER_CYCLE, weather);
         }
@@ -498,6 +513,16 @@ public final class LiteBrawlPlugin extends JavaPlugin {
             getConfig().set(entry.getKey(), entry.getValue());
         }
         reloadRuntime();
+    }
+
+    /** 第三方监听器异常不能把 LiteBrawl 的主流程一起打断。 */
+    public void callApiEvent(org.bukkit.event.Event event) {
+        try {
+            getServer().getPluginManager().callEvent(event);
+        } catch (Throwable ex) {
+            getLogger().warning("附属插件处理 " + event.getClass().getSimpleName()
+                    + " 时抛出异常: " + ex.getMessage());
+        }
     }
 
     private void registerListeners() {
@@ -532,6 +557,52 @@ public final class LiteBrawlPlugin extends JavaPlugin {
             command.setExecutor(root);
             command.setTabCompleter(root);
         }
+    }
+
+    private void startPlaceholderApi() {
+        if (getServer().getPluginManager().getPlugin("PlaceholderAPI") == null) {
+            return;
+        }
+        try {
+            Class.forName("com.litebrawl.integration.PlaceholderHook")
+                    .getMethod("start", LiteBrawlPlugin.class)
+                    .invoke(null, this);
+            placeholderStarted = true;
+            getLogger().info("PlaceholderAPI 占位符已注册: %litebrawl_<key>%");
+        } catch (Throwable ex) {
+            getLogger().warning("PlaceholderAPI 接入失败: " + ex.getMessage());
+        }
+    }
+
+    /**
+     * 旧版模板默认 auto-load=true。升级到安全版本时自动关闭一次，
+     * 用户确认后仍可手动改回 true。
+     */
+    private void migrateHotfixSafety() {
+        if (getConfig().getBoolean("hotfix.security-reviewed", false)) {
+            return;
+        }
+        if (getConfig().getBoolean("hotfix.auto-load", false)) {
+            getConfig().set("hotfix.auto-load", false);
+            getLogger().warning("检测到旧版热更新自动加载配置，出于安全考虑已自动关闭；"
+                    + "确认文件可信后可手动改回 hotfix.auto-load: true");
+        }
+        getConfig().set("hotfix.security-reviewed", true);
+        saveConfig();
+    }
+
+    private void stopPlaceholderApi() {
+        if (!placeholderStarted) {
+            return;
+        }
+        try {
+            Class.forName("com.litebrawl.integration.PlaceholderHook")
+                    .getMethod("stop")
+                    .invoke(null);
+        } catch (Throwable ex) {
+            getLogger().warning("注销 PlaceholderAPI 扩展失败: " + ex.getMessage());
+        }
+        placeholderStarted = false;
     }
 
     public Settings settings() {

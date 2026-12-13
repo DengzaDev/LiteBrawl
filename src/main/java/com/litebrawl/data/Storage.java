@@ -1,7 +1,6 @@
 package com.litebrawl.data;
 
 import java.util.List;
-import java.util.Optional;
 import java.util.UUID;
 
 /** 存储后端抽象：SQLite 与 MySQL 都实现这一层。 */
@@ -9,9 +8,34 @@ public interface Storage extends AutoCloseable {
 
     void init() throws Exception;
 
-    Optional<Profile> find(UUID uuid);
+    /**
+     * 查找玩家档案。必须区分「没有这个玩家」和「读取失败」：
+     * 后者一旦被当成新玩家，后续保存会覆盖原有资产。
+     */
+    FindResult find(UUID uuid);
 
     void save(Profile profile);
+
+    enum FindStatus {
+        FOUND,
+        NOT_FOUND,
+        FAILED
+    }
+
+    record FindResult(FindStatus status, Profile profile, String error) {
+
+        public static FindResult found(Profile profile) {
+            return new FindResult(FindStatus.FOUND, profile, null);
+        }
+
+        public static FindResult notFound() {
+            return new FindResult(FindStatus.NOT_FOUND, null, null);
+        }
+
+        public static FindResult failed(String error) {
+            return new FindResult(FindStatus.FAILED, null, error);
+        }
+    }
 
     /**
      * 取排行榜。

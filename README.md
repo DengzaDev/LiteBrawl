@@ -100,7 +100,7 @@ cd LiteBrawl
 mvn -B package
 ```
 
-产物：`target/LiteBrawl-1.0.4-Release.jar`。
+产物：`target/LiteBrawl-1.0.5-Release.jar`。
 SQLite 与 MySQL 驱动已经 shade 进包里，服务器上不需要额外装依赖。
 
 ### 部署
@@ -191,6 +191,8 @@ SQLite 与 MySQL 驱动已经 shade 进包里，服务器上不需要额外装�
 | `/lb bot spawn [数量]` / `clear` / `count` | 手动控制陪练假人 |
 | `/lb npc set <shop\|cosmetic\|board>` | 在脚下创建功能 NPC |
 | `/lb npc move` / `remove` / `name <名字>` / `skin <玩家>` / `list` | 操作最近的 NPC |
+| `/lb kit save <id> [名称]` | 把当前快捷栏中的剑/弓/箭/食物位置保存成装备预设 |
+| `/lb kit list` / `remove <id>` | 查看 / 删除服务器装备预设 |
 | `/lb boost start <coins\|exp\|both> <秒> [倍率] [玩家,...]` | 开启加成 |
 | `/lb boost stop <coins\|exp\|both>` / `info` | 关闭 / 查看加成 |
 | `/lb boost schedule add\|list\|remove` | 每天定时的加成 |
@@ -323,7 +325,7 @@ shop:
 ```
 
 **商店是「先下单、下场发放」**：大厅买的东西不进背包，等下次点「开始」时和装备一起发，
-避免大厅囤货。
+避免大厅囤货。待发放物品和箭袋扩容会写入玩家档案，服务器正常重启不会丢。
 
 ### 外观 `cosmetics`
 
@@ -448,6 +450,10 @@ http://127.0.0.1:8787/?token=<web.token>
 
 `plugins/LiteBrawl/HotFix/*.hotfix`（其实是 zip）可以在不重启的情况下改变行为。v2 格式：
 
+> 出于安全考虑，`hotfix.auto-load` 默认关闭。热更新可以执行控制台命令和加载新类，
+> 等同安装插件，只应手动加载完全可信的文件。旧版配置首次升级时，如果原本开启了自动加载，
+> 会安全迁移为关闭一次；确认来源可信后可手动重新打开。
+
 ```yaml
 id: balance-tweak
 api: 2
@@ -482,6 +488,9 @@ options:
 
 **能力边界（JVM 限制，不是实现取巧）**：能热改配置、执行命令、加载**新类名**的模块；
 不能替换已经加载过的类（比如改 `GameService` 的逻辑），那种必须重启。
+
+已加载的 `rules` 在 `/litebrawl reload` 后会继续生效；两个同时加载的热更新不允许覆盖同一个配置键，
+避免卸载其中一个时误删另一个的改动。
 
 ## 加成与反刷分
 
@@ -546,8 +555,12 @@ deaths      INT,
 assists     INT,
 updated_at  BIGINT,
 cosmetics   VARCHAR(512) NOT NULL DEFAULT '',   -- 已拥有 + 已装备
-settings    VARCHAR(512) NOT NULL DEFAULT ''    -- 个人开关
+settings    VARCHAR(512) NOT NULL DEFAULT '',   -- 个人开关
+quiver_bonus INT NOT NULL DEFAULT 0,            -- 当前生命周期的箭袋扩容
+pending_items TEXT                              -- 已购买、待下局发放的物品
 ```
+
+旧库启动时会自动补上 `quiver_bonus` 和 `pending_items` 两列，不需要手工迁移。
 
 周期榜（日 / 周 / 月 / 年）单独一张 `litebrawl_profiles_period` 表，按 `period_key` 分区，
 不会污染总榜数据。
@@ -586,11 +599,40 @@ proxy:
 Velocity 需要在 `velocity.toml` 里开启 `bungee-plugin-message-channel = true`。
 玩家信息转发（`modern` 模式）是另一件事，配法见 PaperMC 文档。
 
+## 插件接口
+
+### PlaceholderAPI
+
+安装 PlaceholderAPI 后会自动注册 `litebrawl` expansion，不需要额外下载。
+常用占位符：
+
+| 占位符 | 内容 |
+|---|---|
+| `%litebrawl_coins%` | 硬币 |
+| `%litebrawl_level%` / `%litebrawl_exp%` | 等级 / 累计经验 |
+| `%litebrawl_kills%` / `%litebrawl_deaths%` / `%litebrawl_assists%` | 战绩 |
+| `%litebrawl_kd%` / `%litebrawl_streak%` / `%litebrawl_bounty%` | K/D / 连杀 / 悬赏 |
+| `%litebrawl_playing%` / `%litebrawl_alive%` / `%litebrawl_team%` | 战场状态 / 在场人数 / 队伍 |
+| `%litebrawl_map%` / `%litebrawl_online%` / `%litebrawl_max_players%` | 地图与在线人数 |
+
+### 公开事件
+
+附属插件可以监听 `com.litebrawl.api.event`：
+
+- `LiteBrawlJoinEvent`：发装备和传送前触发，可取消。
+- `LiteBrawlKillEvent`：玩家死亡结算后触发，包含击杀者、死者、硬币、经验和赏金。
+- `LiteBrawlPurchaseEvent`：扣款前触发，可取消。
+- `LiteBrawlMapSwitchEvent`：活动地图切换后触发。
+
 ## 已知限制
 
+- 默认运行与实测版本是 Paper 1.21.1；源码 API 基线为 1.21，并已用 1.21.11 API 编译通过。
+  其他 1.21.x 小版本可用 `mvn -Dpaper.version=<版本>-R0.1-SNAPSHOT package` 单独验证，
+  但未做逐版本真实服务端回归
 - `/map scan` 是主线程分帧扫描（每 tick 3 个 chunk），半径开很大时会占用 tick 时间，
   建议单次不要超过 300
-- 方块保护对所有人生效，建造请用 `litebrawl.bypass.build`；**这个权限不会**让你免疫即死方块，
+- 方块、生物、液体、箭袋与即死方块规则只作用于已注册地图世界；即死方块只判定战场内玩家。
+  建造请用 `litebrawl.bypass.build`；**这个权限不会**让你免疫即死方块，
   免疫要单独给 `litebrawl.bypass.lethal`（默认关闭）
 - 头顶铭牌无法做渐变（客户端只接受单个队伍颜色），`NAME_STYLE` 的渐变只在 Tab 和聊天里生效
 - 热更新不能替换已加载的类

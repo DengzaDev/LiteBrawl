@@ -63,6 +63,9 @@ public final class MobCleanupService implements Listener {
         }
         int removed = 0;
         for (World world : Bukkit.getWorlds()) {
+            if (!plugin.maps().isManagedWorld(world)) {
+                continue;
+            }
             removed += sweep(world);
         }
         if (removed > 0) {
@@ -83,7 +86,7 @@ public final class MobCleanupService implements Listener {
 
     @EventHandler
     public void onChunkLoad(ChunkLoadEvent event) {
-        if (!shouldClean()) {
+        if (!shouldClean() || !plugin.maps().isManagedWorld(event.getWorld())) {
             return;
         }
         Chunk chunk = event.getChunk();

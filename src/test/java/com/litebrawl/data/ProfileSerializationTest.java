@@ -70,7 +70,50 @@ class ProfileSerializationTest {
         Profile profile = new Profile(UUID.randomUUID(), "测试玩家");
         profile.loadCosmetics("");
         profile.loadSettings(null);
+        profile.loadPurchaseState(0, null);
         assertFalse(profile.ownsCosmetic("kill_blood"));
         assertNull(profile.equippedCosmetic("TITLE"));
+        assertEquals(0, profile.quiverBonus());
+        assertEquals("", profile.pendingItems());
+    }
+
+    @Test
+    @DisplayName("购买状态：扣款、待发物品和箭袋扩容进入同一份快照")
+    void purchaseStateRoundTrip() {
+        Profile profile = new Profile(UUID.randomUUID(), "测试玩家");
+        profile.addCoins(50);
+
+        boolean paid = profile.spendCoinsAtomically(20, () -> {
+            profile.setPendingItems("encoded-item");
+            profile.setQuiverBonus(2);
+        });
+
+        assertTrue(paid);
+        Profile.Snapshot snapshot = profile.snapshot();
+        assertEquals(30L, snapshot.coins);
+        assertEquals("encoded-item", snapshot.pendingItems);
+        assertEquals(2, snapshot.quiverBonus);
+
+        Profile loaded = new Profile(profile.getUuid(), "测试玩家");
+        loaded.loadPurchaseState(snapshot.quiverBonus, snapshot.pendingItems);
+        assertEquals("encoded-item", loaded.pendingItems());
+        assertEquals(2, loaded.quiverBonus());
+    }
+
+    @Test
+    @DisplayName("余额不足时不能只写入一半购买状态")
+    void failedPurchaseLeavesStateUntouched() {
+        Profile profile = new Profile(UUID.randomUUID(), "测试玩家");
+        profile.addCoins(5);
+
+        boolean paid = profile.spendCoinsAtomically(10, () -> {
+            profile.setPendingItems("must-not-exist");
+            profile.setQuiverBonus(1);
+        });
+
+        assertFalse(paid);
+        assertEquals(5L, profile.getCoins());
+        assertEquals("", profile.pendingItems());
+        assertEquals(0, profile.quiverBonus());
     }
 }

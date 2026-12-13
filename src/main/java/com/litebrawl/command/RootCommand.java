@@ -1,6 +1,7 @@
 package com.litebrawl.command;
 
 import com.litebrawl.LiteBrawlPlugin;
+import com.litebrawl.api.event.LiteBrawlMapSwitchEvent;
 import com.litebrawl.board.BoardType;
 import com.litebrawl.data.Profile;
 import com.litebrawl.map.EmeraldScanner;
@@ -77,6 +78,7 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
             case "bot" -> bot(sender, args);
             case "backup" -> backup(sender, args);
             case "build" -> build(sender);
+            case "kit" -> kitAdmin(sender, args);
             default -> help(sender);
         }
     }
@@ -94,6 +96,7 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
                 + "<newline><white>/litebrawl reload</white> <dark_gray>重载配置</dark_gray>"
                 + "<newline><white>/litebrawl link <玩家名></white> <dark_gray>替玩家发网页面板绑定码</dark_gray>"
                 + "<newline><white>/litebrawl backup <now|list></white> <dark_gray>完整备份（配置 + 数据库）</dark_gray>"
+                + "<newline><white>/litebrawl kit save|list|remove</white> <dark_gray>保存服务器装备预设</dark_gray>"
                 + "<newline><white>/litebrawl build</white> <dark_gray>开关建造模式（默认关闭，重启重置）</dark_gray>"
                 + "<newline><white>/shop</white> <white>/stats</white> <white>/top</white> <white>/sb</white>");
     }
@@ -123,6 +126,10 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
         }
 
         Profile profile = plugin.profiles().get(target);
+        if (!plugin.profiles().isAvailable(target.getUniqueId())) {
+            msg(sender, "<red>目标玩家数据尚未成功加载，拒绝修改资产，避免覆盖原存档。</red>");
+            return;
+        }
         switch (args[1].toLowerCase(Locale.ROOT)) {
             case "give" -> {
                 if (coins) {
@@ -210,11 +217,14 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
                     msg(sender, "<red>用法: /maps select <地图id></red>");
                     return;
                 }
+                String previousMapId = plugin.maps().activeId();
                 String error = plugin.maps().setActiveChecked(args[1]);
                 if (error != null) {
                     msg(sender, "<red>%error%</red>", "error", error);
                     return;
                 }
+                plugin.callApiEvent(new LiteBrawlMapSwitchEvent(
+                        plugin, previousMapId, plugin.maps().activeId()));
                 // 切图后把所有人送回新地图大厅，否则玩家会留在旧世界
                 plugin.afterMapSwitch();
                 msg(sender, "<green>已切换到地图 <white>%id%</white></green>", "id", args[1]);
@@ -462,7 +472,18 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
         com.litebrawl.data.Period period = args.length > 1
                 ? com.litebrawl.data.Period.byId(args[1])
                 : type.period();
-        List<Profile> top = plugin.profiles().topPeriod(period, type.column(), 10);
+        plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> {
+            List<Profile> top = plugin.profiles().topPeriod(period, type.column(), 10);
+            if (!plugin.isEnabled()) {
+                return;
+            }
+            plugin.getServer().getScheduler().runTask(plugin,
+                    () -> sendLeaderboard(sender, type, period, top));
+        });
+    }
+
+    private void sendLeaderboard(CommandSender sender, BoardType type,
+                                 com.litebrawl.data.Period period, List<Profile> top) {
         if (top.isEmpty()) {
             msg(sender, "<gray>%label% 暂无数据。</gray>",
                     "label", type.defaultLabel() + (period == type.period() ? "" : " · " + period.label()));
@@ -648,6 +669,11 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
     private void play(CommandSender sender, String[] args) {
         Player player = asPlayer(sender);
         if (player == null) {
+            return;
+        }
+        if (plugin.game().isPlaying(player) && plugin.combatTag().inCombat(player)) {
+            msg(sender, "<red>战斗中无法跨服离开</red> <gray>(%seconds% 秒)</gray>",
+                    "seconds", String.valueOf(plugin.combatTag().remainingSeconds(player)));
             return;
         }
         if (!plugin.proxy().enabled()) {
@@ -1087,6 +1113,74 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
         }
     }
 
+    private void kitAdmin(CommandSender sender, String[] args) {
+        if (args.length < 2) {
+            msg(sender, "<gray>/lb kit save <id> [名称] <dark_gray>|</dark_gray> list <dark_gray>|</dark_gray> remove <id></gray>");
+            return;
+        }
+        switch (args[1].toLowerCase(Locale.ROOT)) {
+            case "save" -> {
+                Player player = asPlayer(sender);
+                if (player == null) {
+                    return;
+                }
+                if (args.length < 3) {
+                    msg(sender, "<red>用法: /lb kit save <id> [名称]</red>");
+                    return;
+                }
+                String id = args[2].toLowerCase(Locale.ROOT);
+                if (!id.matches("[a-z0-9_-]{1,32}")) {
+                    msg(sender, "<red>预设 id 只能包含小写字母、数字、下划线和连字符。</red>");
+                    return;
+                }
+                var slots = plugin.kits().captureLayout(player);
+                if (slots == null) {
+                    msg(sender, "<red>快捷栏 1-9 格中缺少当前配置的剑、弓、箭或食物，无法保存。</red>");
+                    return;
+                }
+                String name = args.length > 3
+                        ? String.join(" ", Arrays.copyOfRange(args, 3, args.length)) : id;
+                String base = "kit-layouts." + id + ".";
+                plugin.getConfig().set(base + "name", name);
+                for (var entry : slots.entrySet()) {
+                    plugin.getConfig().set(base + "slots." + entry.getKey(), entry.getValue());
+                }
+                plugin.saveConfig();
+                plugin.settings().reload();
+                msg(sender, "<green>已保存装备预设 <white>%id%</white></green> <gray>(%slots%)</gray>",
+                        "id", id, "slots", slots.toString());
+            }
+            case "list" -> {
+                StringBuilder builder = new StringBuilder("<gray>—— 装备预设 ——</gray>");
+                for (var layout : plugin.settings().layouts()) {
+                    builder.append("<newline><white>").append(layout.id()).append("</white> <gray>")
+                            .append(layout.name()).append("</gray> <dark_gray>剑=")
+                            .append(layout.slot("sword", 0)).append(" 弓=")
+                            .append(layout.slot("bow", 1)).append(" 箭=")
+                            .append(layout.slot("arrows", 2)).append(" 食物=")
+                            .append(layout.slot("food", 3)).append("</dark_gray>");
+                }
+                msg(sender, builder.toString());
+            }
+            case "remove" -> {
+                if (args.length < 3) {
+                    msg(sender, "<red>用法: /lb kit remove <id></red>");
+                    return;
+                }
+                String id = args[2].toLowerCase(Locale.ROOT);
+                if (plugin.settings().layouts().stream().noneMatch(layout -> layout.id().equalsIgnoreCase(id))) {
+                    msg(sender, "<red>找不到装备预设: %id%</red>", "id", id);
+                    return;
+                }
+                plugin.getConfig().set("kit-layouts." + id, null);
+                plugin.saveConfig();
+                plugin.settings().reload();
+                msg(sender, "<green>已删除装备预设 <white>%id%</white></green>", "id", id);
+            }
+            default -> msg(sender, "<gray>/lb kit save <id> [名称] <dark_gray>|</dark_gray> list <dark_gray>|</dark_gray> remove <id></gray>");
+        }
+    }
+
     /** /litebrawl backup [now|list]：完整备份（配置 + 数据库）。 */
     private void backup(CommandSender sender, String[] args) {
         String sub = args.length > 1 ? args[1].toLowerCase(Locale.ROOT) : "now";
@@ -1188,10 +1282,13 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
         }
         if (name.equals("litebrawl")) {
             if (args.length == 1) {
-                return filter(List.of("reload", "coins", "exp", "help"), args[0]);
+                return filter(List.of("reload", "coins", "exp", "kit", "help"), args[0]);
             }
             if (args.length == 2 && (args[0].equalsIgnoreCase("coins") || args[0].equalsIgnoreCase("exp"))) {
                 return filter(List.of("give", "take", "set"), args[1]);
+            }
+            if (args.length == 2 && args[0].equalsIgnoreCase("kit")) {
+                return filter(List.of("save", "list", "remove"), args[1]);
             }
         }
         if (name.equals("leaderboard")) {

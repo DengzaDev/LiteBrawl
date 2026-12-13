@@ -13,6 +13,8 @@ import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.persistence.PersistentDataType;
 
 import java.util.List;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 /** 发装备、发大厅物品。 */
 public final class KitService {
@@ -145,6 +147,35 @@ public final class KitService {
         }
         ItemMeta meta = stack.getItemMeta();
         return meta != null && meta.getPersistentDataContainer().has(key, PersistentDataType.STRING);
+    }
+
+    /**
+     * 从管理员当前快捷栏位置生成一个服务器级物品栏预设。
+     *
+     * @return 四种基础物品的槽位；任一物品缺失返回 null
+     */
+    public Map<String, Integer> captureLayout(Player player) {
+        Settings settings = plugin.settings();
+        Map<String, Integer> slots = new LinkedHashMap<>();
+        slots.put("sword", findSlot(player, settings.kitSword()));
+        slots.put("bow", findSlot(player, settings.kitBow()));
+        slots.put("arrows", findSlot(player, Material.ARROW));
+        slots.put("food", findSlot(player, settings.kitFood()));
+        return slots.values().stream().anyMatch(slot -> slot < 0) ? null : slots;
+    }
+
+    private int findSlot(Player player, Material material) {
+        if (material == null || material == Material.AIR) {
+            return -1;
+        }
+        ItemStack[] storage = player.getInventory().getStorageContents();
+        for (int slot = 0; slot < Math.min(9, storage.length); slot++) {
+            ItemStack stack = storage[slot];
+            if (stack != null && stack.getType() == material) {
+                return slot;
+            }
+        }
+        return -1;
     }
 
     private ItemStack gear(Material material) {

@@ -36,6 +36,9 @@ public final class ProtectionListener implements Listener {
 
     @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
     public void onBreak(BlockBreakEvent event) {
+        if (!plugin.maps().isManagedWorld(event.getBlock().getWorld())) {
+            return;
+        }
         if (!canBuild(event.getPlayer())) {
             event.setCancelled(true);
         }
@@ -43,6 +46,9 @@ public final class ProtectionListener implements Listener {
 
     @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
     public void onPlace(BlockPlaceEvent event) {
+        if (!plugin.maps().isManagedWorld(event.getBlock().getWorld())) {
+            return;
+        }
         if (!canBuild(event.getPlayer())) {
             event.setCancelled(true);
         }
@@ -51,6 +57,9 @@ public final class ProtectionListener implements Listener {
     /** 岩浆 / 水不蔓延。 */
     @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
     public void onFlow(BlockFromToEvent event) {
+        if (!plugin.maps().isManagedWorld(event.getBlock().getWorld())) {
+            return;
+        }
         if (plugin.settings().allowLiquidFlow()) {
             return;
         }
@@ -62,11 +71,17 @@ public final class ProtectionListener implements Listener {
 
     @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
     public void onBurn(BlockBurnEvent event) {
+        if (!plugin.maps().isManagedWorld(event.getBlock().getWorld())) {
+            return;
+        }
         event.setCancelled(true);
     }
 
     @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
     public void onSpread(BlockSpreadEvent event) {
+        if (!plugin.maps().isManagedWorld(event.getBlock().getWorld())) {
+            return;
+        }
         if (event.getNewState().getType() == Material.FIRE) {
             event.setCancelled(true);
         }
@@ -74,12 +89,18 @@ public final class ProtectionListener implements Listener {
 
     @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
     public void onIgnite(BlockIgniteEvent event) {
+        if (!plugin.maps().isManagedWorld(event.getBlock().getWorld())) {
+            return;
+        }
         event.setCancelled(true);
     }
 
     /** 除玩家外不生成生物（盔甲架与展示实体不受影响）。 */
     @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
     public void onSpawn(EntitySpawnEvent event) {
+        if (!plugin.maps().isManagedWorld(event.getLocation().getWorld())) {
+            return;
+        }
         if (plugin.settings().mobSpawn()) {
             return;
         }
@@ -99,6 +120,9 @@ public final class ProtectionListener implements Listener {
     @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
     public void onDamage(EntityDamageEvent event) {
         if (!(event.getEntity() instanceof Player player)) {
+            return;
+        }
+        if (!plugin.maps().isManagedWorld(player.getWorld())) {
             return;
         }
         EntityDamageEvent.DamageCause cause = event.getCause();
@@ -124,6 +148,9 @@ public final class ProtectionListener implements Listener {
 
     @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
     public void onDrop(PlayerDropItemEvent event) {
+        if (!plugin.maps().isManagedWorld(event.getPlayer().getWorld())) {
+            return;
+        }
         if (plugin.settings().allowItemDrop()) {
             return;
         }

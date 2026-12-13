@@ -5,7 +5,7 @@ import org.bukkit.scheduler.BukkitTask;
 
 import java.io.File;
 import java.io.IOException;
-import java.io.OutputStream;
+import java.io.InputStream;
 import java.nio.file.Files;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
@@ -97,7 +97,7 @@ public final class BackupService {
                 if (!file.exists() || file.length() == 0L) {
                     continue;
                 }
-                put(zip, name, Files.readAllBytes(file.toPath()));
+                put(zip, name, file.toPath());
                 files++;
             }
             if (plugin.settings().backupIncludeDatabase()) {
@@ -110,9 +110,14 @@ public final class BackupService {
         }
 
         int removed = prune();
+        String databaseNote = "";
+        if (plugin.settings().backupIncludeDatabase()
+                && "MYSQL".equals(plugin.settings().storageType()) && !dbIncluded) {
+            databaseNote = "；MySQL 数据库未包含，请使用 mysqldump";
+        }
         String text = "已备份到 backups/" + target.getName()
                 + "（" + files + " 个配置文件" + (dbIncluded ? " + 数据库" : "")
-                + "，清理旧备份 " + removed + " 份）";
+                + "，清理旧备份 " + removed + " 份）" + databaseNote;
         plugin.getLogger().info("(" + reason + ") " + text);
         return text;
     }
@@ -154,7 +159,7 @@ public final class BackupService {
             if (!plugin.storage().backupTo(temp) || !temp.exists()) {
                 return false;
             }
-            put(zip, "litebrawl.db", Files.readAllBytes(temp.toPath()));
+            put(zip, "litebrawl.db", temp.toPath());
             return true;
         } finally {
             if (temp.exists() && !temp.delete()) {
@@ -163,11 +168,14 @@ public final class BackupService {
         }
     }
 
-    private static void put(ZipOutputStream zip, String name, byte[] data) throws IOException {
+    private static void put(ZipOutputStream zip, String name, java.nio.file.Path source)
+            throws IOException {
         zip.putNextEntry(new ZipEntry(name));
-        OutputStream out = zip;
-        out.write(data);
-        zip.closeEntry();
+        try (InputStream in = Files.newInputStream(source)) {
+            in.transferTo(zip);
+        } finally {
+            zip.closeEntry();
+        }
     }
 
     /** 只保留最近 N 份，返回删除份数。 */

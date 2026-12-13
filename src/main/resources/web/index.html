@@ -224,7 +224,17 @@
 <div id="toast"></div>
 
 <script>
-const TOKEN = new URLSearchParams(location.search).get('token') || '';
+const queryToken = new URLSearchParams(location.search).get('token') || '';
+let TOKEN = queryToken;
+try {
+  TOKEN = TOKEN || sessionStorage.getItem('lb_admin_token') || '';
+} catch (e) {
+  TOKEN = TOKEN || '';
+}
+if (queryToken) {
+  try { sessionStorage.setItem('lb_admin_token', queryToken); } catch (e) {}
+  history.replaceState(null, '', location.pathname);
+}
 const PLAYER_MODE = location.pathname.replace(/\/$/, '') === '/me';
 const content = document.getElementById('content');
 const nav = document.getElementById('nav');
@@ -1001,16 +1011,16 @@ async function loadState() {
   try {
     s = JSON.parse(await api('/api/state'));
     box.innerHTML = `
-      <div class="stat"><span>版本</span><b>${s.version}</b></div>
+      <div class="stat"><span>版本</span><b>${escapeHtml(s.version)}</b></div>
       <div class="stat"><span>在线 / 战场</span><b>${s.online} / ${s.playing}</b></div>
       <div class="stat"><span>假人</span><b>${s.bots}</b></div>
       <div class="stat"><span>TPS</span><b class="${s.tps >= 18 ? 'ok' : 'warn'}">${s.tps}</b></div>
       <div class="stat"><span>地图</span><b>${s.maps.length}</b></div>
-      <div class="stat"><span>当前地图</span><b>${s.activeMap || '无'}</b></div>
-      <div class="stat"><span>轮换</span><b>${s.rotation.mode}${s.rotation.remaining > 0 ? ' · ' + s.rotation.remaining + 's' : ''}</b></div>
+      <div class="stat"><span>当前地图</span><b>${escapeHtml(s.activeMap || '无')}</b></div>
+      <div class="stat"><span>轮换</span><b>${escapeHtml(s.rotation.mode)}${s.rotation.remaining > 0 ? ' · ' + s.rotation.remaining + 's' : ''}</b></div>
       <div class="stat"><span>投票数</span><b>${s.rotation.votes}</b></div>
-      <div class="stat"><span>热更新</span><b>${s.hotfixes || '无'}</b></div>
-      ${s.boosts.map(b => `<div class="stat"><span>${b.type} x${b.multiplier}</span><b class="ok">${b.remaining}s</b></div>`).join('')}`;
+      <div class="stat"><span>热更新</span><b>${escapeHtml(s.hotfixes || '无')}</b></div>
+      ${s.boosts.map(b => `<div class="stat"><span>${escapeHtml(b.type)} x${b.multiplier}</span><b class="ok">${b.remaining}s</b></div>`).join('')}`;
   } catch (e) {
     box.textContent = '状态读取失败：' + e.message;
   }

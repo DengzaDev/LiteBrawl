@@ -47,8 +47,10 @@ public final class TeamService implements Listener {
 
     private final LiteBrawlPlugin plugin;
     private final NamespacedKey teamKey;
-    private final Map<UUID, Team> byPlayer = new LinkedHashMap<>();
-    private final Map<UUID, Invite> invites = new LinkedHashMap<>();
+    private final Map<UUID, Team> byPlayer =
+            java.util.Collections.synchronizedMap(new LinkedHashMap<>());
+    private final Map<UUID, Invite> invites =
+            java.util.Collections.synchronizedMap(new LinkedHashMap<>());
 
     public TeamService(LiteBrawlPlugin plugin) {
         this.plugin = plugin;

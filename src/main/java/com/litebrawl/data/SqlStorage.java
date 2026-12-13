@@ -18,7 +18,6 @@ import java.time.temporal.WeekFields;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.Optional;
 import java.util.Properties;
 import java.util.UUID;
 
@@ -30,7 +29,8 @@ import java.util.UUID;
  */
 public final class SqlStorage implements Storage {
 
-    private static final String COLUMNS = "uuid,name,coins,experience,kills,deaths,assists,updated_at,cosmetics,settings";
+    private static final String COLUMNS =
+            "uuid,name,coins,experience,kills,deaths,assists,updated_at,cosmetics,settings,quiver_bonus,pending_items";
 
     private final LiteBrawlPlugin plugin;
     private final Settings settings;
@@ -93,6 +93,8 @@ public final class SqlStorage implements Storage {
                 + "assists INT NOT NULL DEFAULT 0,"
                 + "cosmetics VARCHAR(512) NOT NULL DEFAULT '',"
                 + "settings VARCHAR(512) NOT NULL DEFAULT '',"
+                + "quiver_bonus INT NOT NULL DEFAULT 0,"
+                + "pending_items TEXT,"
                 + "updated_at BIGINT NOT NULL DEFAULT 0)";
         try (Statement st = connection.createStatement()) {
             st.executeUpdate(ddl);
@@ -109,6 +111,28 @@ public final class SqlStorage implements Storage {
                     + " ADD COLUMN settings VARCHAR(512) NOT NULL DEFAULT ''");
         } catch (SQLException ignored) {
             // 列已存在
+        }
+        try (Statement st = connection.createStatement()) {
+            st.executeUpdate("ALTER TABLE " + table
+                    + " ADD COLUMN quiver_bonus INT NOT NULL DEFAULT 0");
+        } catch (SQLException ignored) {
+            // 列已存在
+        }
+        try (Statement st = connection.createStatement()) {
+            st.executeUpdate("ALTER TABLE " + table
+                    + " ADD COLUMN pending_items TEXT");
+        } catch (SQLException ignored) {
+            // 列已存在
+        }
+        verifyPlayerColumns();
+    }
+
+    /** 迁移失败时必须在启动阶段报错，不能等玩家进服读档才发现缺列。 */
+    private void verifyPlayerColumns() throws SQLException {
+        try (Statement st = connection.createStatement();
+             ResultSet ignored = st.executeQuery(
+                     "SELECT quiver_bonus,pending_items FROM " + table + " WHERE 1 = 0")) {
+            // 查询本身成功就说明两列都存在
         }
     }
 
@@ -274,15 +298,16 @@ public final class SqlStorage implements Storage {
     }
 
     @Override
-    public synchronized Optional<Profile> find(UUID uuid) {
-        String sql = "SELECT name,coins,experience,kills,deaths,assists,cosmetics,settings FROM " + table + " WHERE uuid = ?";
+    public synchronized FindResult find(UUID uuid) {
+        String sql = "SELECT name,coins,experience,kills,deaths,assists,cosmetics,settings,"
+                + "quiver_bonus,pending_items FROM " + table + " WHERE uuid = ?";
         try {
             ensureOpen();
             try (PreparedStatement ps = connection.prepareStatement(sql)) {
                 ps.setString(1, uuid.toString());
                 try (ResultSet rs = ps.executeQuery()) {
                     if (!rs.next()) {
-                        return Optional.empty();
+                        return FindResult.notFound();
                     }
                     Profile profile = new Profile(uuid, rs.getString("name"));
                     profile.setCoins(rs.getLong("coins"));
@@ -292,27 +317,31 @@ public final class SqlStorage implements Storage {
                     profile.setAssists(rs.getInt("assists"));
                     profile.loadCosmetics(rs.getString("cosmetics"));
                     profile.loadSettings(rs.getString("settings"));
+                    profile.loadPurchaseState(rs.getInt("quiver_bonus"), rs.getString("pending_items"));
                     profile.setDirty(false);
-                    return Optional.of(profile);
+                    return FindResult.found(profile);
                 }
             }
         } catch (SQLException e) {
             plugin.getLogger().warning("读取玩家数据失败 (" + uuid + "): " + e.getMessage());
-            return Optional.empty();
+            return FindResult.failed(e.getMessage());
         }
     }
 
     @Override
     public synchronized void save(Profile profile) {
         String sql = mysql
-                ? "INSERT INTO " + table + " (" + COLUMNS + ") VALUES (?,?,?,?,?,?,?,?,?,?)"
+                ? "INSERT INTO " + table + " (" + COLUMNS + ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?)"
                 + " ON DUPLICATE KEY UPDATE name=VALUES(name),coins=VALUES(coins),"
                 + "experience=VALUES(experience),kills=VALUES(kills),deaths=VALUES(deaths),"
-                + "assists=VALUES(assists),cosmetics=VALUES(cosmetics),settings=VALUES(settings),updated_at=VALUES(updated_at)"
-                : "INSERT INTO " + table + " (" + COLUMNS + ") VALUES (?,?,?,?,?,?,?,?,?,?)"
+                + "assists=VALUES(assists),cosmetics=VALUES(cosmetics),settings=VALUES(settings),"
+                + "quiver_bonus=VALUES(quiver_bonus),pending_items=VALUES(pending_items),updated_at=VALUES(updated_at)"
+                : "INSERT INTO " + table + " (" + COLUMNS + ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?)"
                 + " ON CONFLICT(uuid) DO UPDATE SET name=excluded.name,coins=excluded.coins,"
                 + "experience=excluded.experience,kills=excluded.kills,deaths=excluded.deaths,"
-                + "assists=excluded.assists,cosmetics=excluded.cosmetics,settings=excluded.settings,updated_at=excluded.updated_at";
+                + "assists=excluded.assists,cosmetics=excluded.cosmetics,settings=excluded.settings,"
+                + "quiver_bonus=excluded.quiver_bonus,pending_items=excluded.pending_items,"
+                + "updated_at=excluded.updated_at";
         // 先取一致快照：保存线程不再触碰可变的 Profile 本体，
         // 避免保存途中主线程改钱/换外观读到撕裂的数据或抛 ConcurrentModificationException
         Profile.Snapshot snap = profile.snapshot();
@@ -330,7 +359,9 @@ public final class SqlStorage implements Storage {
                 // 顺序必须和 COLUMNS 完全一致：assists -> updated_at -> cosmetics -> settings
                 ps.setLong(i++, System.currentTimeMillis());
                 ps.setString(i++, snap.cosmetics);
-                ps.setString(i, snap.settings);
+                ps.setString(i++, snap.settings);
+                ps.setInt(i++, snap.quiverBonus);
+                ps.setString(i, snap.pendingItems);
                 ps.executeUpdate();
                 // 只在快照之后没人改过时才清脏标记，否则那次修改会丢
                 profile.markSaved(snap.revision);

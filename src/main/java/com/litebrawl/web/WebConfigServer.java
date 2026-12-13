@@ -3,6 +3,7 @@ package com.litebrawl.web;
 import com.litebrawl.LiteBrawlPlugin;
 import com.litebrawl.board.BoardType;
 import com.litebrawl.data.Period;
+import com.litebrawl.data.Storage;
 import com.litebrawl.map.LiteMap;
 import com.litebrawl.util.Msg;
 import com.sun.net.httpserver.HttpExchange;
@@ -11,6 +12,7 @@ import org.bukkit.Bukkit;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.entity.Player;
 import org.bukkit.configuration.file.YamlConfiguration;
+import org.bukkit.scheduler.BukkitTask;
 
 import java.io.File;
 import java.io.IOException;
@@ -27,6 +29,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
@@ -49,6 +53,11 @@ public final class WebConfigServer {
 
     private final LiteBrawlPlugin plugin;
     private HttpServer server;
+    private ExecutorService serverExecutor;
+    private ExecutorService bodyReaders;
+    private BukkitTask purgeTask;
+    private final java.util.concurrent.atomic.AtomicLong lastTokenWarning =
+            new java.util.concurrent.atomic.AtomicLong();
 
     public WebConfigServer(LiteBrawlPlugin plugin) {
         this.plugin = plugin;
@@ -92,16 +101,29 @@ public final class WebConfigServer {
         server.createContext("/api/status", this::handleStatus);
         // setExecutor(null) 会让所有请求排在同一个调度线程上串行处理，
         // 一个慢速连接就能让整个后台无响应；改成固定大小线程池。
-        server.setExecutor(java.util.concurrent.Executors.newFixedThreadPool(4, r -> {
+        serverExecutor = Executors.newFixedThreadPool(4, r -> {
             Thread thread = new Thread(r, "LiteBrawl-Web");
             thread.setDaemon(true);
             return thread;
-        }));
-        server.start();
+        });
+        bodyReaders = Executors.newFixedThreadPool(2, r -> {
+            Thread thread = new Thread(r, "LiteBrawl-Web-Body");
+            thread.setDaemon(true);
+            return thread;
+        });
+        server.setExecutor(serverExecutor);
+        try {
+            server.start();
+        } catch (RuntimeException ex) {
+            stop();
+            plugin.getLogger().warning("网页管理启动失败: " + ex.getMessage());
+            return;
+        }
         plugin.getLogger().info("网页管理已启动: " + baseUrl() + " （token 见 config.yml 的 web.token）");
         // 绑定码 5 分钟、玩家令牌 12 小时，过期后只要没人再访问就永远留在内存里；
         // 每分钟扫一次，避免长服上这两个表只增不减。
-        plugin.getServer().getScheduler().runTaskTimer(plugin, this::purgeExpired, 20L * 60, 20L * 60);
+        purgeTask = plugin.getServer().getScheduler()
+                .runTaskTimer(plugin, this::purgeExpired, 20L * 60, 20L * 60);
     }
 
     /** 允许网页编辑的配置文件白名单。 */
@@ -114,7 +136,6 @@ public final class WebConfigServer {
     private final Map<String, Long> linkExpiry = new java.util.concurrent.ConcurrentHashMap<>();
     /** 绑定码猜错记录：IP -> {窗口起点毫秒, 已试次数} */
     private final Map<String, long[]> linkAttempts = new java.util.concurrent.ConcurrentHashMap<>();
-    private final Map<String, Long> linkFailures = new java.util.concurrent.ConcurrentHashMap<>();
     /** 玩家令牌：token -> uuid */
     private final Map<String, UUID> playerTokens = new java.util.concurrent.ConcurrentHashMap<>();
     private final Map<String, Long> playerTokenExpiry = new java.util.concurrent.ConcurrentHashMap<>();
@@ -136,6 +157,7 @@ public final class WebConfigServer {
         int before = linkCodes.size() + playerTokens.size();
         linkExpiry.entrySet().removeIf(entry -> entry.getValue() < now);
         linkCodes.keySet().removeIf(code -> !linkExpiry.containsKey(code));
+        linkAttempts.entrySet().removeIf(entry -> now - entry.getValue()[0] > LINK_WINDOW_MS);
         playerTokenExpiry.entrySet().removeIf(entry -> entry.getValue() < now);
         playerTokens.keySet().removeIf(token -> !playerTokenExpiry.containsKey(token));
         int removed = before - (linkCodes.size() + playerTokens.size());
@@ -150,9 +172,26 @@ public final class WebConfigServer {
         start();
     }
 
-    public void stop() {        if (server != null) {
-            server.stop(0);
+    public void stop() {
+        if (purgeTask != null) {
+            purgeTask.cancel();
+            purgeTask = null;
+        }
+        if (server != null) {
+            try {
+                server.stop(0);
+            } catch (RuntimeException ignored) {
+                // 启动失败时 HttpServer 可能尚未进入 started 状态
+            }
             server = null;
+        }
+        if (serverExecutor != null) {
+            serverExecutor.shutdownNow();
+            serverExecutor = null;
+        }
+        if (bodyReaders != null) {
+            bodyReaders.shutdownNow();
+            bodyReaders = null;
         }
     }
 
@@ -352,55 +391,84 @@ public final class WebConfigServer {
     /** 读请求体总时限 10 秒，超时按失败处理（慢速连接不能一直占线程）。 */
     private static final long BODY_TIMEOUT_NANOS = 10L * 1000L * 1000L * 1000L;
 
-    /**
-     * 读取请求体（UTF-8）。
-     *
-     * @return 正文；超过 {@link #MAX_BODY_BYTES} 时返回 null，由调用方回 413
-     */
+    /** 读取请求体（UTF-8）；失败时本方法已经写好响应并返回 null。 */
     private String readBody(HttpExchange exchange) throws IOException {
-        // 带超时地读：原来直接读裸流，一个慢速连接（一直不发完）就能占住线程。
-        // 配合线程池后这里再超时，剩下的线程不会被拖死。
-        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
-        byte[] buffer = new byte[8192];
-        int total = 0;
-        InputStream in = exchange.getRequestBody();
-        long deadline = System.nanoTime() + BODY_TIMEOUT_NANOS;
-        while (true) {
-            if (System.nanoTime() > deadline) {
-                return null;
-            }
-            int read;
+        String rawLength = exchange.getRequestHeaders().getFirst("Content-Length");
+        long declared = -1L;
+        if (rawLength != null && !rawLength.isBlank()) {
             try {
-                read = in.available() > 0 ? in.read(buffer) : readWithWait(in, buffer);
-            } catch (IOException ex) {
+                declared = Long.parseLong(rawLength.trim());
+            } catch (NumberFormatException ex) {
+                send(exchange, 400, "text/plain; charset=utf-8", "Content-Length 无效");
                 return null;
             }
-            if (read == -1) {
-                break;
-            }
-            total += read;
-            if (total > MAX_BODY_BYTES) {
+            if (declared < 0 || declared > MAX_BODY_BYTES) {
+                send(exchange, 413, "text/plain; charset=utf-8", "请求体过大（上限 1 MB）");
                 return null;
             }
-            out.write(buffer, 0, read);
         }
-        return new String(out.toByteArray(), StandardCharsets.UTF_8);
+
+        ExecutorService readers = bodyReaders;
+        if (readers == null || readers.isShutdown()) {
+            send(exchange, 503, "text/plain; charset=utf-8", "网页服务正在停止");
+            return null;
+        }
+        InputStream input = exchange.getRequestBody();
+        long expected = declared;
+        Future<byte[]> future = readers.submit(() -> readBodyBytes(input, expected));
+        try {
+            byte[] bytes = future.get(BODY_TIMEOUT_NANOS, TimeUnit.NANOSECONDS);
+            if (declared >= 0 && bytes.length != declared) {
+                send(exchange, 400, "text/plain; charset=utf-8", "请求体不完整，已拒绝保存");
+                return null;
+            }
+            return new String(bytes, StandardCharsets.UTF_8);
+        } catch (java.util.concurrent.TimeoutException ex) {
+            future.cancel(true);
+            send(exchange, 408, "text/plain; charset=utf-8", "读取请求体超时");
+            exchange.close();
+            return null;
+        } catch (java.util.concurrent.ExecutionException ex) {
+            Throwable cause = ex.getCause();
+            if (cause instanceof BodyTooLargeException) {
+                send(exchange, 413, "text/plain; charset=utf-8", "请求体过大（上限 1 MB）");
+            } else {
+                plugin.getLogger().warning("读取网页请求体失败: "
+                        + (cause == null ? ex.getMessage() : cause.getMessage()));
+                send(exchange, 400, "text/plain; charset=utf-8", "读取请求体失败");
+            }
+            return null;
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            future.cancel(true);
+            send(exchange, 503, "text/plain; charset=utf-8", "网页请求被中断");
+            return null;
+        }
     }
 
-    /** 没有数据可读时稍等一下再试，避免忙等，同时不会无限阻塞。 */
-    private static int readWithWait(InputStream in, byte[] buffer) throws IOException {
-        for (int i = 0; i < 20; i++) {
-            try {
-                Thread.sleep(50L);
-            } catch (InterruptedException ex) {
-                Thread.currentThread().interrupt();
-                return -1;
+    static byte[] readBodyBytes(InputStream input, long declared) throws IOException {
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream(
+                declared > 0 ? (int) Math.min(declared, 64 * 1024L) : 8192);
+        byte[] buffer = new byte[8192];
+        while (declared < 0 || out.size() < declared) {
+            int remaining = declared < 0 ? buffer.length
+                    : (int) Math.min(buffer.length, declared - out.size());
+            int read = input.read(buffer, 0, Math.max(1, remaining));
+            if (read < 0) {
+                break;
             }
-            if (in.available() > 0) {
-                return in.read(buffer);
+            out.write(buffer, 0, read);
+            if (out.size() > MAX_BODY_BYTES) {
+                throw new BodyTooLargeException();
             }
         }
-        return -1;
+        return out.toByteArray();
+    }
+
+    static final class BodyTooLargeException extends IOException {
+        private BodyTooLargeException() {
+            super("request body too large");
+        }
     }
 
     /** 表单提交：path=value&path2=value2，类型按原配置值推断。 */
@@ -408,13 +476,11 @@ public final class WebConfigServer {
         if (!guard(exchange)) {
             return;
         }
-        if (!"POST".equalsIgnoreCase(exchange.getRequestMethod())) {
-            send(exchange, 405, "text/plain; charset=utf-8", "只接受 POST");
+        if (!requirePost(exchange)) {
             return;
         }
         String body = readBody(exchange);
         if (body == null) {
-            send(exchange, 413, "text/plain; charset=utf-8", "请求体过大（上限 1 MB）");
             return;
         }
         Map<String, String> values = parseForm(body);
@@ -470,7 +536,7 @@ public final class WebConfigServer {
      * <p>网页编辑器要看到完整结构才能编辑，但数据库密码和 web.token 不该明文回显：
      * 截图、录屏、共享屏幕都会外泄。行首键名命中敏感词的整行值会被替换成 {@code ***}。</p>
      */
-    private static String maskSecrets(String yaml) {
+    static String maskSecrets(String yaml) {
         StringBuilder out = new StringBuilder();
         for (String line : yaml.split("\n", -1)) {
             int colon = line.indexOf(':');
@@ -479,7 +545,8 @@ public final class WebConfigServer {
                 // 只处理最内层的键名（不带缩进层级判断，key 本身已足够）
                 if (isSecretKey(key)) {
                     String indent = line.substring(0, line.length() - line.stripLeading().length());
-                    out.append(indent).append(key).append(": ").append(SECRET_MASK);
+                    String suffix = yamlComment(line.substring(colon + 1));
+                    out.append(indent).append(key).append(": ").append(SECRET_MASK).append(suffix);
                 } else {
                     out.append(line);
                 }
@@ -501,7 +568,7 @@ public final class WebConfigServer {
      * <p>读取走 {@link #maskSecrets(String)}，所以编辑器里的密码显示为 {@code ***}；
      * 用户没改它就直接保存时，必须把真值写回去，否则密码会被掩码覆盖掉。</p>
      */
-    private static String restoreMaskedSecrets(String body, File existing) {
+    static String restoreMaskedSecrets(String body, File existing) {
         if (body == null || !body.contains(SECRET_MASK)) {
             return body;
         }
@@ -517,7 +584,10 @@ public final class WebConfigServer {
             if (colon > 0) {
                 String key = line.substring(0, colon).trim();
                 if (isSecretKey(key)) {
-                    real.put(key, line.substring(colon + 1).trim());
+                    String rawValue = line.substring(colon + 1);
+                    int comment = yamlCommentIndex(rawValue);
+                    String value = (comment >= 0 ? rawValue.substring(0, comment) : rawValue).trim();
+                    real.put(key, value);
                 }
             }
         }
@@ -526,10 +596,13 @@ public final class WebConfigServer {
             int colon = line.indexOf(':');
             if (colon > 0) {
                 String key = line.substring(0, colon).trim();
-                String value = line.substring(colon + 1).trim();
+                String rawValue = line.substring(colon + 1);
+                int comment = yamlCommentIndex(rawValue);
+                String value = (comment >= 0 ? rawValue.substring(0, comment) : rawValue).trim();
+                String suffix = comment >= 0 ? rawValue.substring(comment) : "";
                 if (isSecretKey(key) && SECRET_MASK.equals(value) && real.containsKey(key)) {
                     String indent = line.substring(0, line.length() - line.stripLeading().length());
-                    out.append(indent).append(key).append(": ").append(real.get(key));
+                    out.append(indent).append(key).append(": ").append(real.get(key)).append(suffix);
                 } else {
                     out.append(line);
                 }
@@ -542,6 +615,33 @@ public final class WebConfigServer {
             out.setLength(out.length() - 1);
         }
         return out.toString();
+    }
+
+    private static String yamlComment(String rawValue) {
+        int index = yamlCommentIndex(rawValue);
+        return index < 0 ? "" : rawValue.substring(index);
+    }
+
+    /** 找到引号外的行内注释起点，尽量不把密码里的 # 当成 YAML 注释。 */
+    private static int yamlCommentIndex(String text) {
+        char quote = 0;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if ((c == '\'' || c == '"') && (i == 0 || text.charAt(i - 1) != '\\')) {
+                if (quote == 0) {
+                    quote = c;
+                } else if (quote == c) {
+                    quote = 0;
+                }
+            } else if (c == '#' && quote == 0 && (i == 0 || Character.isWhitespace(text.charAt(i - 1)))) {
+                int start = i;
+                while (start > 0 && Character.isWhitespace(text.charAt(start - 1))) {
+                    start--;
+                }
+                return start;
+            }
+        }
+        return -1;
     }
 
     private void handleConfig(HttpExchange exchange) throws IOException {
@@ -561,15 +661,15 @@ public final class WebConfigServer {
         if (!guard(exchange)) {
             return;
         }
-        if (!"POST".equalsIgnoreCase(exchange.getRequestMethod())) {
-            send(exchange, 405, "text/plain; charset=utf-8", "只接受 POST");
+        if (!requirePost(exchange)) {
             return;
         }
         String body = readBody(exchange);
         if (body == null) {
-            send(exchange, 413, "text/plain; charset=utf-8", "请求体过大（上限 1 MB）");
             return;
         }
+        File file = new File(plugin.getDataFolder(), "config.yml");
+        body = restoreMaskedSecrets(body, file);
         try {
             YamlConfiguration yaml = new YamlConfiguration();
             yaml.loadFromString(body);
@@ -577,8 +677,7 @@ public final class WebConfigServer {
             send(exchange, 400, "text/plain; charset=utf-8", "YAML 解析失败: " + ex.getMessage());
             return;
         }
-        File file = new File(plugin.getDataFolder(), "config.yml");
-        Files.writeString(file.toPath(), body, StandardCharsets.UTF_8);
+        writeAtomically(file, body);
         plugin.getServer().getScheduler().runTask(plugin, () -> {
             try {
                 plugin.reload();
@@ -712,7 +811,6 @@ public final class WebConfigServer {
             }
             String body = readBody(exchange);
             if (body == null) {
-                send(exchange, 413, "text/plain; charset=utf-8", "请求体过大（上限 1 MB）");
                 return;
             }
             // 读取时敏感值是掩码，这里把原值还原，否则保存一次就把真实密码/token 写成 ***
@@ -726,7 +824,7 @@ public final class WebConfigServer {
                     return;
                 }
             }
-            Files.writeString(file.toPath(), body, StandardCharsets.UTF_8);
+            writeAtomically(file, body);
             plugin.getServer().getScheduler().runTask(plugin, () -> {
                 plugin.reload();
                 if (name.equals("maps.yml")) {
@@ -766,7 +864,8 @@ public final class WebConfigServer {
             limit = 20;
         }
         final int finalLimit = limit;
-        String json = callSync(() -> {
+        String json;
+        try {
             StringBuilder sb = new StringBuilder("{\"column\":").append(q(column))
                     .append(",\"rows\":[");
             boolean first = true;
@@ -785,9 +884,12 @@ public final class WebConfigServer {
                         .append("\"assists\":").append(profile.getAssists())
                         .append('}');
             }
-            return sb.append("]}").toString();
-        });
-        send(exchange, 200, "application/json; charset=utf-8", json == null ? "{\"rows\":[]}" : json);
+            json = sb.append("]}").toString();
+        } catch (RuntimeException ex) {
+            plugin.getLogger().warning("网页读取数据库排行榜失败: " + ex.getMessage());
+            json = "{\"rows\":[]}";
+        }
+        send(exchange, 200, "application/json; charset=utf-8", json);
     }
 
     // ---------------- 玩家面板 ----------------
@@ -810,7 +912,6 @@ public final class WebConfigServer {
         linkExpiry.put(code, System.currentTimeMillis() + LINK_TTL_MS);
         linkCodes.put(code, uuid);
         // 给这个玩家留一次容错额度，避免刚生成就被自己误输一次卡住
-        linkFailures.remove(code);
         return code;
     }
 
@@ -875,57 +976,7 @@ public final class WebConfigServer {
             send(exchange, 401, "text/plain; charset=utf-8", "未绑定，先在游戏里打 /link");
             return;
         }
-        String json = callSync(() -> {
-            com.litebrawl.data.Profile profile = profileOf(uuid);
-            if (profile == null) {
-                return "{\"error\":\"没有数据\"}";
-            }
-            Player online = Bukkit.getPlayer(uuid);
-            StringBuilder sb = new StringBuilder("{");
-            sb.append("\"name\":").append(q(profile.getName()))
-                    .append(",\"online\":").append(online != null)
-                    .append(",\"coins\":").append(profile.getCoins())
-                    .append(",\"experience\":").append(profile.getExperience())
-                    .append(",\"level\":").append(plugin.profiles().levelOf(profile.getExperience()))
-                    .append(",\"kills\":").append(profile.getKills())
-                    .append(",\"deaths\":").append(profile.getDeaths())
-                    .append(",\"assists\":").append(profile.getAssists());
-            sb.append(",\"owned\":[");
-            boolean first = true;
-            for (String id : profile.ownedCosmetics()) {
-                if (!first) {
-                    sb.append(',');
-                }
-                first = false;
-                var cosmetic = plugin.cosmetics().get(id);
-                if (cosmetic == null) {
-                    sb.append('{').append("\"id\":").append(q(id))
-                            .append(",\"name\":").append(q(plain(id)))
-                            .append(",\"type\":").append(q("?")).append('}');
-                } else {
-                    sb.append('{').append("\"id\":").append(q(cosmetic.id()))
-                            .append(",\"name\":").append(q(plain(cosmetic.name())))
-                            .append(",\"type\":").append(q(cosmetic.type().name())).append('}');
-                }
-            }
-            sb.append(']');
-            sb.append(",\"equipped\":{");
-            first = true;
-            for (var type : com.litebrawl.cosmetic.CosmeticType.values()) {
-                String id = profile.equippedCosmetic(type.name());
-                if (id == null) {
-                    continue;
-                }
-                if (!first) {
-                    sb.append(',');
-                }
-                first = false;
-                sb.append(q(type.name())).append(':').append(q(id));
-            }
-            sb.append('}');
-            return sb.append('}').toString();
-        });
-        send(exchange, 200, "application/json; charset=utf-8", json == null ? "{}" : json);
+        send(exchange, 200, "application/json; charset=utf-8", buildPlayerJson(uuid));
     }
 
     private void handleEquip(HttpExchange exchange) throws IOException {
@@ -938,20 +989,7 @@ public final class WebConfigServer {
             return;
         }
         String id = parseQuery(exchange.getRequestURI().getRawQuery()).getOrDefault("id", "");
-        String result = callSync(() -> {
-            var cosmetic = plugin.cosmetics().get(id);
-            if (cosmetic == null) {
-                return "外观不存在: " + id;
-            }
-            com.litebrawl.data.Profile profile = profileOf(uuid);
-            if (profile == null || !profile.ownsCosmetic(cosmetic.id())) {
-                return "你还没有购买这个外观";
-            }
-            profile.equipCosmetic(cosmetic.type().name(), cosmetic.id());
-            saveProfile(uuid, profile);
-            return "已装备 " + cosmetic.id();
-        });
-        send(exchange, 200, "text/plain; charset=utf-8", result == null ? "超时" : result);
+        send(exchange, 200, "text/plain; charset=utf-8", equipCosmetic(uuid, id));
     }
 
     private void handleUnequip(HttpExchange exchange) throws IOException {
@@ -964,20 +1002,99 @@ public final class WebConfigServer {
             return;
         }
         String typeName = parseQuery(exchange.getRequestURI().getRawQuery()).getOrDefault("type", "");
-        String result = callSync(() -> {
-            var type = com.litebrawl.cosmetic.CosmeticType.byName(typeName);
-            if (type == null) {
-                return "未知类型: " + typeName;
+        send(exchange, 200, "text/plain; charset=utf-8", unequipCosmetic(uuid, typeName));
+    }
+
+    private String equipCosmetic(UUID uuid, String id) {
+        var cosmetic = plugin.cosmetics().get(id);
+        if (cosmetic == null) {
+            return "外观不存在: " + id;
+        }
+        com.litebrawl.data.Profile profile = profileOf(uuid);
+        if (profile == null) {
+            return "玩家数据读取失败，请稍后重试";
+        }
+        Player online = Bukkit.getPlayer(uuid);
+        if (online != null && !plugin.profiles().isAvailable(uuid)) {
+            return "玩家数据尚未成功加载，已拒绝修改";
+        }
+        if (!profile.ownsCosmetic(cosmetic.id())) {
+            return "你还没有购买这个外观";
+        }
+        profile.equipCosmetic(cosmetic.type().name(), cosmetic.id());
+        saveProfile(uuid, profile);
+        return "已装备 " + cosmetic.id();
+    }
+
+    private String unequipCosmetic(UUID uuid, String typeName) {
+        var type = com.litebrawl.cosmetic.CosmeticType.byName(typeName);
+        if (type == null) {
+            return "未知类型: " + typeName;
+        }
+        com.litebrawl.data.Profile profile = profileOf(uuid);
+        if (profile == null) {
+            return "没有数据";
+        }
+        Player online = Bukkit.getPlayer(uuid);
+        if (online != null && !plugin.profiles().isAvailable(uuid)) {
+            return "玩家数据尚未成功加载，已拒绝修改";
+        }
+        profile.equipCosmetic(type.name(), null);
+        saveProfile(uuid, profile);
+        return "已卸下 " + type.label();
+    }
+
+    private String buildPlayerJson(UUID uuid) {
+        com.litebrawl.data.Profile profile = profileOf(uuid);
+        if (profile == null) {
+            return "{\"error\":\"没有数据\"}";
+        }
+        Player online = Bukkit.getPlayer(uuid);
+        if (online != null && !plugin.profiles().isAvailable(uuid)) {
+            return "{\"error\":\"玩家数据正在加载或读取失败\"}";
+        }
+        StringBuilder sb = new StringBuilder("{");
+        sb.append("\"name\":").append(q(profile.getName()))
+                .append(",\"online\":").append(online != null)
+                .append(",\"coins\":").append(profile.getCoins())
+                .append(",\"experience\":").append(profile.getExperience())
+                .append(",\"level\":").append(plugin.profiles().levelOf(profile.getExperience()))
+                .append(",\"kills\":").append(profile.getKills())
+                .append(",\"deaths\":").append(profile.getDeaths())
+                .append(",\"assists\":").append(profile.getAssists());
+        sb.append(",\"owned\":[");
+        boolean first = true;
+        for (String id : profile.ownedCosmetics()) {
+            if (!first) {
+                sb.append(',');
             }
-            com.litebrawl.data.Profile profile = profileOf(uuid);
-            if (profile == null) {
-                return "没有数据";
+            first = false;
+            var cosmetic = plugin.cosmetics().get(id);
+            if (cosmetic == null) {
+                sb.append('{').append("\"id\":").append(q(id))
+                        .append(",\"name\":").append(q(plain(id)))
+                        .append(",\"type\":").append(q("?")).append('}');
+            } else {
+                sb.append('{').append("\"id\":").append(q(cosmetic.id()))
+                        .append(",\"name\":").append(q(plain(cosmetic.name())))
+                        .append(",\"type\":").append(q(cosmetic.type().name())).append('}');
             }
-            profile.equipCosmetic(type.name(), null);
-            saveProfile(uuid, profile);
-            return "已卸下 " + type.label();
-        });
-        send(exchange, 200, "text/plain; charset=utf-8", result == null ? "超时" : result);
+        }
+        sb.append(']');
+        sb.append(",\"equipped\":{");
+        first = true;
+        for (var type : com.litebrawl.cosmetic.CosmeticType.values()) {
+            String id = profile.equippedCosmetic(type.name());
+            if (id == null) {
+                continue;
+            }
+            if (!first) {
+                sb.append(',');
+            }
+            first = false;
+            sb.append(q(type.name())).append(':').append(q(id));
+        }
+        return sb.append('}').append('}').toString();
     }
 
     private void unauthorizedPlayer(HttpExchange exchange) throws IOException {
@@ -989,7 +1106,8 @@ public final class WebConfigServer {
         if (online != null) {
             return plugin.profiles().get(online);
         }
-        return plugin.storage().find(uuid).orElse(null);
+        Storage.FindResult result = plugin.storage().find(uuid);
+        return result.status() == Storage.FindStatus.FOUND ? result.profile() : null;
     }
 
     private void saveProfile(UUID uuid, com.litebrawl.data.Profile profile) {
@@ -1018,15 +1136,15 @@ public final class WebConfigServer {
         // 关键：token 为空时必须拒绝。原来这里 return true，
         // 而 config.yml 模板默认就是 token: ""，等于后台对任何人敞开。
         if (token == null || token.isBlank()) {
-            plugin.getLogger().warning("web.token 为空，网页管理接口全部拒绝；"
-                    + "请在 config.yml 填一个随机值后 reload");
+            long now = System.currentTimeMillis();
+            long previous = lastTokenWarning.get();
+            if (now - previous > 60_000L && lastTokenWarning.compareAndSet(previous, now)) {
+                plugin.getLogger().warning("web.token 为空，网页管理接口全部拒绝；"
+                        + "请在 config.yml 填一个随机值后 reload");
+            }
             return false;
         }
-        Map<String, String> query = parseQuery(exchange.getRequestURI().getRawQuery());
         String provided = exchange.getRequestHeaders().getFirst("X-Token");
-        if (provided == null || provided.isBlank()) {
-            provided = query.get("token");
-        }
         // 定长比较，避免按字符提前返回带来的计时差异
         return constantTimeEquals(token, provided);
     }
@@ -1114,6 +1232,27 @@ public final class WebConfigServer {
         send(exchange, 401, "text/plain; charset=utf-8", "token 无效");
     }
 
+    /** 先完整写入同目录临时文件，再原子替换，避免进程中断留下半份 YAML。 */
+    static void writeAtomically(File target, String body) throws IOException {
+        java.nio.file.Path path = target.toPath().toAbsolutePath();
+        java.nio.file.Path parent = path.getParent();
+        if (parent != null) {
+            Files.createDirectories(parent);
+        }
+        java.nio.file.Path temp = Files.createTempFile(parent, target.getName() + ".", ".tmp");
+        try {
+            Files.writeString(temp, body, StandardCharsets.UTF_8);
+            try {
+                Files.move(temp, path, java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            } catch (java.nio.file.AtomicMoveNotSupportedException ex) {
+                Files.move(temp, path, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            }
+        } finally {
+            Files.deleteIfExists(temp);
+        }
+    }
+
     private static Map<String, String> parseForm(String body) {
         Map<String, String> map = new HashMap<>();
         if (body == null || body.isBlank()) {
@@ -1176,6 +1315,14 @@ public final class WebConfigServer {
             throws IOException {
         byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
         exchange.getResponseHeaders().set("Content-Type", contentType);
+        exchange.getResponseHeaders().set("Cache-Control", "no-store");
+        exchange.getResponseHeaders().set("X-Content-Type-Options", "nosniff");
+        exchange.getResponseHeaders().set("X-Frame-Options", "DENY");
+        exchange.getResponseHeaders().set("Referrer-Policy", "no-referrer");
+        exchange.getResponseHeaders().set("Content-Security-Policy",
+                "default-src 'self'; script-src 'self' 'unsafe-inline'; "
+                        + "style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; "
+                        + "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
         exchange.sendResponseHeaders(status, bytes.length);
         try (OutputStream out = exchange.getResponseBody()) {
             out.write(bytes);

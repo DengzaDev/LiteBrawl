@@ -57,6 +57,8 @@ public final class HotfixLoader {
     /** 解压上限：class 文件数量与总字节数，防 zip 炸弹把磁盘写满。 */
     private static final int MAX_CLASS_FILES = 2000;
     private static final long MAX_CLASS_BYTES = 32L * 1024L * 1024L;
+    private static final long MAX_PACKAGE_BYTES = 64L * 1024L * 1024L;
+    private static final int MAX_MANIFEST_BYTES = 1024 * 1024;
 
     private final LiteBrawlPlugin plugin;
     private final File folder;
@@ -136,10 +138,15 @@ public final class HotfixLoader {
         if (file == null) {
             return "找不到文件: " + fileName + "（应放在 " + folder.getAbsolutePath() + "）";
         }
+        if (file.length() > MAX_PACKAGE_BYTES) {
+            return "热更新包超过大小上限（64 MB）";
+        }
 
         String id = null;
         // 放在 try 外：异常时要用它回滚已应用的配置
         Map<String, Object> previous = new LinkedHashMap<>();
+        HotfixModule module = null;
+        URLClassLoader loader = null;
         try (ZipFile zip = new ZipFile(file)) {
             ZipEntry manifestEntry = zip.getEntry("hotfix.yml");
             if (manifestEntry == null) {
@@ -147,7 +154,8 @@ public final class HotfixLoader {
             }
             String manifestText;
             try (InputStream in = zip.getInputStream(manifestEntry)) {
-                manifestText = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+                manifestText = new String(readLimited(in, MAX_MANIFEST_BYTES, "hotfix.yml"),
+                        StandardCharsets.UTF_8);
             }
             FileConfiguration manifest = YamlConfiguration.loadConfiguration(new StringReader(manifestText));
 
@@ -165,6 +173,10 @@ public final class HotfixLoader {
             }
 
             id = manifest.getString("id", stripExtension(file.getName()));
+            if (id == null || id.isBlank() || id.length() > 64
+                    || id.chars().anyMatch(Character::isISOControl)) {
+                return "热更新 id 为空、过长或包含控制字符";
+            }
             if (loaded.containsKey(id)) {
                 return "热更新 " + id + " 已经加载过了，先 /lb hotfix unload " + id;
             }
@@ -174,29 +186,7 @@ public final class HotfixLoader {
                 }
             }
 
-            // 0) 先把模块准备好（解压 + 类校验 + 实例化）。
-            //    放在动配置之前，这样"模块根本加载不了"这类失败不会留下改过的配置。
-            HotfixModule module = null;
-            URLClassLoader loader = null;
-            String moduleName = manifest.getString("module");
-            if (moduleName != null && !moduleName.isBlank()) {
-                File cacheDir = new File(folder, ".cache/" + sanitize(id));
-                int extracted = extractClasses(zip, cacheDir);
-                if (extracted == 0) {
-                    return "manifest 声明了 module，但压缩包里没有任何 .class 文件";
-                }
-                loader = new URLClassLoader(new URL[]{cacheDir.toURI().toURL()},
-                        plugin.getClass().getClassLoader());
-                // initialize=false：先只加载不初始化，避免模块的静态初始化块在校验前就跑起来
-                Class<?> raw = Class.forName(moduleName, false, loader);
-                if (!HotfixModule.class.isAssignableFrom(raw)) {
-                    loader.close();
-                    return moduleName + " 没有实现 " + HotfixModule.class.getName();
-                }
-                module = (HotfixModule) raw.getDeclaredConstructor().newInstance();
-            }
-
-            // 1) 规则：直接覆盖 / +N -N 增量 / remove 删除 / 键名带 + 或 - 表示列表追加与移除
+            // 0) 先解析规则，检查同键冲突；此阶段不修改运行时，也没有已加载的模块。
             Map<String, Object> rules = new LinkedHashMap<>();
             ConfigurationSection ruleSection = manifest.getConfigurationSection("rules");
             if (ruleSection != null) {
@@ -222,30 +212,59 @@ public final class HotfixLoader {
                     }
                 }
             }
+            for (String path : rules.keySet()) {
+                String owner = ruleOwner(path);
+                if (owner != null) {
+                    return "配置键 " + path + " 已被热更新 " + owner + " 覆盖，不能重复加载";
+                }
+            }
+
+            // 1) 准备模块（解压 + 类校验 + 实例化），仍不改配置。
+            String moduleName = manifest.getString("module");
+            if (moduleName != null && !moduleName.isBlank()) {
+                File cacheDir = new File(folder, ".cache/" + sanitize(id));
+                int extracted = extractClasses(zip, cacheDir);
+                if (extracted == 0) {
+                    return "manifest 声明了 module，但压缩包里没有任何 .class 文件";
+                }
+                loader = new URLClassLoader(new URL[]{cacheDir.toURI().toURL()},
+                        plugin.getClass().getClassLoader());
+                // initialize=false：先只加载不初始化，避免模块的静态初始化块在校验前就跑起来
+                Class<?> raw = Class.forName(moduleName, false, loader);
+                if (!HotfixModule.class.isAssignableFrom(raw)) {
+                    closeLoader(loader);
+                    loader = null;
+                    return moduleName + " 没有实现 " + HotfixModule.class.getName();
+                }
+                module = (HotfixModule) raw.getDeclaredConstructor().newInstance();
+            }
+
+            // 2) 应用规则。
             if (!rules.isEmpty()) {
                 plugin.applyRuntimeOverrides(rules);
             }
 
-            // 2) 动作（加载后执行一次）
-            for (String action : manifest.getStringList("actions")) {
+            // 3) 动作（加载后执行一次）
+            java.util.List<String> actions = manifest.getStringList("actions");
+            if (actions.size() > 200) {
+                throw new IllegalArgumentException("热更新动作数量超过上限 200");
+            }
+            for (String action : actions) {
                 runAction(action);
             }
 
-            // 3) 启用模块。这一步可能当场抛异常（模块自己的初始化代码），
+            // 4) 启用模块。这一步可能当场抛异常（模块自己的初始化代码），
             //    此时配置已经改了，必须回滚，否则会留下"配置生效但模块没起来"的半成品状态。
             if (module != null) {
                 try {
                     module.enable(plugin, manifest);
                 } catch (Exception ex) {
                     plugin.getLogger().warning("热更新 " + id + " 的模块初始化失败，回滚配置: " + ex);
+                    disableModule(module);
                     rollbackConfig(previous);
-                    if (loader != null) {
-                        try {
-                            loader.close();
-                        } catch (IOException ignored) {
-                            // 关不掉也没别的办法
-                        }
-                    }
+                    closeLoader(loader);
+                    loader = null;
+                    module = null;
                     return "模块初始化失败，已回滚配置: " + ex.getMessage();
                 }
             }
@@ -276,10 +295,21 @@ public final class HotfixLoader {
             if (id != null) {
                 loaded.remove(id);
             }
+            disableModule(module);
+            closeLoader(loader);
             // 中途失败：把已经改掉的配置还原，别留半成品
             rollbackConfig(previous);
             return ex.getClass().getSimpleName() + ": " + ex.getMessage();
         }
+    }
+
+    private String ruleOwner(String path) {
+        for (Loaded entry : loaded.values()) {
+            if (entry.rules.containsKey(path)) {
+                return entry.id;
+            }
+        }
+        return null;
     }
 
     /**
@@ -309,29 +339,63 @@ public final class HotfixLoader {
         }
     }
 
+    /** 磁盘配置重载后，把仍然标记为已加载的补丁重新写回内存。 */
+    public void reapplyLoadedRules() {
+        for (Loaded entry : loaded.values()) {
+            for (Map.Entry<String, Object> rule : entry.rules.entrySet()) {
+                plugin.getConfig().set(rule.getKey(), rule.getValue());
+            }
+        }
+    }
+
     /** 卸载并还原被覆盖的配置。 */
     public String unload(String id) {
+        return unload(id, true);
+    }
+
+    private String unload(String id, boolean applyRuntime) {
         Loaded entry = loaded.remove(id);
         if (entry == null) {
             return "没有加载过热更新: " + id;
         }
-        try {
-            if (entry.module != null) {
-                entry.module.disable();
-            }
-            if (entry.loader != null) {
-                entry.loader.close();
-            }
-        } catch (IOException ex) {
-            plugin.getLogger().warning("关闭热更新 ClassLoader 失败: " + ex.getMessage());
-        }
+        disableModule(entry.module);
+        closeLoader(entry.loader);
         if (!entry.previous.isEmpty()) {
             for (Map.Entry<String, Object> restore : entry.previous.entrySet()) {
                 plugin.getConfig().set(restore.getKey(), restore.getValue());
             }
-            plugin.reloadRuntime();
+            if (applyRuntime) {
+                try {
+                    plugin.reloadRuntime();
+                } catch (RuntimeException ex) {
+                    plugin.getLogger().warning("热更新卸载后重载运行时报错: " + ex.getMessage());
+                    return "模块已卸载，但运行时重载失败: " + ex.getMessage();
+                }
+            }
         }
         return null;
+    }
+
+    private void disableModule(HotfixModule module) {
+        if (module == null) {
+            return;
+        }
+        try {
+            module.disable();
+        } catch (RuntimeException ex) {
+            plugin.getLogger().warning("热更新模块 disable() 失败: " + ex.getMessage());
+        }
+    }
+
+    private void closeLoader(URLClassLoader loader) {
+        if (loader == null) {
+            return;
+        }
+        try {
+            loader.close();
+        } catch (IOException ex) {
+            plugin.getLogger().warning("关闭热更新 ClassLoader 失败: " + ex.getMessage());
+        }
     }
 
     /** 重新加载目录下所有已加载的热更新（改了文件不用一个个 reload）。 */
@@ -385,6 +449,9 @@ public final class HotfixLoader {
         if (file == null) {
             return java.util.List.of("<red>找不到文件: " + fileName + "</red>");
         }
+        if (file.length() > MAX_PACKAGE_BYTES) {
+            return java.util.List.of("<red>热更新包超过大小上限（64 MB）</red>");
+        }
         java.util.List<String> lines = new java.util.ArrayList<>();
         try (ZipFile zip = new ZipFile(file)) {
             ZipEntry entry = zip.getEntry("hotfix.yml");
@@ -393,7 +460,8 @@ public final class HotfixLoader {
             }
             String text;
             try (InputStream in = zip.getInputStream(entry)) {
-                text = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+                text = new String(readLimited(in, MAX_MANIFEST_BYTES, "hotfix.yml"),
+                        StandardCharsets.UTF_8);
             }
             FileConfiguration manifest = YamlConfiguration.loadConfiguration(new StringReader(text));
             int api = manifest.getInt("api", 1);
@@ -527,7 +595,14 @@ public final class HotfixLoader {
 
     public void unloadAll() {
         for (String id : new ArrayList<>(loaded.keySet())) {
-            unload(id);
+            unload(id, true);
+        }
+    }
+
+    /** 服务器关闭时只回滚内存配置并关闭模块，不重建任何运行时组件。 */
+    public void unloadAllQuietly() {
+        for (String id : new ArrayList<>(loaded.keySet())) {
+            unload(id, false);
         }
     }
 
@@ -772,7 +847,7 @@ public final class HotfixLoader {
             return null;
         }
         for (String candidate : new String[]{fileName, fileName + ".hotfix"}) {
-            if (!candidate.endsWith(".hotfix")) {
+            if (!candidate.toLowerCase(java.util.Locale.ROOT).endsWith(".hotfix")) {
                 continue;
             }
             Path path = folder.resolve(candidate);
@@ -793,39 +868,88 @@ public final class HotfixLoader {
 
     private int extractClasses(ZipFile zip, File cacheDir) throws IOException {
         Path root = cacheDir.toPath().normalize();
+        Path cacheRoot = folder.toPath().resolve(".cache").normalize();
+        if (!root.startsWith(cacheRoot)) {
+            throw new IOException("非法的热更新缓存目录");
+        }
+        deleteTree(root);
         Files.createDirectories(root);
         int count = 0;
         long total = 0L;
-        Enumeration<? extends ZipEntry> entries = zip.entries();
-        while (entries.hasMoreElements()) {
-            ZipEntry entry = entries.nextElement();
-            String name = entry.getName();
-            if (!name.endsWith(".class") || entry.isDirectory()) {
-                continue;
+        try {
+            Enumeration<? extends ZipEntry> entries = zip.entries();
+            while (entries.hasMoreElements()) {
+                ZipEntry entry = entries.nextElement();
+                String name = entry.getName();
+                if (!name.endsWith(".class") || entry.isDirectory()) {
+                    continue;
+                }
+                if (count >= MAX_CLASS_FILES) {
+                    throw new IOException("热更新 class 文件数量超过上限 " + MAX_CLASS_FILES);
+                }
+                if (entry.getSize() > MAX_CLASS_BYTES) {
+                    throw new IOException("热更新单个 class 超过大小上限");
+                }
+                String relative = name.startsWith("classes/")
+                        ? name.substring("classes/".length()) : name;
+                // ZIP Slip 防护：条目名可能包含 ../，规范化后必须仍在缓存目录内
+                Path target = resolveSafe(root, relative);
+                if (target == null) {
+                    throw new IOException("拒绝解压可疑路径（可能越界）: " + name);
+                }
+                Path parent = target.getParent();
+                if (parent != null) {
+                    Files.createDirectories(parent);
+                }
+                try (InputStream in = zip.getInputStream(entry);
+                     java.io.OutputStream out = Files.newOutputStream(target)) {
+                    byte[] buffer = new byte[8192];
+                    int read;
+                    while ((read = in.read(buffer)) >= 0) {
+                        if (read == 0) {
+                            continue;
+                        }
+                        total += read;
+                        if (total > MAX_CLASS_BYTES) {
+                            throw new IOException("热更新解压总大小超过上限");
+                        }
+                        out.write(buffer, 0, read);
+                    }
+                }
+                count++;
             }
-            if (count >= MAX_CLASS_FILES || total >= MAX_CLASS_BYTES) {
-                plugin.getLogger().warning("热更新里的 class 文件过多/过大，已停止解压");
-                break;
-            }
-            String relative = name.startsWith("classes/") ? name.substring("classes/".length()) : name;
-            // ZIP Slip 防护：条目名可能包含 ../，规范化后必须仍在缓存目录内
-            Path target = resolveSafe(root, relative);
-            if (target == null) {
-                plugin.getLogger().warning("拒绝解压可疑路径（可能越界）: " + name);
-                continue;
-            }
-            Path parent = target.getParent();
-            if (parent != null) {
-                Files.createDirectories(parent);
-            }
-            long size = Math.min(entry.getSize() < 0 ? 0L : entry.getSize(), MAX_CLASS_BYTES);
-            total += size;
-            try (InputStream in = zip.getInputStream(entry)) {
-                Files.copy(in, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-            }
-            count++;
+            return count;
+        } catch (IOException | RuntimeException ex) {
+            deleteTree(root);
+            throw ex;
         }
-        return count;
+    }
+
+    static byte[] readLimited(InputStream input, int max, String label) throws IOException {
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream(Math.min(max, 8192));
+        byte[] buffer = new byte[8192];
+        int read;
+        while ((read = input.read(buffer)) >= 0) {
+            if (read == 0) {
+                continue;
+            }
+            if (out.size() + read > max) {
+                throw new IOException(label + " 超过大小上限");
+            }
+            out.write(buffer, 0, read);
+        }
+        return out.toByteArray();
+    }
+
+    private static void deleteTree(Path root) throws IOException {
+        if (!Files.exists(root)) {
+            return;
+        }
+        try (var paths = Files.walk(root)) {
+            for (Path path : paths.sorted(java.util.Comparator.reverseOrder()).toList()) {
+                Files.deleteIfExists(path);
+            }
+        }
     }
 
     private static String stripExtension(String name) {

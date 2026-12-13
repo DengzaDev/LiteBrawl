@@ -518,6 +518,7 @@ chat-filter:
 
 # ---------------- 世界规则 ----------------
 # 地图默认是"静态"的：时间不走、天气不变，保证每一局环境一致
+# 这些规则只作用于已注册为 LiteBrawl 地图的世界，不影响同服其他世界
 # 想做成动态地图就把对应项改成 true
 world:
   # 昼夜更替：true = 时间自然流逝；false = 时间冻结在当前时刻
@@ -535,7 +536,10 @@ protection:
 # ---------------- 热更新 ----------------
 hotfix:
   # 启动时自动加载 plugins/LiteBrawl/HotFix/*.hotfix
-  auto-load: true
+  # 安全默认关闭；热更新等同执行服务器代码，只应加载完全可信的文件
+  auto-load: false
+  # 升级安全标记，首次迁移后保留；改 auto-load 前请确认文件来源可信
+  security-reviewed: true
 
 # ---------------- 外观（击杀/死亡播报、特效、聊天） ----------------
 # 用特殊商品在商店出售：special: cosmetic + cosmetic: <这里的 id>

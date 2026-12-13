@@ -3,17 +3,27 @@ package com.litebrawl.hotfix;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import java.io.ByteArrayInputStream;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /** 热更新解压路径校验（ZIP Slip）。 */
 class HotfixPathTest {
 
     private final Path root = Paths.get("build", "hotfix-cache").toAbsolutePath().normalize();
+
+    @Test
+    @DisplayName("热更新文本条目必须受实际字节上限约束")
+    void limitedReadRejectsOversizedEntry() {
+        byte[] bytes = new byte[2048];
+        assertThrows(java.io.IOException.class, () -> HotfixLoader.readLimited(
+                new ByteArrayInputStream(bytes), 1024, "hotfix.yml"));
+    }
 
     @Test
     @DisplayName("正常条目解析到缓存目录内")

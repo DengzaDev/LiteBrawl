@@ -31,6 +31,11 @@ public final class PlayerListener implements Listener {
         plugin.profiles().loadAsync(player);
         Bukkit.getScheduler().runTaskLater(plugin, () -> {
             if (player.isOnline()) {
+                if (plugin.profiles().isLoadFailed(player.getUniqueId())) {
+                    Msg.info(player, plugin.settings().prefix(),
+                            "<red>玩家数据加载失败，资产已进入只读保护状态。</red> "
+                                    + "<gray>请稍后重试或联系管理员，当前不会保存空档案。</gray>");
+                }
                 plugin.game().prepareLobby(player);
                 plugin.sidebar().update(player);
                 plugin.display().refresh(player);

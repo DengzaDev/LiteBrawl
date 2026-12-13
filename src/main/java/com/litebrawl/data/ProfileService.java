@@ -20,6 +20,18 @@ public final class ProfileService {
 
     private final LiteBrawlPlugin plugin;
     private final Map<UUID, Profile> cache = new ConcurrentHashMap<>();
+    private final java.util.Set<UUID> loaded = ConcurrentHashMap.newKeySet();
+    private final java.util.Set<UUID> loading = ConcurrentHashMap.newKeySet();
+    private final Map<UUID, Long> loadTokens = new ConcurrentHashMap<>();
+    private final java.util.concurrent.atomic.AtomicLong loadSequence =
+            new java.util.concurrent.atomic.AtomicLong();
+    private final Map<UUID, Long> retryAfter = new ConcurrentHashMap<>();
+    private final Map<UUID, Object> loadLocks = new ConcurrentHashMap<>();
+    private record PendingSave(Profile profile,
+                               java.util.concurrent.CompletableFuture<Void> future) {
+    }
+
+    private final Map<UUID, PendingSave> pendingSaves = new ConcurrentHashMap<>();
     private BukkitTask autoSaveTask;
 
     public ProfileService(LiteBrawlPlugin plugin) {
@@ -27,11 +39,18 @@ public final class ProfileService {
     }
 
     public Profile get(Player player) {
-        Profile profile = cache.get(player.getUniqueId());
+        UUID uuid = player.getUniqueId();
+        String name = player.getName();
+        Profile profile = cache.get(uuid);
         if (profile == null) {
-            profile = load(player.getUniqueId(), player.getName());
-        } else {
-            profile.setName(player.getName());
+            profile = new Profile(uuid, name);
+            Profile prev = cache.putIfAbsent(uuid, profile);
+            profile = prev == null ? profile : prev;
+        }
+        profile.setName(name);
+        Long retryAt = retryAfter.get(uuid);
+        if (!loaded.contains(uuid) && (retryAt == null || retryAt <= System.currentTimeMillis())) {
+            loadAsync(player);
         }
         return profile;
     }
@@ -40,55 +59,148 @@ public final class ProfileService {
         return cache.get(uuid);
     }
 
-    public Profile load(UUID uuid, String name) {
-        // 已有缓存就以缓存为准：loadAsync 与主线程 get() 可能并发，
-        // 直接 cache.put 会把内存里的最新数据（刚加的硬币/经验）覆盖成库里的旧值。
-        Profile existing = cache.get(uuid);
-        if (existing != null) {
-            existing.setName(name);
-            return existing;
+    private Profile load(UUID uuid, String name, long token) {
+        Object lock = loadLocks.computeIfAbsent(uuid, ignored -> new Object());
+        synchronized (lock) {
+            Profile existing = cache.get(uuid);
+            if (!Long.valueOf(token).equals(loadTokens.get(uuid))) {
+                // 玩家在异步读库排队期间已经退出，禁止把结果重新塞回缓存。
+                return existing == null ? new Profile(uuid, name) : existing;
+            }
+            PendingSave pendingSave = pendingSaves.get(uuid);
+            if (pendingSave != null) {
+                try {
+                    pendingSave.future().get(5, java.util.concurrent.TimeUnit.SECONDS);
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    plugin.getLogger().warning("等待玩家下线上传被中断 (" + uuid + ")");
+                    Profile blocked = existing == null ? new Profile(uuid, name) : existing;
+                    blocked.setName(name);
+                    cache.put(uuid, blocked);
+                    loaded.remove(uuid);
+                    retryAfter.put(uuid, System.currentTimeMillis() + 5_000L);
+                    return blocked;
+                } catch (Exception ex) {
+                    plugin.getLogger().warning("等待玩家下线上传完成失败 (" + uuid + "): " + ex.getMessage());
+                    Profile blocked = existing == null ? new Profile(uuid, name) : existing;
+                    blocked.setName(name);
+                    cache.put(uuid, blocked);
+                    loaded.remove(uuid);
+                    retryAfter.put(uuid, System.currentTimeMillis() + 5_000L);
+                    return blocked;
+                }
+            }
+            // 同一玩家的异步预载与主线程 get 不能各读一次库，否则失败/成功结果可能互相覆盖。
+            if (existing != null && loaded.contains(uuid)) {
+                existing.setName(name);
+                return existing;
+            }
+            Storage.FindResult result = plugin.storage().find(uuid);
+            if (!Long.valueOf(token).equals(loadTokens.get(uuid))) {
+                return existing == null ? new Profile(uuid, name) : existing;
+            }
+            Profile profile;
+            if (result.status() == Storage.FindStatus.FAILED) {
+                plugin.getLogger().warning("玩家数据读取失败，禁止保存空档案 (" + uuid + "): " + result.error());
+                profile = existing == null ? new Profile(uuid, name) : existing;
+                loaded.remove(uuid);
+                retryAfter.put(uuid, System.currentTimeMillis() + 5_000L);
+            } else {
+                profile = result.status() == Storage.FindStatus.FOUND
+                        ? result.profile()
+                        : new Profile(uuid, name);
+                loaded.add(uuid);
+                retryAfter.remove(uuid);
+            }
+            profile.setName(name);
+            cache.put(uuid, profile);
+            return profile;
         }
-        Profile profile = plugin.storage().find(uuid).orElseGet(() -> new Profile(uuid, name));
-        profile.setName(name);
-        Profile prev = cache.putIfAbsent(uuid, profile);
-        if (prev != null) {
-            prev.setName(name);
-            return prev;
-        }
-        return profile;
     }
 
     /** 异步预载，避免主线程读库阻塞。 */
     public void loadAsync(Player player) {
         UUID uuid = player.getUniqueId();
         String name = player.getName();
-        Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> load(uuid, name));
+        if (loaded.contains(uuid)) {
+            return;
+        }
+        if (!loading.add(uuid)) {
+            return;
+        }
+        long token = loadSequence.incrementAndGet();
+        loadTokens.put(uuid, token);
+        try {
+            Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
+                try {
+                    load(uuid, name, token);
+                } finally {
+                    if (Long.valueOf(token).equals(loadTokens.get(uuid))) {
+                        loading.remove(uuid);
+                    }
+                }
+            });
+        } catch (RuntimeException ex) {
+            loading.remove(uuid);
+            loadTokens.remove(uuid, token);
+            plugin.getLogger().warning("无法调度玩家数据加载 (" + uuid + "): " + ex.getMessage());
+        }
     }
 
     public void save(Profile profile) {
         if (profile == null) {
             return;
         }
+        if (!isAvailable(profile.getUuid())) {
+            plugin.getLogger().warning("跳过未成功加载的玩家档案保存: " + profile.getUuid());
+            return;
+        }
         plugin.storage().save(profile);
     }
 
     public void saveAsync(Profile profile) {
-        if (profile == null) {
+        if (profile == null || !isAvailable(profile.getUuid())) {
             return;
         }
         Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> save(profile));
     }
 
     public void unload(Player player) {
-        Profile profile = cache.remove(player.getUniqueId());
-        saveAsync(profile);
+        UUID uuid = player.getUniqueId();
+        Profile profile = cache.remove(uuid);
+        boolean writable = profile != null && isAvailable(uuid);
+        loaded.remove(uuid);
+        loading.remove(uuid);
+        loadTokens.remove(uuid);
+        retryAfter.remove(uuid);
+        if (!writable) {
+            return;
+        }
+        java.util.concurrent.CompletableFuture<Void> future = new java.util.concurrent.CompletableFuture<>();
+        PendingSave pending = new PendingSave(profile, future);
+        pendingSaves.put(uuid, pending);
+        try {
+            Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
+                try {
+                    plugin.storage().save(profile);
+                } finally {
+                    future.complete(null);
+                    pendingSaves.remove(uuid, pending);
+                }
+            });
+        } catch (RuntimeException ex) {
+            // 关服阶段调度器可能已经拒绝新任务，直接同步写完再释放缓存。
+            plugin.storage().save(profile);
+            future.complete(null);
+            pendingSaves.remove(uuid, pending);
+        }
     }
 
     public void startAutoSave() {
         long ticks = plugin.settings().storageSaveInterval() * 20L;
         autoSaveTask = Bukkit.getScheduler().runTaskTimerAsynchronously(plugin, () -> {
             for (Profile profile : cache.values()) {
-                if (profile.isDirty()) {
+                if (profile.isDirty() && isAvailable(profile.getUuid())) {
                     plugin.storage().save(profile);
                 }
             }
@@ -101,11 +213,39 @@ public final class ProfileService {
             autoSaveTask = null;
         }
         for (Profile profile : new ArrayList<>(cache.values())) {
-            plugin.storage().save(profile);
+            if (isAvailable(profile.getUuid())) {
+                plugin.storage().save(profile);
+            }
         }
         cache.clear();
+        loaded.clear();
+        loading.clear();
+        loadTokens.clear();
+        retryAfter.clear();
+        for (PendingSave pending : new ArrayList<>(pendingSaves.values())) {
+            try {
+                pending.future().get(5, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (Exception ignored) {
+                // 关闭阶段只能尽力等待；超时后继续释放数据库连接
+            }
+            if (!pending.future().isDone()) {
+                plugin.storage().save(pending.profile());
+            }
+        }
+        pendingSaves.clear();
+        loadLocks.clear();
     }
 
+    /** 已加载且未发生过读取失败，才允许进入会修改资产的功能。 */
+    public boolean isAvailable(UUID uuid) {
+        return uuid != null && loaded.contains(uuid) && !isLoadFailed(uuid);
+    }
+
+    public boolean isLoadFailed(UUID uuid) {
+        return uuid != null && retryAfter.containsKey(uuid);
+    }
+
+    /** 会访问数据库；调用方必须放在异步线程。 */
     public List<Profile> top(String column, int limit) {
         return plugin.storage().top(column, limit);
     }
@@ -124,6 +264,9 @@ public final class ProfileService {
         if (profile == null) {
             return;
         }
+        if (!isAvailable(profile.getUuid())) {
+            return;
+        }
         UUID uuid = profile.getUuid();
         String name = profile.getName();
         // 四个桶的键先算好再丢到后台：一是避免在击杀回调里同步写库卡主线程，
@@ -139,7 +282,7 @@ public final class ProfileService {
         });
     }
 
-    /** 按周期取榜；ALL 走总数表。 */
+    /** 按周期取榜；ALL 走总数表。会访问数据库，调用方必须放在异步线程。 */
     public List<Profile> topPeriod(Period period, String column, int limit) {
         String key = period == null ? null : period.key();
         if (key == null) {

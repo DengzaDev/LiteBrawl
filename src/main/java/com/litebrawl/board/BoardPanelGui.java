@@ -89,7 +89,21 @@ public final class BoardPanelGui implements Listener {
         if (!stat.periodEnabled) {
             period = Period.ALL;
         }
+        Period selected = period;
+        plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> {
+            List<Profile> top = plugin.profiles().topPeriod(selected, stat.column, LIST_SIZE);
+            if (!plugin.isEnabled()) {
+                return;
+            }
+            plugin.getServer().getScheduler().runTask(plugin, () -> {
+                if (player.isOnline() && isCurrent(player, stat, selected)) {
+                    render(player, stat, selected, top);
+                }
+            });
+        });
+    }
 
+    private void render(Player player, Stat stat, Period period, List<Profile> top) {
         Holder holder = new Holder();
         String title = stat.label + " · " + period.label();
         Inventory inventory = Bukkit.createInventory(holder, SIZE,
@@ -97,7 +111,6 @@ public final class BoardPanelGui implements Listener {
                         + title + "</white>"));
         holder.inventory = inventory;
 
-        List<Profile> top = plugin.profiles().topPeriod(period, stat.column, LIST_SIZE);
         int rank = 1;
         for (Profile profile : top) {
             inventory.setItem(LIST_START + rank - 1, entry(rank, profile, stat));
@@ -111,6 +124,17 @@ public final class BoardPanelGui implements Listener {
                 "<gold>" + stat.label + " · " + period.label() + "</gold>"));
         inventory.setItem(SLOT_HINT, simple(Material.PAPER, "<yellow>左键</yellow> <gray>下一个时间维度</gray>"));
         player.openInventory(inventory);
+    }
+
+    private boolean isCurrent(Player player, Stat stat, Period period) {
+        int[] currentView = view(player.getUniqueId());
+        Stat[] stats = Stat.values();
+        Stat currentStat = stats[Math.floorMod(currentView[0], stats.length)];
+        Period currentPeriod = PERIODS[Math.floorMod(currentView[1], PERIODS.length)];
+        if (!currentStat.periodEnabled) {
+            currentPeriod = Period.ALL;
+        }
+        return currentStat == stat && currentPeriod == period;
     }
 
     private ItemStack entry(int rank, Profile profile, Stat stat) {

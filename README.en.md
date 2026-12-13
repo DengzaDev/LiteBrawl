@@ -17,7 +17,7 @@ your head, and the map rotates on a timer.
 Ships with a sidebar scoreboard, tab list, holographic leaderboards, practice bots,
 functional NPCs, and a built-in web console (config editor + player dashboard).
 
-Single-server design. **No plugin dependencies.**
+Single-server design. **No required plugin dependencies.**
 
 ## Features
 
@@ -39,6 +39,7 @@ Single-server design. **No plugin dependencies.**
   auto-save, read-only DB browser, live dashboard; players can `/link` to view their own stats
 - **Hotfix** — change config values, run actions, or load new-class modules without restarting
 - **Backups** — scheduled zip of all configs + database, with retention
+- **Integrations** — optional PlaceholderAPI expansion and public Bukkit events
 
 ## Quick start
 
@@ -73,7 +74,7 @@ Players: `/start` `/shop` `/stats` `/top` `/board` `/sb` `/team` `/cosmetic` `/s
 `/vote` `/play` `/link`
 
 Admins (`litebrawl.admin`): `/maps ...` `/map ...` `/litebrawl reload|coins|exp|status|link|backup`
-`/litebrawl bot|npc|boost|hotfix ...`
+`/litebrawl bot|npc|boost|hotfix|kit ...`
 
 Full command reference, configuration guide and UI details are in the
 [Chinese README](README.md) — it is the authoritative document.

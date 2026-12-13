@@ -1,12 +1,14 @@
 package com.litebrawl.game;
 
 import com.litebrawl.LiteBrawlPlugin;
+import com.litebrawl.api.event.LiteBrawlJoinEvent;
+import com.litebrawl.api.event.LiteBrawlKillEvent;
 import com.litebrawl.data.Profile;
 import com.litebrawl.map.LiteMap;
+import com.litebrawl.util.AttributeCompat;
 import com.litebrawl.util.Msg;
 import org.bukkit.Bukkit;
 import org.bukkit.GameMode;
-import org.bukkit.attribute.Attribute;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.entity.Player;
@@ -69,6 +71,17 @@ public final class GameService {
 
     /** 右键「开始」或 /start。 */
     public void start(Player player) {
+        if (isPlaying(player)) {
+            Msg.info(player, plugin.settings().prefix(),
+                    "<yellow>你已经在战场中，不能重复开局。</yellow>");
+            return;
+        }
+        plugin.profiles().get(player);
+        if (!plugin.profiles().isAvailable(player.getUniqueId())) {
+            Msg.info(player, plugin.settings().prefix(),
+                    "<red>玩家数据尚未成功加载，暂时不能进入战场，请稍后重试。</red>");
+            return;
+        }
         LiteMap map = plugin.maps().active().orElse(null);
         if (map == null) {
             Msg.info(player, plugin.settings().prefix(),
@@ -91,8 +104,16 @@ public final class GameService {
             Msg.info(player, plugin.settings().prefix(), "<red>出生点无效，世界可能未加载。</red>");
             return;
         }
-
+        LiteBrawlJoinEvent joinEvent = new LiteBrawlJoinEvent(plugin, player, map);
+        plugin.callApiEvent(joinEvent);
+        if (joinEvent.isCancelled()) {
+            Msg.info(player, plugin.settings().prefix(), "<red>本次入场被其他插件取消。</red>");
+            return;
+        }
         markPlaying(player);
+        if (player.getGameMode() != GameMode.SURVIVAL) {
+            player.setGameMode(GameMode.SURVIVAL);
+        }
         plugin.combat().clear(player.getUniqueId());
         plugin.quivers().clear(player.getUniqueId());
         player.closeInventory();
@@ -118,7 +139,7 @@ public final class GameService {
      * 把它拉到很高就是「没有攻击冷却」（1.8 手感）。</p>
      */
     private void applyAttackSpeed(Player player, boolean inBattle) {
-        var attribute = player.getAttribute(Attribute.GENERIC_ATTACK_SPEED);
+        var attribute = player.getAttribute(AttributeCompat.attackSpeed());
         if (attribute == null) {
             return;
         }
@@ -128,7 +149,7 @@ public final class GameService {
 
     /** 把商店里买好、等着下场发放的东西放进背包。 */
     private void givePendingPurchases(Player player) {
-        java.util.List<ItemStack> pending = plugin.shop().consumePending(player);
+        java.util.List<ItemStack> pending = plugin.shop().pendingItems(player);
         if (pending.isEmpty()) {
             return;
         }
@@ -138,6 +159,7 @@ public final class GameService {
                 player.getWorld().dropItemNaturally(player.getLocation(), rest);
             }
         }
+        plugin.shop().clearPending(player);
         Msg.info(player, plugin.settings().prefix(),
                 "<green>已发放 %count% 件商店购买的道具。</green>",
                 "count", String.valueOf(pending.size()));
@@ -191,6 +213,9 @@ public final class GameService {
         plugin.quivers().clear(victim.getUniqueId());
         plugin.quivers().resetBonus(victim.getUniqueId());
         long stolenBounty = plugin.bounty().claim(victim);
+        long eventCoins = 0L;
+        long eventExp = 0L;
+        long eventBounty = 0L;
 
         if (killer != null && killer.isOnline()) {
             Profile killerProfile = plugin.profiles().get(killer);
@@ -201,6 +226,8 @@ public final class GameService {
                     plugin.boost().applyCoins(killer, plugin.settings().killCoins()) * farmFactor);
             long killExp = Math.round(
                     plugin.boost().applyExp(killer, plugin.settings().killExp()) * farmFactor);
+            eventCoins = killCoins;
+            eventExp = killExp;
 
             killerProfile.addKills(1);
             plugin.profiles().recordKill(killerProfile);
@@ -228,6 +255,7 @@ public final class GameService {
                 // 两个号能无限互刷。
                 long paidBounty = Math.round(
                         plugin.boost().applyCoins(killer, stolenBounty) * farmFactor);
+                eventBounty = paidBounty;
                 killerProfile.addCoins(paidBounty);
                 plugin.profiles().saveAsync(killerProfile);
                 broadcast(plugin.settings().bountyAnnounceClaim(),
@@ -283,6 +311,8 @@ public final class GameService {
                     "exp", String.valueOf(assistExp));
             announceLevelUp(assistant, before, plugin.profiles().levelOf(profile.getExperience()));
         }
+        plugin.callApiEvent(new LiteBrawlKillEvent(
+                plugin, killer, victim, eventCoins, eventExp, eventBounty, assists));
     }
 
     /** 重生：回到地图出生点，然后回大厅状态。 */

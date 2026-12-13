@@ -132,6 +132,19 @@ public final class MapService {
         return maps.values();
     }
 
+    /** 所有已注册地图对应的世界都归 LiteBrawl 管理；其他世界不应用战斗规则。 */
+    public boolean isManagedWorld(World world) {
+        if (world == null) {
+            return false;
+        }
+        for (LiteMap map : maps.values()) {
+            if (map.worldName().equals(world.getName())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public Map<String, LiteMap> byIdView() {
         return maps;
     }

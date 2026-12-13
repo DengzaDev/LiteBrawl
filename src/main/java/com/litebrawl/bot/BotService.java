@@ -3,11 +3,11 @@ package com.litebrawl.bot;
 import com.litebrawl.LiteBrawlPlugin;
 import com.litebrawl.data.Profile;
 import com.litebrawl.map.LiteMap;
+import com.litebrawl.util.AttributeCompat;
 import com.litebrawl.util.Msg;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.Material;
-import org.bukkit.attribute.Attribute;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
@@ -187,11 +187,11 @@ public final class BotService implements Listener {
         zombie.getEquipment().setLeggingsDropChance(0.0F);
         zombie.getEquipment().setBootsDropChance(0.0F);
 
-        var damage = zombie.getAttribute(Attribute.GENERIC_ATTACK_DAMAGE);
+        var damage = zombie.getAttribute(AttributeCompat.attackDamage());
         if (damage != null) {
             damage.setBaseValue(master ? plugin.settings().botMasterDamage() : 0.0D);
         }
-        var speed = zombie.getAttribute(Attribute.GENERIC_MOVEMENT_SPEED);
+        var speed = zombie.getAttribute(AttributeCompat.movementSpeed());
         if (speed != null) {
             speed.setBaseValue(master ? 0.24D : 0.20D);
         }

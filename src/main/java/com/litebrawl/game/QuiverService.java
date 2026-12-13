@@ -7,7 +7,6 @@ import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.scheduler.BukkitTask;
 
-import java.util.HashMap;
 import java.util.Iterator;
 import java.util.Map;
 import java.util.UUID;
@@ -24,9 +23,6 @@ public final class QuiverService {
     private final LiteBrawlPlugin plugin;
     /** uuid -> 下一次补充的时间戳 */
     private final Map<UUID, Long> pending = new ConcurrentHashMap<>();
-    /** uuid -> 商店扩容的额外格数 */
-    private final Map<UUID, Integer> bonus = new HashMap<>();
-
     private BukkitTask task;
 
     public QuiverService(LiteBrawlPlugin plugin) {
@@ -43,31 +39,21 @@ public final class QuiverService {
             task = null;
         }
         pending.clear();
-        bonus.clear();
     }
 
     /** 该玩家当前的箭袋上限。 */
     public int maxFor(Player player) {
-        return plugin.settings().kitArrows() + bonus.getOrDefault(player.getUniqueId(), 0);
-    }
-
-    /**
-     * 商店买「箭袋扩容」。
-     *
-     * @return 新的上限；已经到顶返回 -1
-     */
-    public int upgrade(Player player) {
-        int current = bonus.getOrDefault(player.getUniqueId(), 0);
-        if (current >= plugin.settings().quiverMaxBonus()) {
-            return -1;
-        }
-        int next = current + 1;
-        bonus.put(player.getUniqueId(), next);
-        return plugin.settings().kitArrows() + next;
+        return plugin.settings().kitArrows()
+                + plugin.profiles().get(player).quiverBonus();
     }
 
     public void resetBonus(UUID uuid) {
-        bonus.remove(uuid);
+        var profile = plugin.profiles().getIfLoaded(uuid);
+        if (profile == null || profile.quiverBonus() == 0) {
+            return;
+        }
+        profile.setQuiverBonus(0);
+        plugin.profiles().saveAsync(profile);
     }
 
     /** 射出一支箭后登记补充。 */
@@ -101,6 +87,10 @@ public final class QuiverService {
                 iterator.remove();
                 continue;
             }
+            if (!canAcceptArrow(player)) {
+                entry.setValue(now + plugin.settings().arrowRegenMillis());
+                continue;
+            }
             player.getInventory().addItem(new ItemStack(Material.ARROW, 1));
             if (have + 1 >= max) {
                 iterator.remove();
@@ -122,5 +112,17 @@ public final class QuiverService {
             total += offhand.getAmount();
         }
         return total;
+    }
+
+    private boolean canAcceptArrow(Player player) {
+        for (ItemStack stack : player.getInventory().getStorageContents()) {
+            if (stack == null || stack.getType() == Material.AIR) {
+                return true;
+            }
+            if (stack.getType() == Material.ARROW && stack.getAmount() < stack.getMaxStackSize()) {
+                return true;
+            }
+        }
+        return false;
     }
 }

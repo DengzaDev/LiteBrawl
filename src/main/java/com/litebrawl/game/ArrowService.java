@@ -31,12 +31,18 @@ public final class ArrowService implements Listener {
     /** 插在地上的箭：禁止拾取，N 秒后移除。 */
     @EventHandler
     public void onPickupArrow(PlayerPickupArrowEvent event) {
+        if (!plugin.game().isPlaying(event.getPlayer())) {
+            return;
+        }
         event.setCancelled(true);
     }
 
     @EventHandler
     public void onArrowHit(ProjectileHitEvent event) {
         if (!(event.getEntity() instanceof Arrow arrow)) {
+            return;
+        }
+        if (!plugin.maps().isManagedWorld(arrow.getWorld())) {
             return;
         }
         scheduleRemoval(arrow);
@@ -46,7 +52,8 @@ public final class ArrowService implements Listener {
     @EventHandler
     public void onItemSpawn(ItemSpawnEvent event) {
         Item item = event.getEntity();
-        if (item.getItemStack().getType() == Material.ARROW) {
+        if (plugin.maps().isManagedWorld(item.getWorld())
+                && item.getItemStack().getType() == Material.ARROW) {
             scheduleRemoval(item);
         }
     }
@@ -57,7 +64,8 @@ public final class ArrowService implements Listener {
         if (!(event.getEntity() instanceof Player)) {
             return;
         }
-        if (event.getItem().getItemStack().getType() == Material.ARROW) {
+        if (plugin.game().isPlaying((Player) event.getEntity())
+                && event.getItem().getItemStack().getType() == Material.ARROW) {
             event.setCancelled(true);
         }
     }

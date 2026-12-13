@@ -1,6 +1,7 @@
 package com.litebrawl.shop;
 
 import com.litebrawl.LiteBrawlPlugin;
+import com.litebrawl.api.event.LiteBrawlPurchaseEvent;
 import com.litebrawl.data.Profile;
 import com.litebrawl.util.Msg;
 import net.kyori.adventure.text.Component;
@@ -22,7 +23,6 @@ import org.bukkit.potion.PotionEffectType;
 import org.bukkit.potion.PotionType;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -41,10 +41,11 @@ public final class ShopService {
     private final NamespacedKey priceKey;
 
     private final Map<String, ShopItem> byKey = new LinkedHashMap<>();
-    /** 已买但还没发放的物品（进战场时统一给） */
-    private final Map<UUID, List<ItemStack>> pending = new HashMap<>();
     private final Map<Integer, ShopItem> bySlot = new LinkedHashMap<>();
     private int rows = 3;
+
+    private static final int MAX_PENDING_ITEMS = 64;
+    private static final int MAX_PENDING_CHARS = 16_000;
 
     public ShopService(LiteBrawlPlugin plugin) {
         this.plugin = plugin;
@@ -178,15 +179,23 @@ public final class ShopService {
         return stack;
     }
 
-    /** 取走待发放物品（进战场时调用）。 */
-    public List<ItemStack> consumePending(Player player) {
-        List<ItemStack> items = pending.remove(player.getUniqueId());
+    /** 读取待发放物品，但不立刻删除；确认发放成功后再调用 {@link #clearPending}。 */
+    public List<ItemStack> pendingItems(Player player) {
+        Profile profile = plugin.profiles().get(player);
+        List<ItemStack> items = decodePending(profile.pendingItems());
         return items == null ? List.of() : items;
     }
 
     public int pendingCount(Player player) {
-        List<ItemStack> items = pending.get(player.getUniqueId());
+        List<ItemStack> items = decodePending(plugin.profiles().get(player).pendingItems());
         return items == null ? 0 : items.size();
+    }
+
+    /** 发放完成后清空待发队列；与金币扣款共用同一条 Profile。 */
+    public void clearPending(Player player) {
+        Profile profile = plugin.profiles().get(player);
+        profile.setPendingItems("");
+        plugin.profiles().saveAsync(profile);
     }
 
     public ShopItem itemOf(ItemStack stack) {
@@ -204,6 +213,11 @@ public final class ShopService {
     /** @return 是否购买成功 */
     public boolean purchase(Player player, ShopItem item) {
         Profile profile = plugin.profiles().get(player);
+        if (!plugin.profiles().isAvailable(player.getUniqueId())) {
+            Msg.info(player, plugin.settings().prefix(),
+                    "<red>玩家数据尚未成功加载，暂时不能购买，请稍后重试。</red>");
+            return false;
+        }
 
         if (item.special() == ShopItem.Special.COSMETIC) {
             var cosmetic = plugin.cosmetics().get(item.cosmeticId());
@@ -230,6 +244,13 @@ public final class ShopService {
             }
         }
 
+        LiteBrawlPurchaseEvent purchaseEvent = new LiteBrawlPurchaseEvent(plugin, player, item);
+        plugin.callApiEvent(purchaseEvent);
+        if (purchaseEvent.isCancelled()) {
+            Msg.info(player, plugin.settings().prefix(), "<red>本次购买被其他插件取消。</red>");
+            return false;
+        }
+
         if (profile.getCoins() < item.price()) {
             Msg.info(player, plugin.settings().prefix(),
                     "<red>硬币不足</red> <dark_gray>·</dark_gray> <gray>需要 <gold>%price%</gold>，你有 <gold>%have%</gold></gray>",
@@ -239,44 +260,54 @@ public final class ShopService {
             return false;
         }
 
-        profile.takeCoins(item.price());
-        plugin.profiles().saveAsync(profile);
-
+        boolean paid;
         if (item.special() == ShopItem.Special.COSMETIC) {
             var cosmetic = plugin.cosmetics().get(item.cosmeticId());
-            plugin.cosmetics().unlockAndEquip(player, cosmetic);
+            paid = profile.spendCoinsAtomically(item.price(), () -> {
+                profile.addCosmetic(cosmetic.id());
+                profile.equipCosmetic(cosmetic.type().name(), cosmetic.id());
+            });
+            if (!paid) {
+                Msg.info(player, plugin.settings().prefix(), "<red>硬币不足，购买已取消。</red>");
+                return false;
+            }
             Msg.info(player, plugin.settings().prefix(),
                     "<green>已解锁并装备</green> <white>%name%</white> <dark_gray>·</dark_gray> <gold>-%price%</gold> <gray>硬币</gray>",
                     "name", Msg.plain(Msg.mini(cosmetic.name())),
                     "price", String.valueOf(item.price()));
         } else if (item.special() == ShopItem.Special.QUIVER) {
-            int newMax = plugin.quivers().upgrade(player);
+            int newMax = plugin.settings().kitArrows()
+                    + profile.quiverBonus() + 1;
+            paid = profile.spendCoinsAtomically(item.price(),
+                    () -> profile.setQuiverBonus(profile.quiverBonus() + 1));
+            if (!paid) {
+                Msg.info(player, plugin.settings().prefix(), "<red>硬币不足，购买已取消。</red>");
+                return false;
+            }
             Msg.info(player, plugin.settings().prefix(),
                     "<green>箭袋上限提升到</green> <white>%max%</white> <gray>支</gray> <dark_gray>·</dark_gray> <gold>-%price%</gold> <gray>硬币</gray>",
                     "max", String.valueOf(newMax),
                     "price", String.valueOf(item.price()));
         } else {
-            ItemStack stack = new ItemStack(item.material(), item.amount());
-            ItemMeta rawMeta = stack.getItemMeta();
-            if (rawMeta != null) {
-                ItemMeta meta = rawMeta;
-                if (item.potionEffect() != null && rawMeta instanceof PotionMeta potionMeta) {
-                    potionMeta.setBasePotionType(PotionType.WATER);
-                    potionMeta.addCustomEffect(
-                            new PotionEffect(item.potionEffect(), item.duration(), item.amplifier()), true);
-                    meta = potionMeta;
-                }
-                meta.displayName(Msg.mini(item.name()));
-                meta.addItemFlags(ItemFlag.HIDE_ATTRIBUTES);
-                stack.setItemMeta(meta);
+            ItemStack stack = purchaseStack(item);
+            String nextPending = appendPending(profile.pendingItems(), stack);
+            if (nextPending == null) {
+                Msg.info(player, plugin.settings().prefix(),
+                        "<red>待发放物品已达到上限，本次购买已取消。</red>");
+                return false;
             }
-            // 不立刻发放：进待发放队列，下一次进战场时由 giveKit 一起给
-            pending.computeIfAbsent(player.getUniqueId(), key -> new ArrayList<>()).add(stack);
+            paid = profile.spendCoinsAtomically(item.price(),
+                    () -> profile.setPendingItems(nextPending));
+            if (!paid) {
+                Msg.info(player, plugin.settings().prefix(), "<red>硬币不足，购买已取消。</red>");
+                return false;
+            }
             Msg.info(player, plugin.settings().prefix(),
                     "<green>已购买</green> <white>%name%</white> <dark_gray>·</dark_gray> <gold>-%price%</gold> <gray>硬币</gray>",
                     "name", Msg.plain(Msg.mini(item.name())),
                     "price", String.valueOf(item.price()));
         }
+        plugin.profiles().saveAsync(profile);
 
         player.playSound(player.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.7F, 1.4F);
         Inventory top = player.getOpenInventory().getTopInventory();
@@ -284,6 +315,43 @@ public final class ShopService {
             top.setItem(rows * 9 - 5, balanceItem(player));
         }
         return true;
+    }
+
+    private ItemStack purchaseStack(ShopItem item) {
+        ItemStack stack = new ItemStack(item.material(), item.amount());
+        ItemMeta rawMeta = stack.getItemMeta();
+        if (rawMeta != null) {
+            ItemMeta meta = rawMeta;
+            if (item.potionEffect() != null && rawMeta instanceof PotionMeta potionMeta) {
+                potionMeta.setBasePotionType(PotionType.WATER);
+                potionMeta.addCustomEffect(
+                        new PotionEffect(item.potionEffect(), item.duration(), item.amplifier()), true);
+                meta = potionMeta;
+            }
+            meta.displayName(Msg.mini(item.name()));
+            meta.addItemFlags(ItemFlag.HIDE_ATTRIBUTES);
+            stack.setItemMeta(meta);
+        }
+        return stack;
+    }
+
+    private String appendPending(String encoded, ItemStack stack) {
+        List<ItemStack> items = decodePending(encoded);
+        if (items == null || items.size() >= MAX_PENDING_ITEMS) {
+            return null;
+        }
+        items.add(stack.clone());
+        String result = PendingItemCodec.encode(items);
+        return result.length() > MAX_PENDING_CHARS ? null : result;
+    }
+
+    private List<ItemStack> decodePending(String encoded) {
+        try {
+            return PendingItemCodec.decode(encoded);
+        } catch (RuntimeException ex) {
+            plugin.getLogger().warning("待发放商店物品数据损坏: " + ex.getMessage());
+            return null;
+        }
     }
 
     /** 商店 GUI 的持有者标记，用于安全识别点击来源。 */

@@ -1,6 +1,7 @@
 package com.litebrawl.map;
 
 import com.litebrawl.LiteBrawlPlugin;
+import com.litebrawl.api.event.LiteBrawlMapSwitchEvent;
 import com.litebrawl.util.Msg;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
@@ -93,8 +94,10 @@ public final class RotationService {
             }
         }
 
+        String previousId = plugin.maps().activeId();
         plugin.maps().setActive(next.id());
         plugin.votes().reset();
+        plugin.callApiEvent(new LiteBrawlMapSwitchEvent(plugin, previousId, next.id()));
         broadcast(plugin.settings().rotationSwitched()
                 .replace("%map%", next.displayName())
                 .replace("%world%", next.worldName()));
