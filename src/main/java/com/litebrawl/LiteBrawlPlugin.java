@@ -481,9 +481,13 @@ public final class LiteBrawlPlugin extends JavaPlugin {
      * 玩家会留在旧世界，看起来就像"切图没生效"。这条统一由这里处理。</p>
      */
     public void afterMapSwitch() {
+        afterMapSwitch(null, maps.activeId());
+    }
+
+    public void afterMapSwitch(String previousMapId, String currentMapId) {
         applyWorldRules();
-        // 每张图各有一套 NPC：切图后只显示属于新图的，位置不迁移
-        npcs.onMapSwitch();
+        // 目标图没有同类 NPC 时，把上一张图的布局按出生点相对位置带过去
+        npcs.onMapSwitch(previousMapId, currentMapId);
         for (org.bukkit.entity.Player player : getServer().getOnlinePlayers()) {
             game.prepareLobby(player);
         }

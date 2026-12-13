@@ -1,6 +1,7 @@
 package com.litebrawl.npc;
 
 import com.litebrawl.LiteBrawlPlugin;
+import com.litebrawl.map.LiteMap;
 import com.litebrawl.util.Msg;
 import net.kyori.adventure.text.Component;
 import org.bukkit.Bukkit;
@@ -26,6 +27,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 功能 NPC：站在地图里的盔甲架，头上顶着玩家皮肤，右键打开对应界面。
@@ -264,12 +266,46 @@ public final class NpcService implements Listener {
     }
 
     /**
-     * 跟随地图切换：只显示「属于当前地图」的 NPC。
+     * 跟随地图切换。
      *
-     * <p>每张图各有一套 NPC：在 A 图放的只在 A 图出现，位置原样保留、不会迁移。
-     * {@code mapId} 为空的是老数据（或没归到任何地图），当作全局 NPC，任何图都显示。</p>
+     * <p>目标地图已有同类 NPC 时优先保留目标地图自己的布置；目标地图没有时，
+     * 把上一张地图的 NPC 按「相对出生点」平移到新世界，保证商店、外观等入口不会消失。
+     * 其它地图的独立布置仍然保留，不会被本次切换改动。</p>
      */
-    public void onMapSwitch() {
+    public void onMapSwitch(String previousMapId, String currentMapId) {
+        LiteMap target = plugin.maps().byId(currentMapId)
+                .orElseGet(() -> plugin.maps().active().orElse(null));
+        LiteMap source = plugin.maps().byId(previousMapId).orElse(null);
+        int moved = 0;
+        if (target != null && source != null && !source.id().equalsIgnoreCase(target.id())) {
+            Set<NpcType> occupiedTypes = java.util.EnumSet.noneOf(NpcType.class);
+            for (Npc npc : npcs.values()) {
+                if (target.id().equalsIgnoreCase(npc.mapId)) {
+                    occupiedTypes.add(npc.type);
+                }
+            }
+            List<Npc> followers = npcs.values().stream()
+                    .filter(npc -> belongsToMap(npc, source))
+                    .filter(npc -> !occupiedTypes.contains(npc.type))
+                    .toList();
+            double[] anchor = sourceAnchor(source, followers);
+            for (Npc npc : followers) {
+                Location next = relocated(npc, target, anchor);
+                if (next == null) {
+                    continue;
+                }
+                despawn(npc.id);
+                npc.location = next;
+                if (npc.mapId != null && !npc.mapId.isBlank()) {
+                    npc.mapId = target.id();
+                }
+                moved++;
+            }
+            if (moved > 0) {
+                save();
+            }
+        }
+
         int shown = 0;
         int hidden = 0;
         for (Npc npc : npcs.values()) {
@@ -282,8 +318,58 @@ public final class NpcService implements Listener {
             }
         }
         if (shown + hidden > 0) {
-            plugin.getLogger().info("地图切换：显示 " + shown + " 个 NPC，隐藏 " + hidden + " 个");
+            plugin.getLogger().info("地图切换：迁移 " + moved + " 个 NPC，显示 "
+                    + shown + " 个，隐藏 " + hidden + " 个");
         }
+    }
+
+    private boolean belongsToMap(Npc npc, LiteMap map) {
+        if (map == null) {
+            return false;
+        }
+        if (npc.mapId != null && !npc.mapId.isBlank()) {
+            return map.id().equalsIgnoreCase(npc.mapId);
+        }
+        return npc.location.getWorld() != null
+                && map.worldName().equals(npc.location.getWorld().getName());
+    }
+
+    private double[] sourceAnchor(LiteMap source, List<Npc> followers) {
+        Location spawn = source.spawn();
+        if (spawn != null) {
+            return new double[]{spawn.getX(), spawn.getY(), spawn.getZ()};
+        }
+        if (followers.isEmpty()) {
+            return null;
+        }
+        double x = 0;
+        double y = 0;
+        double z = 0;
+        for (Npc npc : followers) {
+            x += npc.location.getX();
+            y += npc.location.getY();
+            z += npc.location.getZ();
+        }
+        int size = followers.size();
+        return new double[]{x / size, y / size, z / size};
+    }
+
+    private Location relocated(Npc npc, LiteMap target, double[] anchor) {
+        Location spawn = target.spawn();
+        World world = target.world();
+        if (anchor == null || spawn == null || world == null) {
+            return null;
+        }
+        double dx = clamp(npc.location.getX() - anchor[0], -64.0D, 64.0D);
+        double dy = clamp(npc.location.getY() - anchor[1], -8.0D, 16.0D);
+        double dz = clamp(npc.location.getZ() - anchor[2], -64.0D, 64.0D);
+        return new Location(world,
+                spawn.getX() + dx, spawn.getY() + dy, spawn.getZ() + dz,
+                npc.location.getYaw(), npc.location.getPitch());
+    }
+
+    private static double clamp(double value, double min, double max) {
+        return Math.max(min, Math.min(max, value));
     }
 
     /** 这个 NPC 在当前地图上是否应该出现。 */

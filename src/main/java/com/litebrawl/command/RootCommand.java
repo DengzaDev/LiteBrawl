@@ -226,7 +226,7 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
                 plugin.callApiEvent(new LiteBrawlMapSwitchEvent(
                         plugin, previousMapId, plugin.maps().activeId()));
                 // 切图后把所有人送回新地图大厅，否则玩家会留在旧世界
-                plugin.afterMapSwitch();
+                plugin.afterMapSwitch(previousMapId, plugin.maps().activeId());
                 msg(sender, "<green>已切换到地图 <white>%id%</white></green>", "id", args[1]);
                 var switched = plugin.maps().active().orElse(null);
                 if (switched != null && !switched.hasSpawn()) {
