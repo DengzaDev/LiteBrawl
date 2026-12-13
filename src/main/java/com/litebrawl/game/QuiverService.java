@@ -48,6 +48,9 @@ public final class QuiverService {
     }
 
     public void resetBonus(UUID uuid) {
+        if (plugin.features().permanentQuiver()) {
+            return;
+        }
         var profile = plugin.profiles().getIfLoaded(uuid);
         if (profile == null || profile.quiverBonus() == 0) {
             return;

@@ -129,7 +129,7 @@ public final class WebConfigServer {
 
     /** 允许网页编辑的配置文件白名单。 */
     private static final List<String> EDITABLE_FILES = List.of(
-            "config.yml", "messages.yml", "maps.yml", "boards.yml",
+            "config.yml", "features.yml", "messages.yml", "maps.yml", "boards.yml",
             "boost.yml", "npcs.yml", "快速上手.txt");
 
     /** 玩家绑定用的临时码：code -> uuid */
@@ -382,6 +382,27 @@ public final class WebConfigServer {
                     sb.append(q(String.valueOf(value)));
                 }
             }
+            for (String key : plugin.features().config().getKeys(true)) {
+                if (plugin.features().config().isConfigurationSection(key)) {
+                    continue;
+                }
+                Object value = plugin.features().config().get(key);
+                if (value == null || value instanceof ConfigurationSection) {
+                    continue;
+                }
+                if (!first) {
+                    sb.append(',');
+                }
+                first = false;
+                sb.append(q(key)).append(':');
+                if (isSecretKey(key)) {
+                    sb.append(q(SECRET_MASK));
+                } else if (value instanceof Number || value instanceof Boolean) {
+                    sb.append(value);
+                } else {
+                    sb.append(q(String.valueOf(value)));
+                }
+            }
             return sb.append('}').toString();
         });
         send(exchange, 200, "application/json; charset=utf-8", json == null ? "{}" : json);
@@ -488,7 +509,6 @@ public final class WebConfigServer {
         String result = callSync(() -> {
             int applied = 0;
             int skipped = 0;
-            var config = plugin.getConfig();
             for (var entry : values.entrySet()) {
                 String path = entry.getKey();
                 String raw = entry.getValue();
@@ -497,16 +517,18 @@ public final class WebConfigServer {
                     skipped++;
                     continue;
                 }
-                Object current = config.get(path);
+                boolean featurePath = path.startsWith("features.");
+                var target = featurePath ? plugin.features().config() : plugin.getConfig();
+                Object current = target.get(path);
                 try {
                     if (current instanceof Boolean) {
-                        config.set(path, Boolean.parseBoolean(raw) || "on".equalsIgnoreCase(raw));
+                        target.set(path, Boolean.parseBoolean(raw) || "on".equalsIgnoreCase(raw));
                     } else if (current instanceof Integer) {
-                        config.set(path, Integer.parseInt(raw.trim()));
+                        target.set(path, Integer.parseInt(raw.trim()));
                     } else if (current instanceof Long) {
-                        config.set(path, Long.parseLong(raw.trim()));
+                        target.set(path, Long.parseLong(raw.trim()));
                     } else if (current instanceof Double) {
-                        config.set(path, Double.parseDouble(raw.trim()));
+                        target.set(path, Double.parseDouble(raw.trim()));
                     } else if (current instanceof List<?>) {
                         List<String> list = new ArrayList<>();
                         for (String item : raw.split("\n")) {
@@ -514,9 +536,9 @@ public final class WebConfigServer {
                                 list.add(item.trim());
                             }
                         }
-                        config.set(path, list);
+                        target.set(path, list);
                     } else {
-                        config.set(path, raw);
+                        target.set(path, raw);
                     }
                     applied++;
                 } catch (NumberFormatException ex) {
@@ -524,6 +546,7 @@ public final class WebConfigServer {
                 }
             }
             plugin.saveConfig();
+            plugin.features().save();
             plugin.reload();
             return applied + " 项已保存"
                     + (skipped > 0 ? "（" + skipped + " 项敏感字段保持不变）" : "");
@@ -836,6 +859,8 @@ public final class WebConfigServer {
                     plugin.npcs().load();
                 } else if (name.equals("boost.yml")) {
                     plugin.boost().restart();
+                } else if (name.equals("features.yml")) {
+                    plugin.features().load();
                 }
             });
             send(exchange, 200, "text/plain; charset=utf-8", "已保存 " + name);

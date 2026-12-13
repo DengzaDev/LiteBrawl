@@ -58,6 +58,9 @@ public final class WeaponNameService {
 
     /** @return null 表示成功，否则是错误原因 */
     public String rename(Player player, Weapon weapon, String rawName) {
+        if (!plugin.features().weaponRename()) {
+            return "武器改名功能已被服主关闭";
+        }
         if (plugin.game().isPlaying(player)) {
             return "请先回到大厅再修改武器名称";
         }

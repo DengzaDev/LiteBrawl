@@ -87,7 +87,9 @@ public final class PersonalGui implements Listener {
         inventory.setItem(28, slotItem(player, "bow", "弓", Material.BOW));
         inventory.setItem(29, slotItem(player, "arrows", "箭", Material.ARROW));
         inventory.setItem(30, slotItem(player, "food", "食物", Material.COOKED_BEEF));
-        inventory.setItem(31, weaponNameItem(player));
+        if (plugin.features().weaponRename()) {
+            inventory.setItem(31, weaponNameItem(player));
+        }
         inventory.setItem(32, botsItem(player));
         inventory.setItem(34, simple(Material.BOOK, "<gold>排行榜面板</gold>",
                 "<gray>左键切时间维度</gray>", "<gray>右键反向 / Shift 切统计项</gray>", "<yellow>点击打开</yellow>"));

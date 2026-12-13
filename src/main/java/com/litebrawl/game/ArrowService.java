@@ -13,7 +13,12 @@ import org.bukkit.event.Listener;
 import org.bukkit.event.entity.EntityPickupItemEvent;
 import org.bukkit.event.entity.ItemSpawnEvent;
 import org.bukkit.event.entity.ProjectileHitEvent;
+import org.bukkit.event.entity.ProjectileLaunchEvent;
 import org.bukkit.scheduler.BukkitTask;
+
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 箭矢规则：不能捡、落地 3 秒后自动消失。
@@ -24,6 +29,8 @@ import org.bukkit.scheduler.BukkitTask;
 public final class ArrowService implements Listener {
 
     private final LiteBrawlPlugin plugin;
+    /** 只追踪装备了箭矢轨迹的玩家箭：arrow uuid -> shooter uuid */
+    private final Map<UUID, UUID> trailArrows = new ConcurrentHashMap<>();
     private BukkitTask trailTask;
 
     public ArrowService(LiteBrawlPlugin plugin) {
@@ -39,6 +46,7 @@ public final class ArrowService implements Listener {
             trailTask.cancel();
             trailTask = null;
         }
+        trailArrows.clear();
     }
 
     public void restart() {
@@ -47,17 +55,33 @@ public final class ArrowService implements Listener {
     }
 
     private void tickTrails() {
-        for (org.bukkit.World world : Bukkit.getWorlds()) {
-            if (!plugin.maps().isManagedWorld(world)) {
+        if (!plugin.features().projectileTrails()) {
+            trailArrows.clear();
+            return;
+        }
+        for (Map.Entry<UUID, UUID> entry : trailArrows.entrySet()) {
+            org.bukkit.entity.Entity entity = Bukkit.getEntity(entry.getKey());
+            Player player = Bukkit.getPlayer(entry.getValue());
+            if (!(entity instanceof Arrow arrow) || !arrow.isValid()
+                    || player == null || !player.isOnline() || !plugin.game().isPlaying(player)) {
+                trailArrows.remove(entry.getKey());
                 continue;
             }
-            for (Arrow arrow : world.getEntitiesByClass(Arrow.class)) {
-                if (arrow.isValid() && arrow.getShooter() instanceof Player player
-                        && plugin.game().isPlaying(player)) {
-                    plugin.cosmetics().playProjectileTrail(player, arrow.getLocation());
-                }
-            }
+            plugin.cosmetics().playProjectileTrail(player, arrow.getLocation());
         }
+    }
+
+    @EventHandler
+    public void onLaunch(ProjectileLaunchEvent event) {
+        if (!plugin.features().projectileTrails()
+                || !(event.getEntity() instanceof Arrow arrow)
+                || !(arrow.getShooter() instanceof Player player)
+                || !plugin.game().isPlaying(player)
+                || plugin.cosmetics().equipped(player,
+                com.litebrawl.cosmetic.CosmeticType.PROJECTILE_TRAIL) == null) {
+            return;
+        }
+        trailArrows.put(arrow.getUniqueId(), player.getUniqueId());
     }
 
     /** 插在地上的箭：禁止拾取，N 秒后移除。 */
@@ -77,6 +101,7 @@ public final class ArrowService implements Listener {
         if (!plugin.maps().isManagedWorld(arrow.getWorld())) {
             return;
         }
+        trailArrows.remove(arrow.getUniqueId());
         scheduleRemoval(arrow);
     }
 
@@ -105,6 +130,7 @@ public final class ArrowService implements Listener {
     private void scheduleRemoval(org.bukkit.entity.Entity entity) {
         long ticks = Math.max(1, plugin.settings().arrowGroundSeconds()) * 20L;
         Bukkit.getScheduler().runTaskLater(plugin, () -> {
+            trailArrows.remove(entity.getUniqueId());
             if (entity.isValid()) {
                 entity.remove();
             }

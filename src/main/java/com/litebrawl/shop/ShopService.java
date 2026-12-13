@@ -39,10 +39,12 @@ public final class ShopService {
 
     private final LiteBrawlPlugin plugin;
     private final NamespacedKey priceKey;
+    private final NamespacedKey pageKey;
 
     private final Map<String, ShopItem> byKey = new LinkedHashMap<>();
-    private final Map<Integer, ShopItem> bySlot = new LinkedHashMap<>();
+    private final Map<Integer, Map<Integer, ShopItem>> byPage = new LinkedHashMap<>();
     private int rows = 3;
+    private int totalPages = 1;
 
     private static final int MAX_PENDING_ITEMS = 64;
     private static final int MAX_PENDING_CHARS = 16_000;
@@ -50,18 +52,31 @@ public final class ShopService {
     public ShopService(LiteBrawlPlugin plugin) {
         this.plugin = plugin;
         this.priceKey = new NamespacedKey(plugin, "shop_item");
+        this.pageKey = new NamespacedKey(plugin, "shop_page");
     }
 
     public void load() {
         byKey.clear();
-        bySlot.clear();
-        rows = Math.max(1, Math.min(6, plugin.getConfig().getInt("shop.rows", 3)));
-        int size = rows * 9;
-
+        byPage.clear();
         ConfigurationSection section = plugin.getConfig().getConfigurationSection("shop.items");
         if (section == null) {
+            rows = Math.max(2, Math.min(6, plugin.getConfig().getInt("shop.rows", 3)));
+            totalPages = 1;
             return;
         }
+        int configuredRows = Math.max(2, Math.min(6, plugin.getConfig().getInt("shop.rows", 3)));
+        int largestSlot = 0;
+        for (String key : section.getKeys(false)) {
+            ConfigurationSection entry = section.getConfigurationSection(key);
+            if (entry != null) {
+                largestSlot = Math.max(largestSlot, entry.getInt("slot", 0));
+            }
+        }
+        // 最后一行用于余额和翻页；配置行数不足时自动补足，避免低槽位商品被悄悄丢弃。
+        rows = Math.min(6, Math.max(configuredRows, largestSlot / 9 + 2));
+        int contentSize = (rows - 1) * 9;
+
+        int highestPage = 0;
         for (String key : section.getKeys(false)) {
             ConfigurationSection entry = section.getConfigurationSection(key);
             if (entry == null) {
@@ -73,9 +88,18 @@ public final class ShopService {
                 plugin.getLogger().warning("shop.items." + key + " 的 material 无效: " + rawMaterial);
                 continue;
             }
-            int slot = Math.max(0, Math.min(size - 1, entry.getInt("slot", 0)));
-            if (bySlot.containsKey(slot)) {
-                plugin.getLogger().warning("shop.items." + key + " 的 slot " + slot + " 已被占用，已跳过");
+            int page = Math.max(0, entry.getInt("page", 0));
+            int slot = entry.getInt("slot", 0);
+            if (slot < 0 || slot >= contentSize) {
+                plugin.getLogger().warning("shop.items." + key + " 的 slot " + slot
+                        + " 超出第 " + page + " 页商品区（0-" + (contentSize - 1) + "），已跳过");
+                continue;
+            }
+            Map<Integer, ShopItem> pageItems =
+                    byPage.computeIfAbsent(page, ignored -> new LinkedHashMap<>());
+            if (pageItems.containsKey(slot)) {
+                plugin.getLogger().warning("shop.items." + key + " 的 page " + page
+                        + " slot " + slot + " 已被占用，已跳过");
                 continue;
             }
 
@@ -103,7 +127,7 @@ public final class ShopService {
                 special = ShopItem.Special.WEAPON_RENAME;
             }
 
-            ShopItem item = new ShopItem(key, slot, material,
+            ShopItem item = new ShopItem(key, page, slot, material,
                     entry.getInt("amount", 1),
                     entry.getLong("price", 0L),
                     entry.getString("name", key),
@@ -114,8 +138,10 @@ public final class ShopService {
                     special,
                     cosmeticId);
             byKey.put(key.toLowerCase(Locale.ROOT), item);
-            bySlot.put(slot, item);
+            pageItems.put(slot, item);
+            highestPage = Math.max(highestPage, page);
         }
+        totalPages = highestPage + 1;
     }
 
     public Map<String, ShopItem> items() {
@@ -123,22 +149,60 @@ public final class ShopService {
     }
 
     public void open(Player player) {
+        open(player, 0);
+    }
+
+    public void open(Player player, int requestedPage) {
         if (plugin.settings().shopLobbyOnly() && plugin.game().isPlaying(player)) {
             Msg.info(player, plugin.settings().prefix(),
                     "<red>战斗中不能打开商店，回大厅再买。</red>");
             return;
         }
+        int page = Math.max(0, Math.min(totalPages - 1, requestedPage));
         String title = plugin.getConfig().getString("shop.title", "<dark_gray>杂货铺");
-        ShopHolder holder = new ShopHolder();
+        ShopHolder holder = new ShopHolder(page);
         Inventory inventory = Bukkit.createInventory(holder, rows * 9, Msg.mini(title));
         holder.inventory(inventory);
 
-        for (ShopItem item : bySlot.values()) {
+        for (ShopItem item : byPage.getOrDefault(page, Map.of()).values()) {
             inventory.setItem(item.slot(), render(item));
         }
-        inventory.setItem(rows * 9 - 5, balanceItem(player));
+        renderFooter(inventory, player, page);
         player.openInventory(inventory);
         player.playSound(player.getLocation(), Sound.BLOCK_ENDER_CHEST_OPEN, 0.6F, 1.2F);
+    }
+
+    private void renderFooter(Inventory inventory, Player player, int page) {
+        int base = (rows - 1) * 9;
+        inventory.setItem(base + 4, balanceItem(player));
+        if (totalPages <= 1) {
+            return;
+        }
+        if (page > 0) {
+            inventory.setItem(base, navigationItem(Material.ARROW, "<yellow>上一页</yellow>",
+                    "<gray>第 " + page + " / " + totalPages + " 页</gray>", "prev"));
+        }
+        inventory.setItem(base + 2, navigationItem(Material.BARRIER, "<red>关闭商店</red>",
+                "<gray>点击返回大厅</gray>", "close"));
+        inventory.setItem(base + 3, navigationItem(Material.PAPER,
+                "<white>第 " + (page + 1) + " / " + totalPages + " 页</white>",
+                "<gray>用箭头切换商品页</gray>", "page"));
+        if (page + 1 < totalPages) {
+            inventory.setItem(base + 8, navigationItem(Material.ARROW, "<yellow>下一页</yellow>",
+                    "<gray>第 " + (page + 2) + " / " + totalPages + " 页</gray>", "next"));
+        }
+    }
+
+    private ItemStack navigationItem(Material material, String name, String lore, String action) {
+        ItemStack stack = new ItemStack(material);
+        ItemMeta meta = stack.getItemMeta();
+        if (meta != null) {
+            meta.displayName(Msg.mini(name));
+            meta.lore(List.of(Msg.mini(lore)));
+            meta.getPersistentDataContainer().set(pageKey, PersistentDataType.STRING, action);
+            stack.setItemMeta(meta);
+        }
+        return stack;
     }
 
     private ItemStack render(ShopItem item) {
@@ -212,6 +276,16 @@ public final class ShopService {
         return key == null ? null : byKey.get(key.toLowerCase(Locale.ROOT));
     }
 
+    /** 分页按钮的动作；商品物品返回 null。 */
+    public String pageActionOf(ItemStack stack) {
+        if (stack == null || !stack.hasItemMeta()) {
+            return null;
+        }
+        ItemMeta meta = stack.getItemMeta();
+        return meta == null ? null
+                : meta.getPersistentDataContainer().get(pageKey, PersistentDataType.STRING);
+    }
+
     /** @return 是否购买成功 */
     public boolean purchase(Player player, ShopItem item) {
         Profile profile = plugin.profiles().get(player);
@@ -247,6 +321,11 @@ public final class ShopService {
         }
 
         if (item.special() == ShopItem.Special.WEAPON_RENAME) {
+            if (!plugin.features().weaponRename()) {
+                Msg.info(player, plugin.settings().prefix(),
+                        "<red>武器改名功能已被服主关闭。</red>");
+                return false;
+            }
             Msg.info(player, plugin.settings().prefix(),
                     "<gold>武器改名</gold> <dark_gray>·</dark_gray> "
                             + "<gray>使用</gray> <white>/weaponname sword|bow <名称></white>"
@@ -326,7 +405,7 @@ public final class ShopService {
         player.playSound(player.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.7F, 1.4F);
         Inventory top = player.getOpenInventory().getTopInventory();
         if (top.getHolder() instanceof ShopHolder) {
-            top.setItem(rows * 9 - 5, balanceItem(player));
+            top.setItem((rows - 1) * 9 + 4, balanceItem(player));
         }
         return true;
     }
@@ -372,6 +451,15 @@ public final class ShopService {
     public static final class ShopHolder implements InventoryHolder {
 
         private Inventory inventory;
+        private final int page;
+
+        ShopHolder(int page) {
+            this.page = page;
+        }
+
+        public int page() {
+            return page;
+        }
 
         void inventory(Inventory inventory) {
             this.inventory = inventory;

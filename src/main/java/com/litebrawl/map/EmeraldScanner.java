@@ -24,7 +24,7 @@ public final class EmeraldScanner {
         void failed(String reason);
     }
 
-    private static final int CHUNKS_PER_TICK = 3;
+    private static final int CHUNKS_PER_TICK = 1;
 
     private final LiteBrawlPlugin plugin;
     private volatile boolean running;
@@ -105,6 +105,9 @@ public final class EmeraldScanner {
                     processed++;
                     done[0]++;
                     try {
+                        if (!world.isChunkGenerated(coord[0], coord[1])) {
+                            continue;
+                        }
                         ChunkSnapshot snapshot = world.getChunkAt(coord[0], coord[1])
                                 .getChunkSnapshot(false, false, false);
                         for (int x = 0; x < 16; x++) {

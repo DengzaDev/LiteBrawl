@@ -17,6 +17,7 @@ public final class ShopItem {
     }
 
     private final String key;
+    private final int page;
     private final int slot;
     private final Material material;
     private final int amount;
@@ -29,11 +30,12 @@ public final class ShopItem {
     private final Special special;
     private final String cosmeticId;
 
-    public ShopItem(String key, int slot, Material material, int amount, long price,
+    public ShopItem(String key, int page, int slot, Material material, int amount, long price,
                     String name, List<String> lore,
                     PotionEffectType potionEffect, int duration, int amplifier,
                     Special special, String cosmeticId) {
         this.key = key;
+        this.page = Math.max(0, page);
         this.slot = slot;
         this.material = material;
         this.amount = Math.max(1, amount);
@@ -49,6 +51,10 @@ public final class ShopItem {
 
     public String key() {
         return key;
+    }
+
+    public int page() {
+        return page;
     }
 
     public int slot() {

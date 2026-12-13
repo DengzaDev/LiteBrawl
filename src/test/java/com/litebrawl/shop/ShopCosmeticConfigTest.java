@@ -34,12 +34,18 @@ class ShopCosmeticConfigTest {
         int rows = ((Number) shop.get("rows")).intValue();
         Map<String, Object> cosmetics = (Map<String, Object>)
                 ((Map<String, Object>) root.get("cosmetics")).get("items");
-        Set<Integer> slots = new HashSet<>();
+        Set<String> slots = new HashSet<>();
+        Set<Integer> pages = new HashSet<>();
         for (Object value : items.values()) {
             Map<String, Object> item = (Map<String, Object>) value;
+            int page = item.containsKey("page") ? ((Number) item.get("page")).intValue() : 0;
             int slot = ((Number) item.get("slot")).intValue();
-            assertTrue(slot >= 0 && slot < rows * 9, "商店槽位超出界面: " + slot);
-            assertTrue(slots.add(slot), "商店槽位重复: " + slot);
+            assertTrue(page >= 0, "商店页码不能为负数: " + page);
+            assertTrue(slot >= 0 && slot < (rows - 1) * 9,
+                    "商店槽位超出商品区: page=" + page + ", slot=" + slot);
+            assertTrue(slots.add(page + ":" + slot),
+                    "商店槽位重复: page=" + page + ", slot=" + slot);
+            pages.add(page);
             if ("cosmetic".equals(item.get("special"))) {
                 assertTrue(cosmetics.containsKey(item.get("cosmetic")),
                         "商店引用了不存在的外观: " + item.get("cosmetic"));
@@ -65,7 +71,9 @@ class ShopCosmeticConfigTest {
         assertTrue(kit.containsKey("sword-lore"));
         assertTrue(kit.containsKey("bow-name"));
         assertTrue(kit.containsKey("bow-lore"));
-        assertEquals(54, items.size());
+        assertEquals(68, items.size());
+        assertTrue(pages.contains(0) && pages.contains(1), "应至少包含两页商店");
+        assertTrue(cosmetics.size() >= 46, "应包含新增粒子特效");
         assertEquals("weapon_rename",
                 ((Map<String, Object>) items.get("weapon_rename")).get("special"));
         Map<String, Object> rename = (Map<String, Object>) root.get("weapon-rename");

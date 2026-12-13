@@ -31,6 +31,18 @@ public final class ShopListener implements Listener {
         if (!(event.getWhoClicked() instanceof Player player)) {
             return;
         }
+        String pageAction = plugin.shop().pageActionOf(event.getCurrentItem());
+        if (pageAction != null) {
+            int page = ((ShopService.ShopHolder) event.getInventory().getHolder()).page();
+            if (pageAction.equals("prev")) {
+                plugin.shop().open(player, page - 1);
+            } else if (pageAction.equals("next")) {
+                plugin.shop().open(player, page + 1);
+            } else if (pageAction.equals("close")) {
+                player.closeInventory();
+            }
+            return;
+        }
         ShopItem item = plugin.shop().itemOf(event.getCurrentItem());
         if (item == null) {
             return;

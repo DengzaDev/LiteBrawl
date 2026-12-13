@@ -20,6 +20,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 
@@ -52,12 +53,21 @@ public final class ScoreboardService {
         private final Objective objective;
         private final List<String> entries = new ArrayList<>();
         private final List<Team> teams = new ArrayList<>();
+        private final List<Component> rendered = new ArrayList<>();
         private int lineCount = -1;
 
         private Session(Scoreboard scoreboard, Objective objective) {
             this.scoreboard = scoreboard;
             this.objective = objective;
         }
+    }
+
+    private record GlobalSnapshot(long alive, String map, String countdown) {
+    }
+
+    private record PlayerSnapshot(Profile profile, int level, boolean playing,
+                                  String status, String health, int arrows, int arrowsMax,
+                                  long bounty, int streak, int protection, String team) {
     }
 
     // ---------------- 生命周期 ----------------
@@ -97,9 +107,11 @@ public final class ScoreboardService {
     }
 
     private void tick() {
+        List<Player> online = List.copyOf(Bukkit.getOnlinePlayers());
+        GlobalSnapshot global = globalSnapshot(online);
         for (Player player : Bukkit.getOnlinePlayers()) {
             if (isEnabled(player)) {
-                update(player);
+                update(player, global);
             }
         }
     }
@@ -128,6 +140,10 @@ public final class ScoreboardService {
     // ---------------- 渲染 ----------------
 
     public void update(Player player) {
+        update(player, globalSnapshot(List.copyOf(Bukkit.getOnlinePlayers())));
+    }
+
+    private void update(Player player, GlobalSnapshot global) {
         if (!plugin.settings().sidebarEnabled()) {
             return;
         }
@@ -140,7 +156,7 @@ public final class ScoreboardService {
             sessions.put(player.getUniqueId(), session);
             player.setScoreboard(session.scoreboard);
         }
-        apply(player, session);
+        apply(player, session, global);
     }
 
     public void remove(Player player) {
@@ -175,7 +191,30 @@ public final class ScoreboardService {
         return new Session(scoreboard, objective);
     }
 
-    private void apply(Player player, Session session) {
+    private GlobalSnapshot globalSnapshot(List<Player> online) {
+        long alive = online.stream().filter(plugin.game()::isPlaying).count();
+        return new GlobalSnapshot(alive,
+                plugin.maps().active().map(m -> m.displayName()).orElse("-"),
+                rotationCountdown());
+    }
+
+    private PlayerSnapshot playerSnapshot(Player player, GlobalSnapshot global) {
+        Profile profile = plugin.profiles().get(player);
+        boolean playing = plugin.game().isPlaying(player);
+        return new PlayerSnapshot(profile,
+                plugin.profiles().levelOf(profile.getExperience()),
+                playing,
+                playing ? plugin.settings().sidebarStatusPlaying() : plugin.settings().sidebarStatusIdle(),
+                String.format(Locale.ROOT, "%.1f", player.getHealth()),
+                plugin.quivers().count(player),
+                plugin.quivers().maxFor(player),
+                plugin.bounty().bounty(player.getUniqueId()),
+                plugin.bounty().streak(player.getUniqueId()),
+                plugin.protection().remainingSeconds(player),
+                plugin.teams().teamNameOf(player.getUniqueId()));
+    }
+
+    private void apply(Player player, Session session, GlobalSnapshot global) {
         List<String> template = new ArrayList<>(plugin.settings().sidebarLines());
         template.addAll(plugin.settings().sidebarFooter());
         if (template.size() > MAX_LINES) {
@@ -188,10 +227,20 @@ public final class ScoreboardService {
             rebuildLines(session, lineCount);
         }
 
+        PlayerSnapshot personal = playerSnapshot(player, global);
+
         for (int i = 0; i < lineCount; i++) {
+            Component rendered = render(player, template.get(i), personal, global);
+            if (i < session.rendered.size() && Objects.equals(session.rendered.get(i), rendered)) {
+                continue;
+            }
             Team team = session.teams.get(i);
-            team.prefix(render(player, template.get(i)));
-            session.objective.getScore(session.entries.get(i)).setScore(lineCount - i);
+            team.prefix(rendered);
+            if (i < session.rendered.size()) {
+                session.rendered.set(i, rendered);
+            } else {
+                session.rendered.add(rendered);
+            }
         }
     }
 
@@ -205,6 +254,7 @@ public final class ScoreboardService {
         }
         session.entries.clear();
         session.teams.clear();
+        session.rendered.clear();
 
         for (int i = 0; i < lineCount; i++) {
             String entry = entryKey(i);
@@ -213,6 +263,7 @@ public final class ScoreboardService {
             team.prefix(Component.empty());
             session.entries.add(entry);
             session.teams.add(team);
+            session.objective.getScore(entry).setScore(lineCount - i);
         }
         session.lineCount = lineCount;
     }
@@ -231,35 +282,33 @@ public final class ScoreboardService {
         return "lbl" + index;
     }
 
-    private Component render(Player player, String template) {
+    private Component render(Player player, String template,
+                             PlayerSnapshot personal, GlobalSnapshot global) {
         if (template == null || template.isBlank()) {
             return Component.space();
         }
-        Profile profile = plugin.profiles().get(player);
-        int level = plugin.profiles().levelOf(profile.getExperience());
-        boolean playing = plugin.game().isPlaying(player);
-        long alive = Bukkit.getOnlinePlayers().stream().filter(plugin.game()::isPlaying).count();
+        Profile profile = personal.profile();
 
         String text = Msg.replace(template,
                 "player", player.getName(),
-                "status", playing ? plugin.settings().sidebarStatusPlaying() : plugin.settings().sidebarStatusIdle(),
-                "level", String.valueOf(level),
+                "status", personal.status(),
+                "level", String.valueOf(personal.level()),
                 "exp", String.valueOf(profile.getExperience()),
                 "coins", String.valueOf(profile.getCoins()),
                 "kills", String.valueOf(profile.getKills()),
                 "deaths", String.valueOf(profile.getDeaths()),
                 "assists", String.valueOf(profile.getAssists()),
                 "kd", String.format(Locale.ROOT, "%.2f", profile.kd()),
-                "alive", String.valueOf(alive),
-                "health", String.format(Locale.ROOT, "%.1f", player.getHealth()),
-                "arrows", String.valueOf(plugin.quivers().count(player)),
-                "arrows_max", String.valueOf(plugin.quivers().maxFor(player)),
-                "bounty", String.valueOf(plugin.bounty().bounty(player.getUniqueId())),
-                "streak", String.valueOf(plugin.bounty().streak(player.getUniqueId())),
-                "protection", String.valueOf(plugin.protection().remainingSeconds(player)),
-                "team", plugin.teams().teamNameOf(player.getUniqueId()),
-                "map", plugin.maps().active().map(m -> m.displayName()).orElse("-"),
-                "countdown", rotationCountdown(),
+                "alive", String.valueOf(global.alive()),
+                "health", personal.health(),
+                "arrows", String.valueOf(personal.arrows()),
+                "arrows_max", String.valueOf(personal.arrowsMax()),
+                "bounty", String.valueOf(personal.bounty()),
+                "streak", String.valueOf(personal.streak()),
+                "protection", String.valueOf(personal.protection()),
+                "team", personal.team(),
+                "map", global.map(),
+                "countdown", global.countdown(),
                 "combat", String.valueOf(plugin.combatTag().remainingSeconds(player)));
         return Msg.mini(text);
     }

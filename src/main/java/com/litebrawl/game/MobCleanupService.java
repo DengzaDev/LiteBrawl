@@ -13,6 +13,9 @@ import org.bukkit.event.Listener;
 import org.bukkit.event.world.ChunkLoadEvent;
 import org.bukkit.scheduler.BukkitTask;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /**
  * 清理世界里已有的生物。
  *
@@ -24,9 +27,12 @@ import org.bukkit.scheduler.BukkitTask;
 public final class MobCleanupService implements Listener {
 
     private static final String BOT_TAG = "litebrawl:bot";
+    private static final int CHUNKS_PER_TICK = 6;
 
     private final LiteBrawlPlugin plugin;
     private BukkitTask task;
+    private BukkitTask sweepTask;
+    private boolean sweeping;
 
     public MobCleanupService(LiteBrawlPlugin plugin) {
         this.plugin = plugin;
@@ -36,9 +42,9 @@ public final class MobCleanupService implements Listener {
         if (!shouldClean()) {
             return;
         }
-        sweepAll();
+        scheduleSweep();
         long ticks = plugin.settings().mobCleanupSeconds() * 20L;
-        task = Bukkit.getScheduler().runTaskTimer(plugin, this::sweepAll, ticks, ticks);
+        task = Bukkit.getScheduler().runTaskTimer(plugin, this::scheduleSweep, ticks, ticks);
     }
 
     public void stop() {
@@ -46,6 +52,11 @@ public final class MobCleanupService implements Listener {
             task.cancel();
             task = null;
         }
+        if (sweepTask != null) {
+            sweepTask.cancel();
+            sweepTask = null;
+        }
+        sweeping = false;
     }
 
     public void restart() {
@@ -57,31 +68,49 @@ public final class MobCleanupService implements Listener {
         return !plugin.settings().mobSpawn() && plugin.settings().removeExistingMobs();
     }
 
-    private void sweepAll() {
-        if (!shouldClean()) {
+    private void scheduleSweep() {
+        if (!shouldClean() || sweeping) {
             return;
         }
-        int removed = 0;
+        List<Chunk> chunks = new ArrayList<>();
         for (World world : Bukkit.getWorlds()) {
             if (!plugin.maps().isManagedWorld(world)) {
                 continue;
             }
-            removed += sweep(world);
+            chunks.addAll(List.of(world.getLoadedChunks()));
         }
-        if (removed > 0) {
-            plugin.getLogger().info("清理了 " + removed + " 个世界生物");
+        if (chunks.isEmpty()) {
+            return;
         }
-    }
-
-    private int sweep(World world) {
-        int removed = 0;
-        for (Entity entity : world.getEntities()) {
-            if (shouldRemove(entity)) {
-                entity.remove();
-                removed++;
+        sweeping = true;
+        int[] index = {0};
+        int[] removed = {0};
+        sweepTask = new org.bukkit.scheduler.BukkitRunnable() {
+            @Override
+            public void run() {
+                int processed = 0;
+                while (processed++ < CHUNKS_PER_TICK && index[0] < chunks.size()) {
+                    Chunk chunk = chunks.get(index[0]++);
+                    if (!chunk.isLoaded()) {
+                        continue;
+                    }
+                    for (Entity entity : chunk.getEntities()) {
+                        if (shouldRemove(entity)) {
+                            entity.remove();
+                            removed[0]++;
+                        }
+                    }
+                }
+                if (index[0] >= chunks.size()) {
+                    cancel();
+                    sweepTask = null;
+                    sweeping = false;
+                    if (removed[0] > 0) {
+                        plugin.getLogger().info("清理了 " + removed[0] + " 个世界生物");
+                    }
+                }
             }
-        }
-        return removed;
+        }.runTaskTimer(plugin, 1L, 1L);
     }
 
     @EventHandler

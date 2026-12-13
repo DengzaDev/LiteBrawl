@@ -181,6 +181,8 @@ chat:
 shop:
   title: "<dark_gray>杂货铺"
   rows: 6
+  # 商品区占前 rows-1 行，最后一行固定放余额与翻页按钮。
+  # page 从 0 开始；每页 slot 范围是 0 到 (rows-1)*9-1。
   # 只有没进战场时才能打开商店
   lobby-only: true
   items:
@@ -503,7 +505,8 @@ shop:
       cosmetic: trail_flame
       name: "<red>箭矢轨迹：烈焰</red>"
     cosmetic_trail_end_rod:
-      slot: 45
+      page: 1
+      slot: 0
       material: PAPER
       amount: 1
       price: 80
@@ -511,7 +514,8 @@ shop:
       cosmetic: trail_end_rod
       name: "<white>箭矢轨迹：末地烛光</white>"
     cosmetic_trail_heart:
-      slot: 46
+      page: 1
+      slot: 1
       material: PAPER
       amount: 1
       price: 70
@@ -519,7 +523,8 @@ shop:
       cosmetic: trail_heart
       name: "<pink>箭矢轨迹：爱心</pink>"
     cosmetic_trail_witch:
-      slot: 47
+      page: 1
+      slot: 2
       material: PAPER
       amount: 1
       price: 75
@@ -527,7 +532,8 @@ shop:
       cosmetic: trail_witch
       name: "<light_purple>箭矢轨迹：女巫魔法</light_purple>"
     cosmetic_title_void:
-      slot: 48
+      page: 1
+      slot: 3
       material: NAME_TAG
       amount: 1
       price: 95
@@ -535,7 +541,8 @@ shop:
       cosmetic: title_void
       name: "<dark_purple>称号：虚空行者</dark_purple>"
     cosmetic_death_lava:
-      slot: 49
+      page: 1
+      slot: 4
       material: MAGMA_CREAM
       amount: 1
       price: 80
@@ -543,7 +550,8 @@ shop:
       cosmetic: death_lava
       name: "<gold>阵亡：岩浆爆发</gold>"
     cosmetic_death_soul_fire:
-      slot: 50
+      page: 1
+      slot: 5
       material: SOUL_TORCH
       amount: 1
       price: 85
@@ -551,7 +559,8 @@ shop:
       cosmetic: death_soul_fire
       name: "<aqua>阵亡：灵魂火</aqua>"
     cosmetic_death_void:
-      slot: 51
+      page: 1
+      slot: 6
       material: ENDER_EYE
       amount: 1
       price: 95
@@ -559,7 +568,8 @@ shop:
       cosmetic: death_void
       name: "<dark_purple>阵亡：虚空裂隙</dark_purple>"
     cosmetic_death_wither:
-      slot: 52
+      page: 1
+      slot: 7
       material: WITHER_SKELETON_SKULL
       amount: 1
       price: 110
@@ -567,7 +577,8 @@ shop:
       cosmetic: death_wither
       name: "<dark_gray>阵亡：凋灵哀嚎</dark_gray>"
     cosmetic_death_phantom:
-      slot: 53
+      page: 1
+      slot: 8
       material: PHANTOM_MEMBRANE
       amount: 1
       price: 90
@@ -682,6 +693,133 @@ shop:
       special: cosmetic
       cosmetic: trail_cherry
       name: "<pink>轨迹：樱花</pink>"
+    # ---- 第二页：新增击杀、命中、阵亡、进场与箭矢轨迹 ----
+    cosmetic_effect_sonic:
+      page: 1
+      slot: 9
+      material: SCULK_SHRIEKER
+      amount: 1
+      price: 125
+      special: cosmetic
+      cosmetic: effect_sonic
+      name: "<dark_aqua>特效：幽匿音爆</dark_aqua>"
+    cosmetic_effect_bloom:
+      page: 1
+      slot: 10
+      material: CHERRY_LEAVES
+      amount: 1
+      price: 85
+      special: cosmetic
+      cosmetic: effect_bloom
+      name: "<pink>特效：樱花绽放</pink>"
+    cosmetic_effect_frost:
+      page: 1
+      slot: 11
+      material: SNOWBALL
+      amount: 1
+      price: 90
+      special: cosmetic
+      cosmetic: effect_frost
+      name: "<aqua>特效：冰晶碎裂</aqua>"
+    cosmetic_effect_nautilus:
+      page: 1
+      slot: 12
+      material: NAUTILUS_SHELL
+      amount: 1
+      price: 105
+      special: cosmetic
+      cosmetic: effect_nautilus
+      name: "<blue>特效：潮汐回响</blue>"
+    cosmetic_hit_spark:
+      page: 1
+      slot: 13
+      material: LIGHTNING_ROD
+      amount: 1
+      price: 75
+      special: cosmetic
+      cosmetic: hit_spark
+      name: "<aqua>命中：电流火花</aqua>"
+    cosmetic_hit_frost:
+      page: 1
+      slot: 14
+      material: ICE
+      amount: 1
+      price: 75
+      special: cosmetic
+      cosmetic: hit_frost
+      name: "<aqua>命中：霜冻碎屑</aqua>"
+    cosmetic_death_bloom:
+      page: 1
+      slot: 15
+      material: PINK_PETALS
+      amount: 1
+      price: 90
+      special: cosmetic
+      cosmetic: death_bloom
+      name: "<pink>阵亡：落樱</pink>"
+    cosmetic_death_firework:
+      page: 1
+      slot: 16
+      material: FIREWORK_ROCKET
+      amount: 1
+      price: 105
+      special: cosmetic
+      cosmetic: death_firework
+      name: "<gold>阵亡：最后的烟火</gold>"
+    cosmetic_spawn_nautilus:
+      page: 1
+      slot: 17
+      material: HEART_OF_THE_SEA
+      amount: 1
+      price: 95
+      special: cosmetic
+      cosmetic: spawn_nautilus
+      name: "<blue>进场：海潮回响</blue>"
+    cosmetic_spawn_firework:
+      page: 1
+      slot: 18
+      material: FIREWORK_STAR
+      amount: 1
+      price: 100
+      special: cosmetic
+      cosmetic: spawn_firework
+      name: "<gold>进场：烟火登场</gold>"
+    cosmetic_trail_spark:
+      page: 1
+      slot: 19
+      material: ARROW
+      amount: 1
+      price: 75
+      special: cosmetic
+      cosmetic: trail_spark
+      name: "<aqua>轨迹：电流</aqua>"
+    cosmetic_trail_frost:
+      page: 1
+      slot: 20
+      material: ARROW
+      amount: 1
+      price: 75
+      special: cosmetic
+      cosmetic: trail_frost
+      name: "<aqua>轨迹：霜冻</aqua>"
+    cosmetic_trail_nautilus:
+      page: 1
+      slot: 21
+      material: ARROW
+      amount: 1
+      price: 90
+      special: cosmetic
+      cosmetic: trail_nautilus
+      name: "<blue>轨迹：潮汐</blue>"
+    cosmetic_trail_spore:
+      page: 1
+      slot: 22
+      material: ARROW
+      amount: 1
+      price: 80
+      special: cosmetic
+      cosmetic: trail_spore
+      name: "<green>轨迹：孢子微风</green>"
 
 # ---------------- 全息排行榜 ----------------
 boards:
@@ -989,6 +1127,34 @@ cosmetics:
       particle: DRAGON_BREATH
       count: 60
       sound: ENTITY_ENDER_DRAGON_GROWL
+    effect_sonic:
+      type: KILL_EFFECT
+      name: "<dark_aqua>幽匿音爆</dark_aqua>"
+      price: 125
+      particle: SONIC_BOOM
+      count: 4
+      sound: ENTITY_WARDEN_SONIC_BOOM
+    effect_bloom:
+      type: KILL_EFFECT
+      name: "<pink>樱花绽放</pink>"
+      price: 85
+      particle: CHERRY_LEAVES
+      count: 45
+      sound: BLOCK_AZALEA_LEAVES_BREAK
+    effect_frost:
+      type: KILL_EFFECT
+      name: "<aqua>冰晶碎裂</aqua>"
+      price: 90
+      particle: SNOWFLAKE
+      count: 55
+      sound: BLOCK_SNOW_BREAK
+    effect_nautilus:
+      type: KILL_EFFECT
+      name: "<blue>潮汐回响</blue>"
+      price: 105
+      particle: NAUTILUS
+      count: 35
+      sound: BLOCK_CONDUIT_ACTIVATE
     hit_crit:
       type: HIT_EFFECT
       name: "<yellow>暴击星火</yellow>"
@@ -1003,6 +1169,20 @@ cosmetics:
       particle: SWEEP_ATTACK
       count: 5
       sound: ENTITY_PLAYER_ATTACK_SWEEP
+    hit_spark:
+      type: HIT_EFFECT
+      name: "<aqua>电流火花</aqua>"
+      price: 75
+      particle: ELECTRIC_SPARK
+      count: 14
+      sound: ENTITY_LIGHTNING_BOLT_IMPACT
+    hit_frost:
+      type: HIT_EFFECT
+      name: "<aqua>霜冻碎屑</aqua>"
+      price: 75
+      particle: SNOWFLAKE
+      count: 16
+      sound: BLOCK_SNOW_BREAK
     death_explosion:
       type: DEATH_EFFECT
       name: "<dark_red>爆裂退场</dark_red>"
@@ -1076,6 +1256,20 @@ cosmetics:
       particle: ASH
       count: 50
       sound: ENTITY_PHANTOM_DEATH
+    death_bloom:
+      type: DEATH_EFFECT
+      name: "<pink>落樱</pink>"
+      price: 90
+      particle: CHERRY_LEAVES
+      count: 60
+      sound: BLOCK_AZALEA_LEAVES_BREAK
+    death_firework:
+      type: DEATH_EFFECT
+      name: "<gold>最后的烟火</gold>"
+      price: 105
+      particle: FIREWORK
+      count: 50
+      sound: ENTITY_FIREWORK_ROCKET_BLAST
     spawn_lightning:
       type: SPAWN_EFFECT
       name: "<aqua>闪电降临</aqua>"
@@ -1110,6 +1304,20 @@ cosmetics:
       particle: ENCHANT
       count: 80
       sound: BLOCK_ENCHANTMENT_TABLE_USE
+    spawn_nautilus:
+      type: SPAWN_EFFECT
+      name: "<blue>海潮回响</blue>"
+      price: 95
+      particle: NAUTILUS
+      count: 45
+      sound: BLOCK_CONDUIT_ACTIVATE
+    spawn_firework:
+      type: SPAWN_EFFECT
+      name: "<gold>烟火登场</gold>"
+      price: 100
+      particle: FIREWORK
+      count: 65
+      sound: ENTITY_FIREWORK_ROCKET_LAUNCH
     trail_crit:
       type: PROJECTILE_TRAIL
       name: "<yellow>暴击星火</yellow>"
@@ -1145,6 +1353,30 @@ cosmetics:
       name: "<pink>樱花</pink>"
       price: 80
       particle: CHERRY_LEAVES
+      count: 2
+    trail_spark:
+      type: PROJECTILE_TRAIL
+      name: "<aqua>电流</aqua>"
+      price: 75
+      particle: ELECTRIC_SPARK
+      count: 1
+    trail_frost:
+      type: PROJECTILE_TRAIL
+      name: "<aqua>霜冻</aqua>"
+      price: 75
+      particle: SNOWFLAKE
+      count: 2
+    trail_nautilus:
+      type: PROJECTILE_TRAIL
+      name: "<blue>潮汐</blue>"
+      price: 90
+      particle: NAUTILUS
+      count: 1
+    trail_spore:
+      type: PROJECTILE_TRAIL
+      name: "<green>孢子微风</green>"
+      price: 80
+      particle: SPORE_BLOSSOM_AIR
       count: 2
     chat_gold:
       type: CHAT_EFFECT

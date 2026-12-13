@@ -1,0 +1,8 @@
+# 服主功能开关。修改后执行 /lb reload 生效。
+features:
+  # 开启后，商店购买的箭袋扩容不会因死亡清零。
+  permanent-quiver: false
+  # 允许玩家使用 /weaponname 购买并修改武器名称。
+  weapon-rename: true
+  # 允许箭矢轨迹外观生效。
+  projectile-trails: true

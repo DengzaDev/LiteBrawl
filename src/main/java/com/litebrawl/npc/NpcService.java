@@ -268,11 +268,12 @@ public final class NpcService implements Listener {
     /**
      * 跟随地图切换。
      *
-     * <p>目标地图已有同类 NPC 时优先保留目标地图自己的布置；目标地图没有时，
-     * 把上一张地图的 NPC 按「相对出生点」平移到新世界，保证商店、外观等入口不会消失。
-     * 其它地图的独立布置仍然保留，不会被本次切换改动。</p>
+     * <p>先清除所有已加载世界里的 LiteBrawl NPC 实体，再按新地图重建。目标地图
+     * 没有 NPC 时，把源地图的布置按「相对出生点」迁移过去；目标地图已有布置时
+     * 使用目标地图自己的配置，避免重复生成同类 NPC。</p>
      */
     public void onMapSwitch(String previousMapId, String currentMapId) {
+        int removed = despawnEverywhere();
         LiteMap target = plugin.maps().byId(currentMapId)
                 .orElseGet(() -> plugin.maps().active().orElse(null));
         LiteMap source = plugin.maps().byId(previousMapId).orElse(null);
@@ -280,7 +281,7 @@ public final class NpcService implements Listener {
         if (target != null && source != null && !source.id().equalsIgnoreCase(target.id())) {
             Set<NpcType> occupiedTypes = java.util.EnumSet.noneOf(NpcType.class);
             for (Npc npc : npcs.values()) {
-                if (target.id().equalsIgnoreCase(npc.mapId)) {
+                if (belongsToMap(npc, target)) {
                     occupiedTypes.add(npc.type);
                 }
             }
@@ -318,9 +319,23 @@ public final class NpcService implements Listener {
             }
         }
         if (shown + hidden > 0) {
-            plugin.getLogger().info("地图切换：迁移 " + moved + " 个 NPC，显示 "
+            plugin.getLogger().info("地图切换：清除 " + removed + " 个旧实体，迁移 " + moved + " 个 NPC，显示 "
                     + shown + " 个，隐藏 " + hidden + " 个");
         }
+    }
+
+    /** 地图切换时按标签清掉所有已加载世界中的 NPC，不依赖旧坐标是否仍然准确。 */
+    private int despawnEverywhere() {
+        int removed = 0;
+        for (World world : Bukkit.getWorlds()) {
+            for (ArmorStand stand : world.getEntitiesByClass(ArmorStand.class)) {
+                if (stand.getScoreboardTags().stream().anyMatch(tag -> tag.startsWith(TAG_PREFIX))) {
+                    stand.remove();
+                    removed++;
+                }
+            }
+        }
+        return removed;
     }
 
     private boolean belongsToMap(Npc npc, LiteMap map) {
@@ -328,7 +343,9 @@ public final class NpcService implements Listener {
             return false;
         }
         if (npc.mapId != null && !npc.mapId.isBlank()) {
-            return map.id().equalsIgnoreCase(npc.mapId);
+            if (map.id().equalsIgnoreCase(npc.mapId)) {
+                return true;
+            }
         }
         return npc.location.getWorld() != null
                 && map.worldName().equals(npc.location.getWorld().getName());
@@ -378,8 +395,9 @@ public final class NpcService implements Listener {
             return true;   // 全局 NPC
         }
         return plugin.maps().active()
-                .map(com.litebrawl.map.LiteMap::id)
-                .map(npc.mapId::equals)
+                .map(map -> map.id().equalsIgnoreCase(npc.mapId)
+                        || (npc.location.getWorld() != null
+                        && map.worldName().equals(npc.location.getWorld().getName())))
                 .orElse(true);
     }
 

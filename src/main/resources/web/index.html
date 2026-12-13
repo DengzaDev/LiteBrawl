@@ -58,6 +58,15 @@
   .brand-copy { min-width: 0; line-height: 1.2; }
   .brand-copy b { display: block; font-size: 15px; letter-spacing: .25px; }
   .brand-copy span { display: block; margin-top: 4px; color: var(--muted); font-size: 11.5px; }
+  .nav-search { position: relative; display: block; margin: 0 4px 12px; }
+  .nav-search input {
+    min-height: 36px; padding: 8px 44px 8px 11px; border-radius: 10px; font-size: 12px;
+  }
+  .nav-search span {
+    position: absolute; right: 9px; top: 8px; padding: 2px 5px; border: 1px solid var(--line);
+    border-radius: 5px; color: #707c92; font-size: 10px; pointer-events: none;
+  }
+  .nav-empty { padding: 14px 10px; color: var(--muted); font-size: 12px; line-height: 1.6; }
   #nav { display: flex; flex-direction: column; gap: 4px; }
   .nav-item {
     position: relative; display: flex; align-items: center; justify-content: space-between;
@@ -184,6 +193,14 @@
   .stat b { color: #dce5f7; text-align: right; font-variant-numeric: tabular-nums; }
   .stat b.ok { color: var(--ok); }
   .stat b.warn { color: var(--warn); }
+  .feature-list { display: grid; gap: 8px; }
+  .feature-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 8px 9px; border: 1px solid rgba(148,163,184,.08); border-radius: 9px;
+    background: rgba(255,255,255,.018); color: #9ca8bf; font-size: 12px;
+  }
+  .feature-row b { color: var(--ok); font-size: 11px; font-weight: 650; }
+  .feature-row b.off { color: #77839a; }
   .actions { display: grid; gap: 8px; }
   .actions button { width: 100%; }
 
@@ -341,6 +358,10 @@
       <div class="brand-mark">LB</div>
       <div class="brand-copy"><b>LiteBrawl</b><span>配置控制台</span></div>
     </div>
+    <label class="nav-search">
+      <input type="text" id="navSearch" placeholder="筛选设置" aria-label="筛选设置">
+      <span>Ctrl K</span>
+    </label>
     <div id="nav"></div>
   </nav>
 
@@ -353,6 +374,7 @@
       </label>
       <span id="state" style="color:var(--muted);font-size:12.5px"></span>
       <button id="save">保存修改</button>
+      <button id="reset" class="ghost">撤销</button>
       <button id="reload" class="ghost">重载</button>
     </div>
     <div class="content" id="content"></div>
@@ -362,6 +384,10 @@
     <div class="card">
       <h4>运行状态</h4>
       <div id="status">加载中…</div>
+    </div>
+    <div class="card">
+      <h4>功能开关</h4>
+      <div id="feature-status" class="feature-list">加载中…</div>
     </div>
     <div class="card">
       <h4>快捷操作</h4>
@@ -403,6 +429,7 @@ const nav = document.getElementById('nav');
 const titleEl = document.getElementById('title');
 const stateEl = document.getElementById('state');
 const toast = document.getElementById('toast');
+const navSearch = document.getElementById('navSearch');
 
 let flat = {}, original = {}, inputs = {};
 let playerToken = localStorage.getItem('lb_player_token') || '';
@@ -560,6 +587,7 @@ function createEditor(initial, options) {
     }
     if ((e.ctrlKey || e.metaKey) && e.key === 's') {
       e.preventDefault();
+      e.stopPropagation();
       if (opts.onSave) opts.onSave(input.value);
     }
   });
@@ -605,6 +633,16 @@ const SECTIONS = [
     { path: 'kit.food', label: '食物', type: 'text' },
     { path: 'kit.food-amount', label: '食物数量', type: 'number' },
     { path: 'kit.unbreakable', label: '装备不掉耐久', type: 'bool' },
+  ]},
+  { id: 'features', title: '功能开关', desc: '来自 features.yml 的服主级开关。', fields: [
+    { path: 'features.permanent-quiver', label: '箭袋扩容永久生效', type: 'bool' },
+    { path: 'features.weapon-rename', label: '允许武器改名', type: 'bool' },
+    { path: 'features.projectile-trails', label: '启用箭矢轨迹特效', type: 'bool' },
+  ]},
+  { id: 'shop', title: '商店与特效', desc: '商店基础信息。商品、分页与特效定义可在“配置文件”中编辑 config.yml。', fields: [
+    { path: 'shop.title', label: '商店标题', type: 'text' },
+    { path: 'shop.rows', label: '商店行数', type: 'number', hint: '商品较多时会自动补足到能容纳全部槽位' },
+    { path: 'shop.lobby-only', label: '仅大厅可购买', type: 'bool' },
   ]},
   { id: 'economy', title: '经济', desc: '击杀奖励、赏金、等级曲线。', fields: [
     { path: 'rewards.kill.coins', label: '击杀硬币', type: 'number' },
@@ -704,7 +742,10 @@ function makeField(path) {
     const tag = document.createElement('span');
     tag.style.color = 'var(--muted)';
     tag.textContent = input.checked ? '开启' : '关闭';
-    input.onchange = () => { tag.textContent = input.checked ? '开启' : '关闭'; markDirty(path); };
+    input.onchange = () => {
+      tag.textContent = input.checked ? '开启' : '关闭';
+      markDirty(path, () => input.checked ? 'true' : 'false');
+    };
     sw.appendChild(input); sw.appendChild(tag);
     holder.appendChild(sw);
     inputs[path] = { get: () => input.checked ? 'true' : 'false' };
@@ -716,27 +757,27 @@ function makeField(path) {
       if (String(value).toUpperCase() === opt) o.selected = true;
       sel.appendChild(o);
     });
-    sel.onchange = () => markDirty(path);
+    sel.onchange = () => markDirty(path, () => sel.value);
     holder.appendChild(sel);
     inputs[path] = { get: () => sel.value };
   } else if (def.type === 'list') {
     const ta = document.createElement('textarea');
     ta.value = Array.isArray(value) ? value.join('\n') : (value || '');
-    ta.oninput = () => markDirty(path);
+    ta.oninput = () => markDirty(path, () => ta.value);
     holder.appendChild(ta);
     inputs[path] = { get: () => ta.value };
   } else if (def.type === 'number') {
     const input = document.createElement('input');
     input.type = 'number'; input.step = 'any';
     input.value = value === undefined ? '' : value;
-    input.oninput = () => markDirty(path);
+    input.oninput = () => markDirty(path, () => input.value);
     holder.appendChild(input);
     inputs[path] = { get: () => input.value };
   } else {
     const input = document.createElement('input');
     input.type = 'text';
     input.value = value === undefined ? '' : value;
-    input.oninput = () => markDirty(path);
+    input.oninput = () => markDirty(path, () => input.value);
     holder.appendChild(input);
     inputs[path] = { get: () => input.value };
   }
@@ -745,9 +786,11 @@ function makeField(path) {
 }
 
 const dirty = new Set();
-function markDirty(path) {
+const pending = new Map();
+function markDirty(path, getter) {
   dirty.add(path);
-  stateEl.textContent = dirty.size + ' 项未保存';
+  if (getter) pending.set(path, getter);
+  updateDirtyUi();
   renderNav();
   if (autosaveEnabled) {
     clearTimeout(autosaveTimer);
@@ -755,14 +798,36 @@ function markDirty(path) {
   }
 }
 
+function updateDirtyUi() {
+  stateEl.textContent = dirty.size ? dirty.size + ' 项未保存' : '';
+  const save = document.getElementById('save');
+  const reset = document.getElementById('reset');
+  if (save) save.disabled = dirty.size === 0;
+  if (reset) reset.disabled = dirty.size === 0;
+}
+
 /* ---------------- 导航 ---------------- */
 let current = 'wizard';
 let wizardStep = 0;
 function renderNav() {
   nav.innerHTML = '';
-  SECTIONS.forEach(s => {
+  const query = navSearch ? navSearch.value.trim().toLowerCase() : '';
+  const matches = SECTIONS.filter(s => {
+    if (!query) return true;
+    const fields = (s.fields || []).map(f => f.label + ' ' + f.path).join(' ');
+    return (s.title + ' ' + (s.desc || '') + ' ' + fields).toLowerCase().includes(query);
+  });
+  if (!matches.length) {
+    const empty = document.createElement('div');
+    empty.className = 'nav-empty';
+    empty.textContent = '没有匹配的设置项，换个关键词试试。';
+    nav.appendChild(empty);
+    return;
+  }
+  matches.forEach(s => {
     const div = document.createElement('div');
-    div.className = 'nav-item' + (current === s.id ? ' active' : '') + (dirty.size && s.fields ? ' dirty' : '');
+    const sectionDirty = (s.fields || []).some(f => dirty.has(f.path));
+    div.className = 'nav-item' + (current === s.id ? ' active' : '') + (sectionDirty ? ' dirty' : '');
     div.innerHTML = '<span>' + s.title + '</span><span class="dot"></span>';
     div.onclick = () => show(s.id);
     nav.appendChild(div);
@@ -1152,13 +1217,19 @@ window.unequipCosmetic = async (type) => {
 /* ---------------- 保存 ---------------- */
 async function saveChanges(auto) {
   const payload = [];
-  Object.keys(inputs).forEach(path => {
-    const value = inputs[path].get();
+  dirty.forEach(path => {
+    const getter = pending.get(path) || (inputs[path] && inputs[path].get);
+    if (!getter) return;
+    const value = getter();
     const before = Array.isArray(original[path]) ? original[path].join('\n') : String(original[path] ?? '');
     const now = Array.isArray(value) ? value.join('\n') : String(value);
     if (now !== before) payload.push(encodeURIComponent(path) + '=' + encodeURIComponent(now));
   });
   if (!payload.length) {
+    dirty.clear();
+    pending.clear();
+    updateDirtyUi();
+    renderNav();
     if (!auto) toastMsg('没有改动');
     return;
   }
@@ -1169,6 +1240,8 @@ async function saveChanges(auto) {
       body: payload.join('&')
     });
     dirty.clear();
+    pending.clear();
+    updateDirtyUi();
     if (!auto) toastMsg(text);
     else toastMsg('自动保存：' + text);
     await loadFlat();
@@ -1176,6 +1249,20 @@ async function saveChanges(auto) {
   } catch (e) {
     toastMsg('保存失败：' + e.message, true);
   }
+}
+
+function renderFeatureStatus() {
+  const box = document.getElementById('feature-status');
+  if (!box) return;
+  const rows = [
+    ['永久箭袋', flat['features.permanent-quiver'] === true],
+    ['武器改名', flat['features.weapon-rename'] === true],
+    ['箭矢轨迹', flat['features.projectile-trails'] === true],
+  ];
+  box.innerHTML = rows.map(([label, enabled]) =>
+    '<div class="feature-row"><span>' + label + '</span><b class="' +
+    (enabled ? '' : 'off') + '">' + (enabled ? '开启' : '关闭') + '</b></div>'
+  ).join('');
 }
 
 /* ---------------- 状态 ---------------- */
@@ -1224,7 +1311,9 @@ async function loadFlat() {
     original = JSON.parse(JSON.stringify(flat));
     inputs = {};
     dirty.clear();
-    stateEl.textContent = '';
+    pending.clear();
+    updateDirtyUi();
+    renderFeatureStatus();
     show(current);
   } catch (e) {
     toastMsg('读取配置失败：' + e.message, true);
@@ -1247,6 +1336,7 @@ if (PLAYER_MODE) {
   document.getElementById('navWrap').style.display = 'none';
   document.getElementById('side').style.display = 'none';
   document.getElementById('save').style.display = 'none';
+  document.getElementById('reset').style.display = 'none';
   document.getElementById('reload').style.display = 'none';
   autosaveBox.parentElement.style.display = 'none';
   titleEl.textContent = '我的面板';
@@ -1268,6 +1358,11 @@ if (PLAYER_MODE) {
   }
 } else {
   document.getElementById('save').onclick = () => saveChanges(false);
+  document.getElementById('reset').onclick = async () => {
+    if (dirty.size && !confirm('撤销所有未保存的修改？')) return;
+    await loadFlat();
+    toastMsg('已恢复为磁盘上的配置');
+  };
   document.getElementById('reload').onclick = async () => {
     try {
       await api('/api/reload', { method: 'POST' });
@@ -1290,10 +1385,27 @@ if (PLAYER_MODE) {
       }
     };
   });
+  if (navSearch) navSearch.oninput = renderNav;
+  document.addEventListener('keydown', e => {
+    if (!(e.ctrlKey || e.metaKey)) return;
+    if (e.key.toLowerCase() === 'k' && navSearch) {
+      e.preventDefault();
+      navSearch.focus();
+      navSearch.select();
+    } else if (e.key.toLowerCase() === 's') {
+      e.preventDefault();
+      saveChanges(false);
+    }
+  });
   loadFlat();
   loadState();
   setInterval(loadState, 5000);
 }
+window.addEventListener('beforeunload', e => {
+  if (PLAYER_MODE || dirty.size === 0) return;
+  e.preventDefault();
+  e.returnValue = '';
+});
 </script>
 <footer id="icp-bar" hidden></footer>
 </body>

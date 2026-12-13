@@ -16,6 +16,7 @@ import com.litebrawl.combat.CombatTagService;
 import com.litebrawl.command.RootCommand;
 import com.litebrawl.compat.NoCheatPlusCompat;
 import com.litebrawl.config.ConfigMerger;
+import com.litebrawl.config.FeatureService;
 import com.litebrawl.data.ProfileService;
 import com.litebrawl.data.SqlStorage;
 import com.litebrawl.data.Storage;
@@ -63,6 +64,7 @@ public final class LiteBrawlPlugin extends JavaPlugin {
     };
 
     private Settings settings;
+    private FeatureService features;
     private Storage storage;
 
     private ProfileService profiles;
@@ -116,6 +118,7 @@ public final class LiteBrawlPlugin extends JavaPlugin {
         migrateHotfixSafety();
         mergeDefaultConfig();
         this.settings = new Settings(this);
+        this.features = new FeatureService(this);
 
         this.storage = new SqlStorage(this, settings);
         try {
@@ -462,6 +465,7 @@ public final class LiteBrawlPlugin extends JavaPlugin {
     /** 只重建运行时组件，不重读磁盘（热更新覆盖内存配置后走这条）。 */
     public void reloadRuntime() {
         settings.reload();
+        features.load();
         messages.load();
         cosmetics.load();
         shop.load();
@@ -641,6 +645,10 @@ public final class LiteBrawlPlugin extends JavaPlugin {
 
     public Settings settings() {
         return settings;
+    }
+
+    public FeatureService features() {
+        return features;
     }
 
     public Storage storage() {
