@@ -19,6 +19,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.time.LocalDateTime;
@@ -1217,15 +1218,94 @@ public final class WebConfigServer {
         }
         String origin = exchange.getRequestHeaders().getFirst("Origin");
         if (origin != null && !origin.isBlank()) {
-            String o = origin.toLowerCase(Locale.ROOT);
-            boolean local = o.startsWith("http://127.0.0.1") || o.startsWith("http://localhost")
-                    || o.startsWith("http://[::1]") || o.startsWith("http://0.0.0.0");
-            if (!local) {
+            String host = exchange.getRequestHeaders().getFirst("Host");
+            if (!sameOrigin(origin, host)) {
                 send(exchange, 403, "text/plain; charset=utf-8", "Origin 不受信任");
                 return false;
             }
         }
         return true;
+    }
+
+    /**
+     * 浏览器表单只允许从当前页面自己的 Host 发起。
+     *
+     * <p>不能只信任 localhost：反向代理、公网 IP 和域名访问时，Origin 会是对外地址。
+     * 同时也不能无条件放行 allowed-hosts，否则某个白名单域名可以向另一个白名单域名发 POST。</p>
+     */
+    static boolean sameOrigin(String origin, String hostHeader) {
+        try {
+            URI uri = new URI(origin);
+            String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.ROOT);
+            if (!scheme.equals("http") && !scheme.equals("https")) {
+                return false;
+            }
+            Authority originAuthority = authority(uri.getRawAuthority(), scheme);
+            Authority hostAuthority = authority(hostHeader, scheme);
+            return originAuthority != null && hostAuthority != null
+                    && originAuthority.host.equals(hostAuthority.host)
+                    && originAuthority.port == hostAuthority.port;
+        } catch (java.net.URISyntaxException ex) {
+            return false;
+        }
+    }
+
+    private static Authority authority(String raw, String scheme) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        String value = raw.trim();
+        int at = value.lastIndexOf('@');
+        if (at >= 0) {
+            value = value.substring(at + 1);
+        }
+        String host;
+        int port = -1;
+        if (value.startsWith("[")) {
+            int close = value.indexOf(']');
+            if (close < 0) {
+                return null;
+            }
+            host = value.substring(1, close);
+            if (close + 1 < value.length()) {
+                if (value.charAt(close + 1) != ':') {
+                    return null;
+                }
+                port = parsePort(value.substring(close + 2));
+            }
+        } else {
+            int firstColon = value.indexOf(':');
+            int lastColon = value.lastIndexOf(':');
+            if (firstColon >= 0 && firstColon == lastColon) {
+                host = value.substring(0, firstColon);
+                port = parsePort(value.substring(firstColon + 1));
+            } else {
+                host = value;
+            }
+        }
+        if (host.isBlank() || port == -2) {
+            return null;
+        }
+        if (port < 0) {
+            port = scheme.equals("https") ? 443 : 80;
+        }
+        host = host.toLowerCase(Locale.ROOT);
+        if (host.endsWith(".")) {
+            host = host.substring(0, host.length() - 1);
+        }
+        return new Authority(host, port);
+    }
+
+    private static int parsePort(String raw) {
+        try {
+            int port = Integer.parseInt(raw);
+            return port >= 1 && port <= 65535 ? port : -2;
+        } catch (NumberFormatException ex) {
+            return -2;
+        }
+    }
+
+    private record Authority(String host, int port) {
     }
 
     private void unauthorized(HttpExchange exchange) throws IOException {

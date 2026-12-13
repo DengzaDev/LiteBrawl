@@ -215,13 +215,16 @@ public final class BotService implements Listener {
             zombie.setBaby(false);
             zombie.getEquipment().setItemInMainHand(new ItemStack(Material.IRON_SWORD));
             zombie.getEquipment().setHelmet(playerHead());
+            zombie.getEquipment().setChestplate(new ItemStack(Material.IRON_CHESTPLATE));
+            zombie.getEquipment().setLeggings(new ItemStack(Material.IRON_LEGGINGS));
+            zombie.getEquipment().setBoots(new ItemStack(Material.IRON_BOOTS));
         } else if (mob instanceof Skeleton skeleton) {
             skeleton.setShouldBurnInDay(false);
             skeleton.getEquipment().setItemInMainHand(archerBow());
+            skeleton.getEquipment().setChestplate(new ItemStack(Material.AIR));
+            skeleton.getEquipment().setLeggings(new ItemStack(Material.AIR));
+            skeleton.getEquipment().setBoots(new ItemStack(Material.AIR));
         }
-        mob.getEquipment().setChestplate(new ItemStack(Material.IRON_CHESTPLATE));
-        mob.getEquipment().setLeggings(new ItemStack(Material.IRON_LEGGINGS));
-        mob.getEquipment().setBoots(new ItemStack(Material.IRON_BOOTS));
         mob.getEquipment().setItemInMainHandDropChance(0.0F);
         mob.getEquipment().setHelmetDropChance(0.0F);
         mob.getEquipment().setChestplateDropChance(0.0F);
