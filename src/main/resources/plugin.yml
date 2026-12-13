@@ -5,7 +5,7 @@ api-version: '1.21'
 authors: [ DengzaDev ]
 website: https://github.com/DengzaDev/LiteBrawl
 description: 小型大乱斗 · 随机出生点 / 固定装备 / 组队免伤 / 赏金 / 硬币与等级 / 外观与称号 / 记分板 / 假人 / 热更新
-softdepend: [ PlaceholderAPI ]
+softdepend: [ PlaceholderAPI, NoCheatPlus ]
 
 commands:
   litebrawl:
@@ -64,6 +64,10 @@ commands:
     description: 生成网页面板绑定码
     aliases: [ bind ]
     usage: /link
+  weaponname:
+    description: 购买并修改自己的剑或弓名称
+    aliases: [ wname, renameweapon ]
+    usage: /weaponname <sword|bow> <名称>
 
 permissions:
   litebrawl.admin:

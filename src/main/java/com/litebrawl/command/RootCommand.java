@@ -46,6 +46,7 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
             case "vote" -> vote(sender, args);
             case "link" -> link(sender);
             case "cosmetic" -> cosmetic(sender, args);
+            case "weaponname" -> weaponName(sender, args);
             default -> {
             }
         }
@@ -407,6 +408,30 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
         }
         boolean on = plugin.sidebar().toggle(player);
         msg(sender, on ? "<green>记分板已开启。</green>" : "<gray>记分板已关闭。</gray>");
+    }
+
+    private void weaponName(CommandSender sender, String[] args) {
+        Player player = asPlayer(sender);
+        if (player == null) {
+            return;
+        }
+        if (args.length < 3) {
+            msg(sender, "<gray>/weaponname <sword|bow> <名称></gray>"
+                    + "<newline><gray>支持 </gray><white>&a &b &c &l</white><gray> 等颜色格式</gray>");
+            return;
+        }
+        var weapon = com.litebrawl.game.WeaponNameService.Weapon.byId(args[0]);
+        if (weapon == null) {
+            msg(sender, "<red>武器只能是 sword / bow。</red>");
+            return;
+        }
+        String name = String.join(" ", Arrays.copyOfRange(args, 1, args.length));
+        String error = plugin.weaponNames().rename(player, weapon, name);
+        if (error != null) {
+            msg(sender, "<red>%error%</red>", "error", error);
+            return;
+        }
+        player.updateInventory();
     }
 
     private void shop(CommandSender sender) {
@@ -1314,6 +1339,9 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
             if (args.length == 2) {
                 return filter(List.of("all", "day", "week", "month", "year"), args[1]);
             }
+        }
+        if (name.equals("weaponname") && args.length == 1) {
+            return filter(List.of("sword", "bow"), args[0]);
         }
         return List.of();
     }

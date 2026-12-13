@@ -22,6 +22,8 @@ import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.entity.EntityDeathEvent;
+import org.bukkit.event.entity.EntityTargetLivingEntityEvent;
+import org.bukkit.event.entity.ProjectileLaunchEvent;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.scheduler.BukkitTask;
 
@@ -288,6 +290,9 @@ public final class BotService implements Listener {
                 player.showEntity(plugin, entity);
             } else {
                 player.hideEntity(plugin, entity);
+                if (entity instanceof Mob mob && player.equals(mob.getTarget())) {
+                    mob.setTarget(null);
+                }
             }
         }
     }
@@ -408,6 +413,38 @@ public final class BotService implements Listener {
     }
 
     // ---------------- 事件 ----------------
+
+    /** 玩家关闭假人后，禁止原版 AI 重新把该玩家选为目标。 */
+    @EventHandler(ignoreCancelled = true)
+    public void onTarget(EntityTargetLivingEntityEvent event) {
+        BotKind kind = bots.get(event.getEntity().getUniqueId());
+        if (kind == null) {
+            return;
+        }
+        if (!kind.hostile()) {
+            event.setCancelled(true);
+            return;
+        }
+        if (event.getTarget() instanceof Player player
+                && (!plugin.game().isPlaying(player) || !plugin.playerSettings().bots(player))) {
+            event.setCancelled(true);
+        }
+    }
+
+    /** 骷髅弓箭手失去合法目标后不允许继续发射箭矢。 */
+    @EventHandler(ignoreCancelled = true)
+    public void onProjectileLaunch(ProjectileLaunchEvent event) {
+        if (!(event.getEntity().getShooter() instanceof LivingEntity shooter)
+                || bots.get(shooter.getUniqueId()) != BotKind.ARCHER_SKELETON
+                || !(shooter instanceof Mob mob)) {
+            return;
+        }
+        if (!(mob.getTarget() instanceof Player target)
+                || !plugin.game().isPlaying(target)
+                || !plugin.playerSettings().bots(target)) {
+            event.setCancelled(true);
+        }
+    }
 
     /** 新手假人打不出伤害；弓箭手按配置造成箭矢伤害。 */
     @EventHandler(ignoreCancelled = true)

@@ -57,12 +57,13 @@
 **社交与外观**
 
 - 组队：邀请制、上限 8 人、队友互相免伤（含箭矢），队长退出自动转交
-- 10 类外观：播报 / 击杀、命中、阵亡、进场特效 / 箭矢轨迹 / 聊天前缀 / 名字样式 / 称号
+- 10 类外观、32 种粒子特效：播报 / 击杀、命中、阵亡、进场 / 箭矢轨迹 / 聊天前缀 / 名字样式 / 称号
 - 头顶铭牌 `[Lv.n]名字[称号]` + 血量条，Tab 同步显示
 
 **运营工具**
 
 - 多地图轮换：ORDER 按顺序、VOTE 票选，换图全员回大厅
+- 切图保护：最后 15 秒禁止进入旧局，点击开始会预约下一张地图并自动入场
 - 陪练假人：人数不够自动上线，大师近战追人、骷髅弓箭手远程射击、新手打不出伤害，可静音
 - 功能 NPC：商店 / 外观 / 排行榜，右键打开对应界面，重启自动重生
 - 双倍加成：手动开、每天定时开、或由连杀/在线人数触发
@@ -100,7 +101,7 @@ cd LiteBrawl
 mvn -B package
 ```
 
-产物：`target/LiteBrawl-1.0.8-Release.jar`。
+产物：`target/LiteBrawl-1.1.0-Release.jar`。
 SQLite 与 MySQL 驱动已经 shade 进包里，服务器上不需要额外装依赖。
 
 ### 部署
@@ -167,6 +168,7 @@ SQLite 与 MySQL 驱动已经 shade 进包里，服务器上不需要额外装�
 | `/vote [地图id]` | `/mapvote` | 给下一张地图投票 |
 | `/play [服务器名]` | `/hub` | 通过代理跳服（需配置 `proxy`） |
 | `/link` | `/bind` | 生成网页面板绑定码 |
+| `/weaponname <sword\|bow> <名称>` | `/wname`、`/renameweapon` | 购买并修改自己的剑/弓名称，支持 `&` 颜色 |
 
 ### 管理员
 
@@ -209,6 +211,10 @@ SQLite 与 MySQL 驱动已经 shade 进包里，服务器上不需要额外装�
 | `messages.yml` | 击杀 / 死亡 / 连杀播报文案与武器名 |
 | `maps.yml`、`boards.yml`、`npcs.yml`、`boost.yml` | 由命令生成的数据文件 |
 
+插件启动和 `/litebrawl reload` 时会自动把新版发行包中的新增键合并进现有
+`config.yml`、`messages.yml`：只补缺失项，不覆盖已修改的值，原有注释会保留；
+发生变更前会生成同名 `.bak` 备份。
+
 ### 初始装备 `kit`
 
 默认不戴头盔，铁甲 + 可自定义战刃 + 力量 I 的弓 + 4 箭 + 64 熟牛排，全部不可损坏。
@@ -223,6 +229,11 @@ kit:
   sword-enchants: {}
   sword-custom-model-data: 0
   sword-glow: false
+  bow-name: "<aqua><bold>LiteBrawl 长弓</bold></aqua>"
+  bow-lore:
+    - "<gray>稳定、轻巧的远程武器</gray>"
+  bow-custom-model-data: 0
+  bow-glow: false
   arrows: 4
   arrow-regen-seconds: 5   # 每 5 秒补一支
   max-arrow-bonus: 2       # 商店箭袋扩容最多加到 4+2=6
@@ -647,6 +658,12 @@ Velocity 需要在 `velocity.toml` 里开启 `bungee-plugin-message-channel = tr
 | `%litebrawl_kd%` / `%litebrawl_streak%` / `%litebrawl_bounty%` | K/D / 连杀 / 悬赏 |
 | `%litebrawl_playing%` / `%litebrawl_alive%` / `%litebrawl_team%` | 战场状态 / 在场人数 / 队伍 |
 | `%litebrawl_map%` / `%litebrawl_online%` / `%litebrawl_max_players%` | 地图与在线人数 |
+| `%litebrawl_countdown%` / `%litebrawl_join_locked%` | 换图倒计时 / 是否已锁定加入 |
+| `%litebrawl_weapon_name_sword%` / `%litebrawl_weapon_name_bow%` | 自定义剑名 / 弓名 |
+
+安装 NoCheatPlus 时，LiteBrawl 会自动只豁免 `FIGHT_SPEED` 与
+`NET_ATTACKFREQUENCY` 两项，避免无攻击冷却造成误判；Reach、方向、移动等检查仍保持启用。
+可以通过 `compatibility.nocheatplus: false` 关闭自动接入。
 
 ### 公开事件
 

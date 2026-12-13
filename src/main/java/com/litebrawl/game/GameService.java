@@ -3,6 +3,7 @@ package com.litebrawl.game;
 import com.litebrawl.LiteBrawlPlugin;
 import com.litebrawl.api.event.LiteBrawlJoinEvent;
 import com.litebrawl.api.event.LiteBrawlKillEvent;
+import com.litebrawl.compat.NoCheatPlusCompat;
 import com.litebrawl.data.Profile;
 import com.litebrawl.map.LiteMap;
 import com.litebrawl.util.AttributeCompat;
@@ -27,6 +28,8 @@ public final class GameService {
 
     private final LiteBrawlPlugin plugin;
     private final Set<UUID> playing = ConcurrentHashMap.newKeySet();
+    private final Set<UUID> queuedNextMap = ConcurrentHashMap.newKeySet();
+    private boolean startingQueued;
 
     public GameService(LiteBrawlPlugin plugin) {
         this.plugin = plugin;
@@ -38,11 +41,13 @@ public final class GameService {
 
     public void markPlaying(Player player) {
         playing.add(player.getUniqueId());
+        queuedNextMap.remove(player.getUniqueId());
     }
 
     /** 回到大厅：清空状态、传送到地图出生点、发开始物品。 */
     public void prepareLobby(Player player) {
         playing.remove(player.getUniqueId());
+        NoCheatPlusCompat.setCombat(player, false);
         plugin.quivers().clear(player.getUniqueId());
 
         if (player.getGameMode() == GameMode.SPECTATOR) {
@@ -74,6 +79,13 @@ public final class GameService {
         if (isPlaying(player)) {
             Msg.info(player, plugin.settings().prefix(),
                     "<yellow>你已经在战场中，不能重复开局。</yellow>");
+            return;
+        }
+        if (!startingQueued && plugin.rotation().joinLocked()) {
+            boolean added = queuedNextMap.add(player.getUniqueId());
+            Msg.info(player, plugin.settings().prefix(), added
+                    ? "<yellow>即将换图，已为你预约下一张地图。</yellow> <gray>切换后会自动进入战场。</gray>"
+                    : "<gray>你已经在下一张地图的预约队列中。</gray>");
             return;
         }
         plugin.profiles().get(player);
@@ -124,6 +136,7 @@ public final class GameService {
         player.setHealth(player.getMaxHealth());
         plugin.kits().giveKit(player);
         applyAttackSpeed(player, true);
+        NoCheatPlusCompat.setCombat(player, plugin.settings().compatibilityNoCheatPlus());
         givePendingPurchases(player);
         player.teleportAsync(target);
         plugin.cosmetics().playSpawnEffect(player, target);
@@ -325,8 +338,26 @@ public final class GameService {
 
     public void quit(Player player) {
         playing.remove(player.getUniqueId());
+        queuedNextMap.remove(player.getUniqueId());
+        NoCheatPlusCompat.setCombat(player, false);
         plugin.quivers().clear(player.getUniqueId());
         plugin.combat().clear(player.getUniqueId());
+    }
+
+    /** 地图切换完成后，把预约玩家送入新战场。 */
+    public void startQueued() {
+        startingQueued = true;
+        try {
+            for (UUID id : List.copyOf(queuedNextMap)) {
+                queuedNextMap.remove(id);
+                Player player = Bukkit.getPlayer(id);
+                if (player != null && player.isOnline() && !isPlaying(player)) {
+                    start(player);
+                }
+            }
+        } finally {
+            startingQueued = false;
+        }
     }
 
     private void broadcast(String mini, String... placeholders) {

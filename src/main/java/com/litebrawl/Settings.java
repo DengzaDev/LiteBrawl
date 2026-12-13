@@ -33,6 +33,10 @@ public final class Settings {
     private Material kitBow = Material.BOW;
     private Material kitFood = Material.COOKED_BEEF;
     private java.util.Map<org.bukkit.enchantments.Enchantment, Integer> bowEnchants = new java.util.LinkedHashMap<>();
+    private String bowName = "";
+    private List<String> bowLore = List.of();
+    private int bowCustomModelData = 0;
+    private boolean bowGlow = false;
     private java.util.Map<org.bukkit.enchantments.Enchantment, Integer> swordEnchants = new java.util.LinkedHashMap<>();
     private String swordName = "";
     private List<String> swordLore = List.of();
@@ -56,6 +60,9 @@ public final class Settings {
     private boolean allowBuild = false;
     private boolean allowLiquidFlow = false;
     private boolean lavaDamage = false;
+    private boolean compatibilityNoCheatPlus = true;
+    private long weaponRenameInitialCost = 499L;
+    private long weaponRenameChangeCost = 99L;
     private boolean mobSpawn = false;
     private boolean removeExistingMobs = true;
     private boolean confiscateBottles = true;
@@ -116,6 +123,7 @@ public final class Settings {
     private boolean rotationEnabled = true;
     private int rotationSeconds = 600;
     private int rotationAnnounceSeconds = 30;
+    private int rotationJoinLockSeconds = 15;
     private String rotationMode = "ORDER";
     private String rotationAnnounce = "<gray>%seconds% 秒后轮换地图…</gray>";
     private String rotationSwitched =
@@ -264,6 +272,10 @@ public final class Settings {
         kitBow = materialOrNull(c, "kit.bow");
         kitFood = materialOrNull(c, "kit.food");
         bowEnchants = parseEnchants(c, "kit.bow-enchants", "power");
+        bowName = c.getString("kit.bow-name", "");
+        bowLore = List.copyOf(c.getStringList("kit.bow-lore"));
+        bowCustomModelData = Math.max(0, c.getInt("kit.bow-custom-model-data", 0));
+        bowGlow = c.getBoolean("kit.bow-glow", false);
         swordEnchants = parseEnchants(c, "kit.sword-enchants", null);
         swordName = c.getString("kit.sword-name", "");
         swordLore = List.copyOf(c.getStringList("kit.sword-lore"));
@@ -300,6 +312,9 @@ public final class Settings {
         allowBuild = c.getBoolean("rules.allow-build", false);
         allowLiquidFlow = c.getBoolean("rules.allow-liquid-flow", false);
         lavaDamage = c.getBoolean("rules.lava-damage", false);
+        compatibilityNoCheatPlus = c.getBoolean("compatibility.nocheatplus", true);
+        weaponRenameInitialCost = Math.max(0L, c.getLong("weapon-rename.initial-cost", 499L));
+        weaponRenameChangeCost = Math.max(0L, c.getLong("weapon-rename.change-cost", 99L));
         mobSpawn = c.getBoolean("rules.mob-spawn", false);
         removeExistingMobs = c.getBoolean("rules.remove-existing-mobs", true);
         confiscateBottles = c.getBoolean("rules.confiscate-glass-bottles", true);
@@ -359,6 +374,8 @@ public final class Settings {
         rotationMode = c.getString("rotation.mode", "ORDER").trim().toUpperCase(Locale.ROOT);
         rotationSeconds = Math.max(60, c.getInt("rotation.seconds", 600));
         rotationAnnounceSeconds = Math.max(0, Math.min(300, c.getInt("rotation.announce-seconds", 30)));
+        int joinLock = Math.max(0, Math.min(300, c.getInt("rotation.join-lock-seconds", 15)));
+        rotationJoinLockSeconds = Math.min(joinLock, Math.max(0, rotationSeconds - 1));
         rotationAnnounce = c.getString("rotation.announce", rotationAnnounce);
         rotationSwitched = c.getString("rotation.switched", rotationSwitched);
 
@@ -720,6 +737,22 @@ public final class Settings {
         return bowEnchants;
     }
 
+    public String bowName() {
+        return bowName;
+    }
+
+    public List<String> bowLore() {
+        return bowLore;
+    }
+
+    public int bowCustomModelData() {
+        return bowCustomModelData;
+    }
+
+    public boolean bowGlow() {
+        return bowGlow;
+    }
+
     public java.util.Map<org.bukkit.enchantments.Enchantment, Integer> swordEnchants() {
         return swordEnchants;
     }
@@ -820,6 +853,18 @@ public final class Settings {
 
     public boolean lavaDamage() {
         return lavaDamage;
+    }
+
+    public boolean compatibilityNoCheatPlus() {
+        return compatibilityNoCheatPlus;
+    }
+
+    public long weaponRenameInitialCost() {
+        return weaponRenameInitialCost;
+    }
+
+    public long weaponRenameChangeCost() {
+        return weaponRenameChangeCost;
     }
 
     public boolean mobSpawn() {
@@ -1024,6 +1069,10 @@ public final class Settings {
 
     public int rotationAnnounceSeconds() {
         return rotationAnnounceSeconds;
+    }
+
+    public int rotationJoinLockSeconds() {
+        return rotationJoinLockSeconds;
     }
 
     public String rotationAnnounce() {

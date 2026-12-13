@@ -99,6 +99,8 @@ public final class ShopService {
                     continue;
                 }
                 special = ShopItem.Special.COSMETIC;
+            } else if (specialName != null && specialName.equalsIgnoreCase("weapon_rename")) {
+                special = ShopItem.Special.WEAPON_RENAME;
             }
 
             ShopItem item = new ShopItem(key, slot, material,
@@ -242,6 +244,18 @@ public final class ShopService {
                 player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 0.6F, 1.0F);
                 return false;
             }
+        }
+
+        if (item.special() == ShopItem.Special.WEAPON_RENAME) {
+            Msg.info(player, plugin.settings().prefix(),
+                    "<gold>武器改名</gold> <dark_gray>·</dark_gray> "
+                            + "<gray>使用</gray> <white>/weaponname sword|bow <名称></white>"
+                            + "<newline><gray>首次 </gray><gold>%initial%</gold><gray> 硬币，之后每次 </gray>"
+                            + "<gold>%change%</gold><gray> 硬币；支持 </gray><white>&a &b &c &l</white>",
+                    "initial", String.valueOf(plugin.settings().weaponRenameInitialCost()),
+                    "change", String.valueOf(plugin.settings().weaponRenameChangeCost()));
+            player.closeInventory();
+            return false;
         }
 
         LiteBrawlPurchaseEvent purchaseEvent = new LiteBrawlPurchaseEvent(plugin, player, item);

@@ -31,12 +31,14 @@ class ShopCosmeticConfigTest {
 
         Map<String, Object> shop = (Map<String, Object>) root.get("shop");
         Map<String, Object> items = (Map<String, Object>) shop.get("items");
+        int rows = ((Number) shop.get("rows")).intValue();
         Map<String, Object> cosmetics = (Map<String, Object>)
                 ((Map<String, Object>) root.get("cosmetics")).get("items");
         Set<Integer> slots = new HashSet<>();
         for (Object value : items.values()) {
             Map<String, Object> item = (Map<String, Object>) value;
             int slot = ((Number) item.get("slot")).intValue();
+            assertTrue(slot >= 0 && slot < rows * 9, "商店槽位超出界面: " + slot);
             assertTrue(slots.add(slot), "商店槽位重复: " + slot);
             if ("cosmetic".equals(item.get("special"))) {
                 assertTrue(cosmetics.containsKey(item.get("cosmetic")),
@@ -61,6 +63,14 @@ class ShopCosmeticConfigTest {
         Map<String, Object> kit = (Map<String, Object>) root.get("kit");
         assertTrue(kit.containsKey("sword-name"));
         assertTrue(kit.containsKey("sword-lore"));
+        assertTrue(kit.containsKey("bow-name"));
+        assertTrue(kit.containsKey("bow-lore"));
+        assertEquals(54, items.size());
+        assertEquals("weapon_rename",
+                ((Map<String, Object>) items.get("weapon_rename")).get("special"));
+        Map<String, Object> rename = (Map<String, Object>) root.get("weapon-rename");
+        assertEquals(499, ((Number) rename.get("initial-cost")).intValue());
+        assertEquals(99, ((Number) rename.get("change-cost")).intValue());
         assertEquals(2400, ((Map<String, Object>) items.get("swiftness")).get("duration"));
         assertEquals(600, ((Map<String, Object>) items.get("strength")).get("duration"));
 
