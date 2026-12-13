@@ -4,6 +4,22 @@
 
 ---
 
+## 1.1.2-Release
+
+发布日期：2026-12-13
+
+标准版与 LiteBrawl-Custom 的版本号和功能基线同步到 **1.1.2**。
+
+- 两套版本都包含自动配置合并、武器改名、弓自定义、54 件商品和 32 种特效。
+- 两套版本都支持 NoCheatPlus 最小豁免、PlaceholderAPI、切图预约和假人可见性保护。
+- 标准版继续使用单 jar、`/lb` 与 `plugins/LiteBrawl/`。
+- Custom 版继续使用 `CoreBase`、`bin/` 源码载荷、`/lbc` 与 `plugins/LiteBrawl-Custom/`。
+- 标准版行为与 Custom 版共享同一功能基线，但构建和热加载身份保持隔离。
+
+验证：标准版 58 项测试通过；Custom 版 384 项测试通过，1 项按平台条件跳过。
+
+---
+
 ## 1.1.0-Release
 
 发布日期：2026-12-13
