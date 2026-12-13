@@ -36,6 +36,13 @@ kit:
     power: 1
   # 剑的附魔（默认无）
   sword-enchants: {}
+  # 剑的显示名、描述、模型数据和发光效果；name 留空则保留原版名称
+  sword-name: "<red><bold>LiteBrawl 战刃</bold></red>"
+  sword-lore:
+    - "<gray>人人相同的基础武器</gray>"
+    - "<dark_gray>击杀、连杀、生存</dark_gray>"
+  sword-custom-model-data: 0
+  sword-glow: false
   arrows: 4
   arrow-regen-seconds: 5
   # 商店「箭袋扩容」最多能加几支（上限 = arrows + 这个值）
@@ -155,7 +162,7 @@ chat:
 # 你给出最终道具清单后，照着这个结构继续加即可。
 shop:
   title: "<dark_gray>杂货铺"
-  rows: 3
+  rows: 6
   # 只有没进战场时才能打开商店
   lobby-only: true
   items:
@@ -182,11 +189,11 @@ shop:
       amount: 1
       price: 8
       potion-effect: SPEED
-      duration: 400
+      duration: 2400
       amplifier: 0
       name: "<aqua>迅捷药水</aqua>"
       lore:
-        - "<gray>速度 I · 20 秒</gray>"
+        - "<gray>速度 I · 2 分钟</gray>"
         - "<gray>价格：<gold>%price%</gold> 硬币</gray>"
     healing:
       slot: 14
@@ -206,11 +213,11 @@ shop:
       amount: 1
       price: 18
       potion-effect: STRENGTH
-      duration: 160
+      duration: 600
       amplifier: 0
       name: "<red>力量药水</red>"
       lore:
-        - "<gray>力量 I · 8 秒</gray>"
+        - "<gray>力量 I · 30 秒</gray>"
         - "<gray>价格：<gold>%price%</gold> 硬币</gray>"
     quiver:
       slot: 16
@@ -221,6 +228,84 @@ shop:
       name: "<white>箭袋扩容</white>"
       lore:
         - "<gray>箭上限 +1，死亡后失效</gray>"
+        - "<gray>价格：<gold>%price%</gold> 硬币</gray>"
+    golden_apple_bundle:
+      slot: 27
+      material: GOLDEN_APPLE
+      amount: 3
+      price: 12
+      name: "<gold>金苹果 ×3</gold>"
+      lore:
+        - "<gray>一次购买三个，下一局发放</gray>"
+        - "<gray>价格：<gold>%price%</gold> 硬币</gray>"
+    ender_pearl_bundle:
+      slot: 28
+      material: ENDER_PEARL
+      amount: 3
+      price: 35
+      name: "<light_purple>末影珍珠 ×3</light_purple>"
+      lore:
+        - "<gray>更多追击和撤离机会</gray>"
+        - "<gray>价格：<gold>%price%</gold> 硬币</gray>"
+    regeneration:
+      slot: 29
+      material: POTION
+      amount: 1
+      price: 16
+      potion-effect: REGENERATION
+      duration: 200
+      amplifier: 1
+      name: "<light_purple>再生药水 II</light_purple>"
+      lore:
+        - "<gray>再生 II · 10 秒</gray>"
+        - "<gray>价格：<gold>%price%</gold> 硬币</gray>"
+    fire_resistance:
+      slot: 30
+      material: POTION
+      amount: 1
+      price: 12
+      potion-effect: FIRE_RESISTANCE
+      duration: 600
+      amplifier: 0
+      name: "<gold>抗火药水</gold>"
+      lore:
+        - "<gray>抗火 · 30 秒</gray>"
+        - "<gray>价格：<gold>%price%</gold> 硬币</gray>"
+    jump_boost:
+      slot: 31
+      material: POTION
+      amount: 1
+      price: 10
+      potion-effect: JUMP_BOOST
+      duration: 600
+      amplifier: 1
+      name: "<green>跳跃药水 II</green>"
+      lore:
+        - "<gray>跳跃提升 II · 30 秒</gray>"
+        - "<gray>价格：<gold>%price%</gold> 硬币</gray>"
+    invisibility:
+      slot: 32
+      material: POTION
+      amount: 1
+      price: 18
+      potion-effect: INVISIBILITY
+      duration: 300
+      amplifier: 0
+      name: "<gray>隐身药水</gray>"
+      lore:
+        - "<gray>隐身 · 15 秒</gray>"
+        - "<gray>价格：<gold>%price%</gold> 硬币</gray>"
+    absorption:
+      slot: 33
+      material: POTION
+      amount: 1
+      price: 14
+      potion-effect: ABSORPTION
+      duration: 600
+      amplifier: 1
+      name: "<yellow>伤害吸收药水</yellow>"
+      lore:
+        - "<gray>额外吸收伤害 · 30 秒</gray>"
         - "<gray>价格：<gold>%price%</gold> 硬币</gray>"
     # ---- 外观类商品（买完自动装备，可用 /cosmetic 切换） ----
     cosmetic_kill_blood:
@@ -311,6 +396,126 @@ shop:
       lore:
         - "<gray>名字后显示 [富可敌国]</gray>"
         - "<gray>价格：<gold>%price%</gold> 硬币</gray>"
+    cosmetic_effect_lightning:
+      slot: 34
+      material: PAPER
+      amount: 1
+      price: 90
+      special: cosmetic
+      cosmetic: effect_lightning
+      name: "<aqua>特效：雷霆击杀</aqua>"
+    cosmetic_effect_flame:
+      slot: 35
+      material: PAPER
+      amount: 1
+      price: 75
+      special: cosmetic
+      cosmetic: effect_flame
+      name: "<red>特效：烈焰击杀</red>"
+    cosmetic_effect_heart:
+      slot: 36
+      material: PAPER
+      amount: 1
+      price: 65
+      special: cosmetic
+      cosmetic: effect_heart
+      name: "<pink>特效：爱心击杀</pink>"
+    cosmetic_effect_soul:
+      slot: 37
+      material: PAPER
+      amount: 1
+      price: 75
+      special: cosmetic
+      cosmetic: effect_soul
+      name: "<blue>特效：灵魂击杀</blue>"
+    cosmetic_effect_portal:
+      slot: 38
+      material: PAPER
+      amount: 1
+      price: 100
+      special: cosmetic
+      cosmetic: effect_portal
+      name: "<dark_purple>特效：末地传送</dark_purple>"
+    cosmetic_effect_explosion:
+      slot: 39
+      material: PAPER
+      amount: 1
+      price: 110
+      special: cosmetic
+      cosmetic: effect_explosion
+      name: "<gold>特效：爆炸击杀</gold>"
+    cosmetic_hit_crit:
+      slot: 40
+      material: PAPER
+      amount: 1
+      price: 70
+      special: cosmetic
+      cosmetic: hit_crit
+      name: "<yellow>命中：暴击星火</yellow>"
+    cosmetic_hit_sweep:
+      slot: 41
+      material: PAPER
+      amount: 1
+      price: 70
+      special: cosmetic
+      cosmetic: hit_sweep
+      name: "<white>命中：横扫冲击</white>"
+    cosmetic_death_explosion:
+      slot: 42
+      material: PAPER
+      amount: 1
+      price: 80
+      special: cosmetic
+      cosmetic: death_explosion
+      name: "<dark_red>阵亡：爆裂退场</dark_red>"
+    cosmetic_spawn_teleport:
+      slot: 43
+      material: PAPER
+      amount: 1
+      price: 85
+      special: cosmetic
+      cosmetic: spawn_teleport
+      name: "<dark_aqua>进场：传送门</dark_aqua>"
+    cosmetic_trail_flame:
+      slot: 44
+      material: PAPER
+      amount: 1
+      price: 60
+      special: cosmetic
+      cosmetic: trail_flame
+      name: "<red>箭矢轨迹：烈焰</red>"
+    cosmetic_trail_end_rod:
+      slot: 45
+      material: PAPER
+      amount: 1
+      price: 80
+      special: cosmetic
+      cosmetic: trail_end_rod
+      name: "<white>箭矢轨迹：末地烛光</white>"
+    cosmetic_trail_heart:
+      slot: 46
+      material: PAPER
+      amount: 1
+      price: 70
+      special: cosmetic
+      cosmetic: trail_heart
+      name: "<pink>箭矢轨迹：爱心</pink>"
+    cosmetic_trail_witch:
+      slot: 47
+      material: PAPER
+      amount: 1
+      price: 75
+      special: cosmetic
+      cosmetic: trail_witch
+      name: "<light_purple>箭矢轨迹：女巫魔法</light_purple>"
+    cosmetic_title_void:
+      slot: 48
+      material: NAME_TAG
+      amount: 1
+      price: 95
+      special: cosmetic
+      cosmetic: title_void
+      name: "<dark_purple>称号：虚空行者</dark_purple>"
 
 # ---------------- 全息排行榜 ----------------
 boards:
@@ -484,10 +689,14 @@ bots:
   auto: true
   min-players: 3
   count: 4
-  # 大师的比例（百分比），剩下的都是新手
+  # 先按 archer-percent 抽弓箭手；剩余僵尸再按 master-percent 分成大师/新手
+  archer-percent: 30
   master-percent: 50
   # 大师假人的攻击力（新手固定 0，打不出伤害）
   master-damage: 4.0
+  # 骷髅弓箭手的基础箭矢伤害与弓的 Power 等级（0-5）
+  archer-damage: 3.0
+  archer-bow-power: 1
   # 假人是否静音（不播放僵尸叫声；屏蔽怪物后仍听到声音通常就是它）
   silent: true
   # 假人被打死后自动复活（保留大师/新手身份）
@@ -500,6 +709,9 @@ bots:
     novice:
       coins: 1
       exp: 1
+    archer:
+      coins: 2
+      exp: 2
 
 # ---------------- 违禁词过滤 ----------------
 # 词表放在 plugins/LiteBrawl/banned-words.txt，一行一个词
@@ -561,6 +773,101 @@ cosmetics:
       price: 80
       particle: TOTEM_OF_UNDYING
       count: 40
+      sound: ENTITY_PLAYER_LEVELUP
+    effect_lightning:
+      type: KILL_EFFECT
+      name: "<aqua>雷霆击杀</aqua>"
+      price: 90
+      particle: ELECTRIC_SPARK
+      count: 55
+      sound: ENTITY_LIGHTNING_BOLT_IMPACT
+    effect_flame:
+      type: KILL_EFFECT
+      name: "<red>烈焰击杀</red>"
+      price: 75
+      particle: FLAME
+      count: 45
+      sound: ITEM_FIRECHARGE_USE
+    effect_heart:
+      type: KILL_EFFECT
+      name: "<pink>爱心击杀</pink>"
+      price: 65
+      particle: HEART
+      count: 25
+      sound: BLOCK_NOTE_BLOCK_BELL
+    effect_soul:
+      type: KILL_EFFECT
+      name: "<blue>灵魂击杀</blue>"
+      price: 75
+      particle: SOUL
+      count: 35
+      sound: BLOCK_SOUL_SAND_BREAK
+    effect_portal:
+      type: KILL_EFFECT
+      name: "<dark_purple>末地传送</dark_purple>"
+      price: 100
+      particle: PORTAL
+      count: 60
+      sound: BLOCK_PORTAL_TRAVEL
+    effect_explosion:
+      type: KILL_EFFECT
+      name: "<gold>爆炸击杀</gold>"
+      price: 110
+      particle: EXPLOSION
+      count: 3
+      sound: ENTITY_GENERIC_EXPLODE
+    hit_crit:
+      type: HIT_EFFECT
+      name: "<yellow>暴击星火</yellow>"
+      price: 70
+      particle: CRIT
+      count: 12
+      sound: ENTITY_PLAYER_ATTACK_CRIT
+    hit_sweep:
+      type: HIT_EFFECT
+      name: "<white>横扫冲击</white>"
+      price: 70
+      particle: SWEEP_ATTACK
+      count: 5
+      sound: ENTITY_PLAYER_ATTACK_SWEEP
+    death_explosion:
+      type: DEATH_EFFECT
+      name: "<dark_red>爆裂退场</dark_red>"
+      price: 80
+      particle: EXPLOSION
+      count: 5
+      sound: ENTITY_GENERIC_EXPLODE
+    spawn_teleport:
+      type: SPAWN_EFFECT
+      name: "<dark_aqua>传送门</dark_aqua>"
+      price: 85
+      particle: PORTAL
+      count: 50
+      sound: ENTITY_ENDERMAN_TELEPORT
+    trail_flame:
+      type: PROJECTILE_TRAIL
+      name: "<red>烈焰轨迹</red>"
+      price: 60
+      particle: FLAME
+      count: 1
+    trail_end_rod:
+      type: PROJECTILE_TRAIL
+      name: "<white>末地烛光</white>"
+      price: 80
+      particle: END_ROD
+      count: 1
+    trail_heart:
+      type: PROJECTILE_TRAIL
+      name: "<pink>爱心轨迹</pink>"
+      price: 70
+      particle: HEART
+      count: 1
+    trail_witch:
+      type: PROJECTILE_TRAIL
+      name: "<light_purple>女巫魔法</light_purple>"
+      price: 75
+      particle: WITCH
+      count: 2
     chat_gold:
       type: CHAT_EFFECT
       name: "<gold>金色聊天前缀</gold>"
@@ -591,6 +898,11 @@ cosmetics:
       name: "<gold>称号：富可敌国</gold>"
       price: 60
       message: "<gold>富可敌国</gold>"
+    title_void:
+      type: TITLE
+      name: "<dark_purple>称号：虚空行者</dark_purple>"
+      price: 95
+      message: "<dark_purple>虚空行者</dark_purple>"
 
 # ---------------- 网页配置管理 ----------------
 # 浏览器打开 http://127.0.0.1:8787/?token=<下面的 token> 即可在线改配置

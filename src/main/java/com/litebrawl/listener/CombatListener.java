@@ -66,6 +66,7 @@ public final class CombatListener implements Listener {
         plugin.combat().recordDamage(victim, attacker, event.getFinalDamage());
         plugin.combatTag().tag(victim);
         plugin.combatTag().tag(attacker);
+        plugin.cosmetics().playHitEffect(attacker, victim.getLocation());
     }
 
     /**

@@ -13,6 +13,7 @@ import org.bukkit.event.Listener;
 import org.bukkit.event.entity.EntityPickupItemEvent;
 import org.bukkit.event.entity.ItemSpawnEvent;
 import org.bukkit.event.entity.ProjectileHitEvent;
+import org.bukkit.scheduler.BukkitTask;
 
 /**
  * 箭矢规则：不能捡、落地 3 秒后自动消失。
@@ -23,9 +24,40 @@ import org.bukkit.event.entity.ProjectileHitEvent;
 public final class ArrowService implements Listener {
 
     private final LiteBrawlPlugin plugin;
+    private BukkitTask trailTask;
 
     public ArrowService(LiteBrawlPlugin plugin) {
         this.plugin = plugin;
+    }
+
+    public void start() {
+        trailTask = Bukkit.getScheduler().runTaskTimer(plugin, this::tickTrails, 20L, 4L);
+    }
+
+    public void stop() {
+        if (trailTask != null) {
+            trailTask.cancel();
+            trailTask = null;
+        }
+    }
+
+    public void restart() {
+        stop();
+        start();
+    }
+
+    private void tickTrails() {
+        for (org.bukkit.World world : Bukkit.getWorlds()) {
+            if (!plugin.maps().isManagedWorld(world)) {
+                continue;
+            }
+            for (Arrow arrow : world.getEntitiesByClass(Arrow.class)) {
+                if (arrow.isValid() && arrow.getShooter() instanceof Player player
+                        && plugin.game().isPlaying(player)) {
+                    plugin.cosmetics().playProjectileTrail(player, arrow.getLocation());
+                }
+            }
+        }
     }
 
     /** 插在地上的箭：禁止拾取，N 秒后移除。 */

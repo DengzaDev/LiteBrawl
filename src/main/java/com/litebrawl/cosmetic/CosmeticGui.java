@@ -21,8 +21,8 @@ import java.util.List;
 /** 外观管理界面：列出已购买的外观，点击装备。 */
 public final class CosmeticGui implements Listener {
 
-    private static final int SIZE = 27;
-    private static final int SLOT_CLEAR = 22;
+    private static final int SIZE = 54;
+    private static final int SLOT_CLEAR = 49;
 
     private final LiteBrawlPlugin plugin;
 

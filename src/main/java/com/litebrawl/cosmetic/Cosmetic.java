@@ -2,6 +2,7 @@ package com.litebrawl.cosmetic;
 
 import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.Particle;
+import org.bukkit.Sound;
 
 /** cosmetics.yml 里的一条外观。 */
 public final class Cosmetic {
@@ -15,11 +16,13 @@ public final class Cosmetic {
     /** 击杀特效用的粒子与数量 */
     private final Particle particle;
     private final int count;
+    private final Sound sound;
     /** NAME_STYLE 用的头顶颜色（渐变做不到，只能退化成纯色） */
     private final NamedTextColor color;
 
     public Cosmetic(String id, CosmeticType type, String name, long price,
-                    String payload, Particle particle, int count, NamedTextColor color) {
+                    String payload, Particle particle, int count, Sound sound,
+                    NamedTextColor color) {
         this.id = id;
         this.type = type;
         this.name = name;
@@ -27,6 +30,7 @@ public final class Cosmetic {
         this.payload = payload == null ? "" : payload;
         this.particle = particle;
         this.count = Math.max(1, count);
+        this.sound = sound;
         this.color = color;
     }
 
@@ -56,6 +60,10 @@ public final class Cosmetic {
 
     public int count() {
         return count;
+    }
+
+    public Sound sound() {
+        return sound;
     }
 
     public NamedTextColor color() {

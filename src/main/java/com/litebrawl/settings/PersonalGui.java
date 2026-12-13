@@ -27,8 +27,8 @@ import java.util.List;
  */
 public final class PersonalGui implements Listener {
 
-    private static final int SIZE = 36;
-    private static final int SLOT_CLEAR = 35;
+    private static final int SIZE = 54;
+    private static final int SLOT_CLEAR = 53;
 
     private static final CosmeticType[] CATEGORIES = {
             CosmeticType.NAME_STYLE,
@@ -36,6 +36,10 @@ public final class PersonalGui implements Listener {
             CosmeticType.KILL_MESSAGE,
             CosmeticType.DEATH_MESSAGE,
             CosmeticType.KILL_EFFECT,
+            CosmeticType.HIT_EFFECT,
+            CosmeticType.DEATH_EFFECT,
+            CosmeticType.SPAWN_EFFECT,
+            CosmeticType.PROJECTILE_TRAIL,
             CosmeticType.CHAT_EFFECT
     };
 
@@ -79,12 +83,12 @@ public final class PersonalGui implements Listener {
         }
 
         // 第三排：自己调物品栏槽位
-        inventory.setItem(18, slotItem(player, "sword", "剑", Material.IRON_SWORD));
-        inventory.setItem(19, slotItem(player, "bow", "弓", Material.BOW));
-        inventory.setItem(20, slotItem(player, "arrows", "箭", Material.ARROW));
-        inventory.setItem(21, slotItem(player, "food", "食物", Material.COOKED_BEEF));
-        inventory.setItem(23, botsItem(player));
-        inventory.setItem(25, simple(Material.BOOK, "<gold>排行榜面板</gold>",
+        inventory.setItem(27, slotItem(player, "sword", "剑", Material.IRON_SWORD));
+        inventory.setItem(28, slotItem(player, "bow", "弓", Material.BOW));
+        inventory.setItem(29, slotItem(player, "arrows", "箭", Material.ARROW));
+        inventory.setItem(30, slotItem(player, "food", "食物", Material.COOKED_BEEF));
+        inventory.setItem(32, botsItem(player));
+        inventory.setItem(34, simple(Material.BOOK, "<gold>排行榜面板</gold>",
                 "<gray>左键切时间维度</gray>", "<gray>右键反向 / Shift 切统计项</gray>", "<yellow>点击打开</yellow>"));
 
         ItemStack clear = new ItemStack(Material.BARRIER);
@@ -219,13 +223,13 @@ public final class PersonalGui implements Listener {
             return;
         }
 
-        if (slot == 25) {
+        if (slot == 34) {
             player.closeInventory();
             plugin.boardPanel().open(player);
             return;
         }
 
-        if (slot == 23) {
+        if (slot == 32) {
             boolean on = plugin.playerSettings().toggle(player,
                     PlayerSettingsService.KEY_BOTS, true);
             plugin.bots().refreshVisibility(player);
@@ -236,11 +240,11 @@ public final class PersonalGui implements Listener {
             return;
         }
 
-        if (slot >= 18 && slot <= 21) {
+        if (slot >= 27 && slot <= 30) {
             String key = switch (slot) {
-                case 18 -> "sword";
-                case 19 -> "bow";
-                case 20 -> "arrows";
+                case 27 -> "sword";
+                case 28 -> "bow";
+                case 29 -> "arrows";
                 default -> "food";
             };
             int current = plugin.playerSettings().slot(player, key, 0);

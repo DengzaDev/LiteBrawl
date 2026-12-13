@@ -208,6 +208,9 @@ public final class BoostService {
         if (seconds <= 0) {
             return "时长必须大于 0 秒";
         }
+        if (!validMultiplier(multiplier)) {
+            return "倍率必须是大于 0 的有限数字";
+        }
         long endsAt = System.currentTimeMillis() + seconds * 1000L;
         Set<String> normalized = new LinkedHashSet<>();
         for (String name : targets) {
@@ -247,7 +250,7 @@ public final class BoostService {
     // ---------------- 定时计划 ----------------
 
     public List<Schedule> schedules() {
-        return schedules;
+        return List.copyOf(schedules);
     }
 
     public String addSchedule(String time, int durationSeconds, double multiplier,
@@ -257,7 +260,13 @@ public final class BoostService {
         } catch (RuntimeException ex) {
             return "时间格式要 HH:mm（例如 20:00）";
         }
-        String id = "s" + (schedules.size() + 1);
+        if (durationSeconds <= 0) {
+            return "时长必须大于 0 秒";
+        }
+        if (!validMultiplier(multiplier)) {
+            return "倍率必须是大于 0 的有限数字";
+        }
+        String id = nextScheduleId();
         Set<String> normalized = new LinkedHashSet<>();
         for (String name : targets) {
             normalized.add(name.toLowerCase(Locale.ROOT));
@@ -265,6 +274,24 @@ public final class BoostService {
         schedules.add(new Schedule(id, time, durationSeconds, multiplier, types, normalized, ""));
         save();
         return null;
+    }
+
+    private String nextScheduleId() {
+        return nextScheduleId(schedules.stream().map(schedule -> schedule.id).toList());
+    }
+
+    static String nextScheduleId(java.util.Collection<String> existingIds) {
+        int suffix = 1;
+        while (true) {
+            String candidate = "s" + suffix++;
+            if (!existingIds.contains(candidate)) {
+                return candidate;
+            }
+        }
+    }
+
+    static boolean validMultiplier(double multiplier) {
+        return Double.isFinite(multiplier) && multiplier > 0.0D;
     }
 
     public String removeSchedule(String id) {
@@ -370,8 +397,12 @@ public final class BoostService {
                 if (endsAt <= System.currentTimeMillis()) {
                     continue;
                 }
+                double multiplier = section.getDouble("multiplier", 2.0D);
+                if (!validMultiplier(multiplier)) {
+                    continue;
+                }
                 Set<String> targets = new LinkedHashSet<>(section.getStringList("targets"));
-                active.put(type, new Active(type, section.getDouble("multiplier", 2.0D), endsAt, targets));
+                active.put(type, new Active(type, multiplier, endsAt, targets));
             }
         }
 
@@ -390,10 +421,15 @@ public final class BoostService {
                         // 忽略
                     }
                 }
+                int seconds = section.getInt("seconds", 3600);
+                double multiplier = section.getDouble("multiplier", 2.0D);
+                if (seconds <= 0 || !validMultiplier(multiplier) || types.isEmpty()) {
+                    continue;
+                }
                 schedules.add(new Schedule(id,
                         section.getString("time", "20:00"),
-                        section.getInt("seconds", 3600),
-                        section.getDouble("multiplier", 2.0D),
+                        seconds,
+                        multiplier,
                         types,
                         new LinkedHashSet<>(section.getStringList("targets")),
                         section.getString("last-fired", "")));

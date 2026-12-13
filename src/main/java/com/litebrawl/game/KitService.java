@@ -47,7 +47,7 @@ public final class KitService {
 
         // 玩家自定义槽位优先，没调过就用预设布局
         inventory.setItem(plugin.playerSettings().slot(player, "sword", 0),
-                gear(settings.kitSword(), settings.swordEnchants()));
+                swordItem(settings));
         inventory.setItem(plugin.playerSettings().slot(player, "bow", 1),
                 gear(settings.kitBow(), settings.bowEnchants()));
         inventory.setItem(plugin.playerSettings().slot(player, "arrows", 2),
@@ -180,6 +180,29 @@ public final class KitService {
 
     private ItemStack gear(Material material) {
         return gear(material, java.util.Map.of());
+    }
+
+    private ItemStack swordItem(Settings settings) {
+        ItemStack stack = gear(settings.kitSword(), settings.swordEnchants());
+        ItemMeta meta = stack.getItemMeta();
+        if (meta == null) {
+            return stack;
+        }
+        if (settings.swordName() != null && !settings.swordName().isBlank()) {
+            meta.displayName(Msg.mini(settings.swordName()));
+        }
+        if (!settings.swordLore().isEmpty()) {
+            meta.lore(settings.swordLore().stream().map(Msg::mini).toList());
+        }
+        if (settings.swordCustomModelData() > 0) {
+            meta.setCustomModelData(settings.swordCustomModelData());
+        }
+        if (settings.swordGlow()) {
+            meta.setEnchantmentGlintOverride(true);
+        }
+        meta.addItemFlags(ItemFlag.HIDE_ATTRIBUTES);
+        stack.setItemMeta(meta);
+        return stack;
     }
 
     private ItemStack gear(Material material,

@@ -1,0 +1,75 @@
+package com.litebrawl.shop;
+
+import org.bukkit.Particle;
+import org.bukkit.Sound;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.yaml.snakeyaml.Yaml;
+
+import java.io.Reader;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class ShopCosmeticConfigTest {
+
+    @Test
+    @DisplayName("默认商店：槽位唯一，外观引用存在，特效名有效")
+    @SuppressWarnings("unchecked")
+    void defaultShopAndCosmeticsAreValid() throws Exception {
+        Map<String, Object> root;
+        try (Reader reader = Files.newBufferedReader(Path.of("src/main/resources/config.yml"))) {
+            root = new Yaml().load(reader);
+        }
+
+        Map<String, Object> shop = (Map<String, Object>) root.get("shop");
+        Map<String, Object> items = (Map<String, Object>) shop.get("items");
+        Map<String, Object> cosmetics = (Map<String, Object>)
+                ((Map<String, Object>) root.get("cosmetics")).get("items");
+        Set<Integer> slots = new HashSet<>();
+        for (Object value : items.values()) {
+            Map<String, Object> item = (Map<String, Object>) value;
+            int slot = ((Number) item.get("slot")).intValue();
+            assertTrue(slots.add(slot), "商店槽位重复: " + slot);
+            if ("cosmetic".equals(item.get("special"))) {
+                assertTrue(cosmetics.containsKey(item.get("cosmetic")),
+                        "商店引用了不存在的外观: " + item.get("cosmetic"));
+            }
+            if (item.containsKey("particle")) {
+                assertFalse(Particle.valueOf(String.valueOf(item.get("particle"))).getDataType() != Void.class);
+            }
+        }
+
+        for (Object value : cosmetics.values()) {
+            Map<String, Object> cosmetic = (Map<String, Object>) value;
+            if (cosmetic.containsKey("particle")) {
+                Particle particle = Particle.valueOf(String.valueOf(cosmetic.get("particle")));
+                assertEquals(Void.class, particle.getDataType(), "粒子需要额外数据: " + particle);
+            }
+            if (cosmetic.containsKey("sound")) {
+                assertNotNull(Sound.valueOf(String.valueOf(cosmetic.get("sound"))));
+            }
+        }
+
+        Map<String, Object> kit = (Map<String, Object>) root.get("kit");
+        assertTrue(kit.containsKey("sword-name"));
+        assertTrue(kit.containsKey("sword-lore"));
+        assertEquals(2400, ((Map<String, Object>) items.get("swiftness")).get("duration"));
+        assertEquals(600, ((Map<String, Object>) items.get("strength")).get("duration"));
+
+        Map<String, Object> bots = (Map<String, Object>) root.get("bots");
+        assertEquals(30, bots.get("archer-percent"));
+        assertEquals(3.0, ((Number) bots.get("archer-damage")).doubleValue());
+        Map<String, Object> archerReward =
+                (Map<String, Object>) ((Map<String, Object>) bots.get("reward")).get("archer");
+        assertEquals(2, archerReward.get("coins"));
+        assertEquals(2, archerReward.get("exp"));
+    }
+}

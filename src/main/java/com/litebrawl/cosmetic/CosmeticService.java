@@ -66,6 +66,16 @@ public final class CosmeticService {
                 String payload = type == CosmeticType.KILL_EFFECT
                         ? section.getString("prefix", "")
                         : section.getString("message", section.getString("prefix", ""));
+                Sound sound = null;
+                String rawSound = section.getString("sound");
+                if (rawSound != null && !rawSound.isBlank()) {
+                    try {
+                        sound = Sound.valueOf(rawSound.trim().toUpperCase(Locale.ROOT));
+                    } catch (IllegalArgumentException ex) {
+                        plugin.getLogger().warning("cosmetics.items." + id
+                                + " 的 sound 无效: " + rawSound);
+                    }
+                }
                 NamedTextColor color = null;
                 String rawColor = section.getString("color");
                 if (rawColor != null && !rawColor.isBlank()) {
@@ -80,6 +90,7 @@ public final class CosmeticService {
                         payload,
                         particle,
                         section.getInt("count", 30),
+                        sound,
                         color));
             }
         }
@@ -127,13 +138,45 @@ public final class CosmeticService {
 
     /** 击杀特效：在死者位置放粒子 + 音效。 */
     public void playKillEffect(Player killer, Location where) {
-        Cosmetic cosmetic = equipped(killer, CosmeticType.KILL_EFFECT);
-        if (cosmetic == null || cosmetic.particle() == null || where.getWorld() == null) {
+        playEffect(killer, CosmeticType.KILL_EFFECT, where, Sound.ENTITY_PLAYER_LEVELUP,
+                0.8D, 0.4D, 0.6D, 0.4D, 0.02D);
+    }
+
+    public void playHitEffect(Player attacker, Location where) {
+        playEffect(attacker, CosmeticType.HIT_EFFECT, where, null,
+                0.8D, 0.25D, 0.25D, 0.25D, 0.01D);
+    }
+
+    public void playDeathEffect(Player victim, Location where) {
+        playEffect(victim, CosmeticType.DEATH_EFFECT, where, null,
+                0.8D, 0.5D, 0.6D, 0.5D, 0.03D);
+    }
+
+    public void playSpawnEffect(Player player, Location where) {
+        playEffect(player, CosmeticType.SPAWN_EFFECT, where, null,
+                1.0D, 0.6D, 0.8D, 0.6D, 0.05D);
+    }
+
+    public void playProjectileTrail(Player shooter, Location where) {
+        playEffect(shooter, CosmeticType.PROJECTILE_TRAIL, where, null,
+                0.0D, 0.04D, 0.04D, 0.04D, 0.0D);
+    }
+
+    private void playEffect(Player player, CosmeticType type, Location where,
+                            Sound defaultSound, double yOffset,
+                            double x, double y, double z, double speed) {
+        Cosmetic cosmetic = equipped(player, type);
+        if (cosmetic == null || where == null || where.getWorld() == null) {
             return;
         }
-        where.getWorld().spawnParticle(cosmetic.particle(), where.clone().add(0, 1, 0),
-                cosmetic.count(), 0.4D, 0.6D, 0.4D, 0.02D);
-        where.getWorld().playSound(where, Sound.ENTITY_PLAYER_LEVELUP, 0.5F, 1.6F);
+        if (cosmetic.particle() != null) {
+            where.getWorld().spawnParticle(cosmetic.particle(), where.clone().add(0, yOffset, 0),
+                    cosmetic.count(), x, y, z, speed);
+        }
+        Sound sound = cosmetic.sound() == null ? defaultSound : cosmetic.sound();
+        if (sound != null && type != CosmeticType.PROJECTILE_TRAIL) {
+            where.getWorld().playSound(where, sound, 0.6F, 1.2F);
+        }
     }
 
     // ---------------- 购买与装备 ----------------

@@ -126,6 +126,7 @@ public final class GameService {
         applyAttackSpeed(player, true);
         givePendingPurchases(player);
         player.teleportAsync(target);
+        plugin.cosmetics().playSpawnEffect(player, target);
         plugin.protection().protect(player);
 
         Msg.info(player, plugin.settings().prefix(),
@@ -202,6 +203,7 @@ public final class GameService {
             }
             event.deathMessage(Msg.mini(Msg.replace(template, "victim", victim.getName())));
         }
+        plugin.cosmetics().playDeathEffect(victim, victim.getLocation());
 
         Profile victimProfile = plugin.profiles().get(victim);
         victimProfile.addDeaths(1);

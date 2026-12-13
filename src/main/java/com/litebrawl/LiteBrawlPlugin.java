@@ -179,6 +179,7 @@ public final class LiteBrawlPlugin extends JavaPlugin {
         rotation.start();
         tab.start();
         display.start();
+        arrows.start();
         startWeb();
         startPeriodCleanup();
         backups.start();
@@ -375,6 +376,9 @@ public final class LiteBrawlPlugin extends JavaPlugin {
         if (bottles != null) {
             bottles.stop();
         }
+        if (arrows != null) {
+            arrows.stop();
+        }
         if (boost != null) {
             boost.stop();
         }
@@ -458,6 +462,7 @@ public final class LiteBrawlPlugin extends JavaPlugin {
         display.restart();
         boost.restart();
         bottles.restart();
+        arrows.restart();
         mobCleanup.restart();
         bots.restart();
         applyWorldRules();

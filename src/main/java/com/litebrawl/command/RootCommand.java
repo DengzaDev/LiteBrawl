@@ -1212,33 +1212,12 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
 
     private void bot(CommandSender sender, String[] args) {
         if (args.length < 2) {
-            msg(sender, "<gray>/lb bot <spawn [数量]|clear|count></gray>");
+            msg(sender, "<gray>/lb bot <spawn|archer> [数量] <dark_gray>|</dark_gray> clear <dark_gray>|</dark_gray> count</gray>");
             return;
         }
         switch (args[1].toLowerCase(Locale.ROOT)) {
-            case "spawn" -> {
-                int amount = plugin.settings().botsCount();
-                if (args.length > 2) {
-                    try {
-                        amount = Integer.parseInt(args[2]);
-                    } catch (NumberFormatException ex) {
-                        msg(sender, "<red>数量必须是整数。</red>");
-                        return;
-                    }
-                }
-                int created = plugin.bots().spawnBots(amount);
-                if (created == 0) {
-                    // 以前这里只报「已生成 0 个」，玩家不知道是地图没有出生点
-                    var active = plugin.maps().active().orElse(null);
-                    msg(sender, active == null
-                            ? "<red>没有生成假人：还没有注册地图（/maps create）</red>"
-                            : "<red>没有生成假人：地图没有可用出生点，先 /map scan 扫出绿宝石块</red>");
-                    return;
-                }
-                msg(sender, "<green>已生成 %count% 个假人</green> <dark_gray>(当前 %total%)</dark_gray>",
-                        "count", String.valueOf(created),
-                        "total", String.valueOf(plugin.bots().count()));
-            }
+            case "spawn" -> spawnBots(sender, args, false);
+            case "archer" -> spawnBots(sender, args, true);
             case "clear" -> {
                 plugin.bots().removeAll();
                 msg(sender, "<gray>已清空所有假人。</gray>");
@@ -1247,6 +1226,36 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
                     "count", String.valueOf(plugin.bots().count()));
             default -> msg(sender, "<red>未知子命令。</red>");
         }
+    }
+
+    private void spawnBots(CommandSender sender, String[] args, boolean archer) {
+        int amount = archer ? 1 : plugin.settings().botsCount();
+        if (args.length > 2) {
+            try {
+                amount = Integer.parseInt(args[2]);
+            } catch (NumberFormatException ex) {
+                msg(sender, "<red>数量必须是整数。</red>");
+                return;
+            }
+        }
+        if (amount <= 0 || amount > com.litebrawl.bot.BotService.MAX_BOTS) {
+            msg(sender, "<red>数量必须在 1-%max% 之间。</red>",
+                    "max", String.valueOf(com.litebrawl.bot.BotService.MAX_BOTS));
+            return;
+        }
+        int created = archer ? plugin.bots().spawnArchers(amount) : plugin.bots().spawnBots(amount);
+        if (created == 0) {
+            var active = plugin.maps().active().orElse(null);
+            msg(sender, active == null
+                    ? "<red>没有生成假人：还没有注册地图（/maps create）</red>"
+                    : "<red>没有生成假人：地图没有可用出生点，先 /map scan 扫出绿宝石块</red>");
+            return;
+        }
+        msg(sender, archer
+                        ? "<green>已生成 %count% 个弓箭手假人</green> <dark_gray>(当前 %total%)</dark_gray>"
+                        : "<green>已生成 %count% 个假人</green> <dark_gray>(当前 %total%)</dark_gray>",
+                "count", String.valueOf(created),
+                "total", String.valueOf(plugin.bots().count()));
     }
 
     private Player asPlayer(CommandSender sender) {        if (sender instanceof Player player) {
@@ -1282,13 +1291,20 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
         }
         if (name.equals("litebrawl")) {
             if (args.length == 1) {
-                return filter(List.of("reload", "coins", "exp", "kit", "help"), args[0]);
+                return filter(List.of("reload", "coins", "exp", "kit", "bot", "help"), args[0]);
             }
             if (args.length == 2 && (args[0].equalsIgnoreCase("coins") || args[0].equalsIgnoreCase("exp"))) {
                 return filter(List.of("give", "take", "set"), args[1]);
             }
             if (args.length == 2 && args[0].equalsIgnoreCase("kit")) {
                 return filter(List.of("save", "list", "remove"), args[1]);
+            }
+            if (args.length == 2 && args[0].equalsIgnoreCase("bot")) {
+                return filter(List.of("spawn", "archer", "clear", "count"), args[1]);
+            }
+            if (args.length == 3 && args[0].equalsIgnoreCase("bot")
+                    && (args[1].equalsIgnoreCase("spawn") || args[1].equalsIgnoreCase("archer"))) {
+                return filter(List.of("1", "2", "4"), args[2]);
             }
         }
         if (name.equals("leaderboard")) {

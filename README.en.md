@@ -22,7 +22,7 @@ Single-server design. **No required plugin dependencies.**
 ## Features
 
 - **Random spawns** — reads emerald blocks already in the map; never places blocks
-- **Fixed kit** — iron sword, bow with Power I, 4 arrows, 64 steak, three iron armor pieces, all unbreakable
+- **Fixed kit** — configurable named/glowing/custom-model sword, bow with Power I, 4 arrows, 64 steak, three iron armor pieces
 - **Auto-refilling quiver** — one arrow every 5s up to 4; picking up arrows is blocked
 - **Lethal blocks** — bamboo mosaic (and slabs/stairs) kills instantly, re-checked every 0.25s
 - **World rules** — no building, no liquid flow, no lava damage, no mob spawning
@@ -30,9 +30,9 @@ Single-server design. **No required plugin dependencies.**
 - **Economy** — coins/XP from kills and assists, anti-farm decay, killstreak bounty, level curve
 - **Leaderboards** — holographic boards with day/week/month/year/all, `/board` GUI, chat `/top`
 - **Teams** — up to 8, friendly fire off, invite-based
-- **Cosmetics** — 6 categories (kill/death messages, kill effects, chat prefix, name style, title)
+- **Cosmetics** — 10 categories including hit, kill, death and spawn effects plus projectile trails
 - **Map rotation** — ORDER or VOTE mode, fully automated
-- **Practice bots** — zombie bots with player skins; "masters" chase you, "novices" can't deal damage
+- **Practice bots** — master zombies chase you, skeleton archers shoot from range, and novices cannot deal damage
 - **NPCs** — shop / cosmetics / leaderboard NPCs at your feet
 - **Boosts** — manual, daily scheduled, or triggered by killstreak / player count
 - **Web console** — wizard, ~60 config fields, syntax-highlighted YAML editor, multi-file editing,

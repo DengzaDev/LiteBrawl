@@ -57,13 +57,13 @@
 **社交与外观**
 
 - 组队：邀请制、上限 8 人、队友互相免伤（含箭矢），队长退出自动转交
-- 6 类外观：击杀播报 / 死亡播报 / 击杀特效 / 聊天前缀 / 名字样式 / 称号
+- 10 类外观：播报 / 击杀、命中、阵亡、进场特效 / 箭矢轨迹 / 聊天前缀 / 名字样式 / 称号
 - 头顶铭牌 `[Lv.n]名字[称号]` + 血量条，Tab 同步显示
 
 **运营工具**
 
 - 多地图轮换：ORDER 按顺序、VOTE 票选，换图全员回大厅
-- 陪练假人：人数不够自动上线，大师会追人、新手打不出伤害，可静音
+- 陪练假人：人数不够自动上线，大师近战追人、骷髅弓箭手远程射击、新手打不出伤害，可静音
 - 功能 NPC：商店 / 外观 / 排行榜，右键打开对应界面，重启自动重生
 - 双倍加成：手动开、每天定时开、或由连杀/在线人数触发
 - 热更新：不重启就能改配置、执行动作、加载新类名的模块
@@ -100,7 +100,7 @@ cd LiteBrawl
 mvn -B package
 ```
 
-产物：`target/LiteBrawl-1.0.5-Release.jar`。
+产物：`target/LiteBrawl-1.0.6-Release.jar`。
 SQLite 与 MySQL 驱动已经 shade 进包里，服务器上不需要额外装依赖。
 
 ### 部署
@@ -188,7 +188,8 @@ SQLite 与 MySQL 驱动已经 shade 进包里，服务器上不需要额外装�
 | `/litebrawl status` | 一次性看清服务端状态（排查用） |
 | `/litebrawl link <玩家名>` | 替玩家代发网页绑定码（离线也行） |
 | `/litebrawl backup now\|list` | 完整备份（配置 + 数据库）/ 查看已有备份 |
-| `/lb bot spawn [数量]` / `clear` / `count` | 手动控制陪练假人 |
+| `/lb bot spawn [数量]` / `/lb bot archer [数量]` | 随机生成陪练假人 / 生成骷髅弓箭手 |
+| `/lb bot clear` / `/lb bot count` | 清空假人 / 查看当前数量 |
 | `/lb npc set <shop\|cosmetic\|board>` | 在脚下创建功能 NPC |
 | `/lb npc move` / `remove` / `name <名字>` / `skin <玩家>` / `list` | 操作最近的 NPC |
 | `/lb kit save <id> [名称]` | 把当前快捷栏中的剑/弓/箭/食物位置保存成装备预设 |
@@ -210,11 +211,18 @@ SQLite 与 MySQL 驱动已经 shade 进包里，服务器上不需要额外装�
 
 ### 初始装备 `kit`
 
-默认不戴头盔，铁甲 + 铁剑 + 力量 I 的弓 + 4 箭 + 64 熟牛排，全部不可损坏。
+默认不戴头盔，铁甲 + 可自定义战刃 + 力量 I 的弓 + 4 箭 + 64 熟牛排，全部不可损坏。
 
 ```yaml
 kit:
   helmet: NONE
+  sword: IRON_SWORD
+  sword-name: "<red><bold>LiteBrawl 战刃</bold></red>"
+  sword-lore:
+    - "<gray>人人相同的基础武器</gray>"
+  sword-enchants: {}
+  sword-custom-model-data: 0
+  sword-glow: false
   arrows: 4
   arrow-regen-seconds: 5   # 每 5 秒补一支
   max-arrow-bonus: 2       # 商店箭袋扩容最多加到 4+2=6
@@ -290,16 +298,23 @@ display:
 
 ### 商店 `shop`
 
-14 件默认商品，价格按「一次击杀 = 5 硬币」定的：
+36 件默认商品，价格按「一次击杀 = 5 硬币」定的。商店默认扩展到 6 行：
 
 | 道具 | 价格 | 说明 |
 |---|---|---|
 | 金苹果 ×1 | 5 | 回血 + 抗性 |
-| 迅捷药水 | 8 | 速度 I · 20 秒 |
+| 迅捷药水 | 8 | 速度 I · 2 分钟 |
 | 治疗药水 | 10 | 立即回 4 颗心 |
 | 末影珍珠 ×1 | 15 | 位移，追击 / 逃命 |
 | 箭袋扩容 | 20 | 箭上限 +1，**死亡后失效** |
-| 力量药水 | 18 | 力量 I · 8 秒 |
+| 力量药水 | 18 | 力量 I · 30 秒 |
+| 金苹果 ×3 | 12 | 批量回血与抗性 |
+| 再生药水 II | 16 | 再生 II · 10 秒 |
+| 抗火药水 | 12 | 抗火 · 30 秒 |
+| 跳跃药水 II | 10 | 跳跃提升 II · 30 秒 |
+| 隐身药水 | 18 | 隐身 · 15 秒 |
+| 伤害吸收药水 | 14 | 伤害吸收 · 30 秒 |
+| 末影珍珠 ×3 | 35 | 三个末影珍珠 |
 | 金色聊天前缀 | 40 | 聊天名前的金色标记 |
 | 灵魂播报 | 40 | 阵亡文案 |
 | 金色名字 | 50 | Tab 与聊天名字变金色 |
@@ -308,6 +323,12 @@ display:
 | 不死图腾特效 | 80 | 击杀时绽放图腾粒子 |
 | 杀戮之王（称号） | 80 | 名字后显示 [杀戮之王] |
 | 渐变名字 | 120 | Tab 与聊天的渐变名字 |
+| 雷霆 / 烈焰 / 爱心 / 灵魂 / 传送 / 爆炸击杀特效 | 65–110 | 6 种击杀粒子与音效 |
+| 暴击星火 / 横扫冲击 | 70 | 命中时触发 |
+| 爆裂退场 | 80 | 阵亡时触发 |
+| 传送门进场 | 85 | 进入战场时触发 |
+| 烈焰 / 末地烛光 / 爱心 / 女巫轨迹 | 60–80 | 箭矢飞行轨迹 |
+| 虚空行者 | 95 | 新称号 |
 
 加新道具不用改代码，往 `shop.items` 里加一段即可：
 
@@ -329,16 +350,20 @@ shop:
 
 ### 外观 `cosmetics`
 
-6 类外观，定义在 `cosmetics.items`，用 `special: cosmetic` 在商店出售：
+10 类外观，定义在 `cosmetics.items`，用 `special: cosmetic` 在商店出售：
 
 | 类型 | 作用 | 默认 id |
 |---|---|---|
 | `KILL_MESSAGE` | 击杀播报换成自己的文案 | `kill_blood` |
 | `DEATH_MESSAGE` | 阵亡播报换成自己的文案 | `death_soul` |
 | `KILL_EFFECT` | 击杀时放粒子 + 音效 | `effect_totem` |
+| `HIT_EFFECT` | 命中玩家时触发粒子 / 音效 | `hit_crit`、`hit_sweep` |
+| `DEATH_EFFECT` | 玩家阵亡时触发 | `death_explosion` |
+| `SPAWN_EFFECT` | 进入战场时触发 | `spawn_teleport` |
+| `PROJECTILE_TRAIL` | 箭矢飞行时持续显示轨迹 | `trail_flame`、`trail_end_rod` |
 | `CHAT_EFFECT` | 聊天名字前的专属前缀 | `chat_gold` |
 | `NAME_STYLE` | Tab / 聊天名字样式（头顶只能纯色） | `name_gold`、`name_rainbow` |
-| `TITLE` | 名字后的 `[称号]` | `title_slayer`、`title_tycoon` |
+| `TITLE` | 名字后的 `[称号]` | `title_slayer`、`title_tycoon`、`title_void` |
 
 已购买的外观落在玩家数据的 `cosmetics` 列，换服、重登都还在。
 
@@ -371,15 +396,23 @@ bots:
   auto: true
   min-players: 3      # 在线少于 3 人时自动上假人
   count: 4
-  master-percent: 50  # 一半大师、一半新手
+  archer-percent: 30  # 先抽 30% 骷髅弓箭手
+  master-percent: 50  # 剩余僵尸中一半大师、一半新手
   master-damage: 4.0  # 新手固定 0
+  archer-damage: 3.0  # 箭矢基础伤害
+  archer-bow-power: 1 # 弓的 Power 等级
   silent: true
   respawn: true
   respawn-seconds: 5
+  reward:
+    master: { coins: 2, exp: 2 }
+    novice: { coins: 1, exp: 1 }
+    archer: { coins: 2, exp: 2 }
 ```
 
-假人是带玩家皮肤的僵尸，装备与真人一致。大师会主动追人；新手不设目标、伤害被取消。
-击杀奖励：大师 +2/+2，新手 +1/+1。
+大师僵尸会近战追人，新手僵尸不设目标且伤害被取消；弓箭手是持弓的骷髅，
+会主动锁定玩家并远程射击。箭矢也会识别玩家的“关闭假人”设置，不会伤到选择隐藏假人的玩家。
+假人死亡后按原类型复活。击杀奖励：大师 +2/+2，新手 +1/+1，弓箭手 +2/+2。
 
 ### 组队与大厅物品 `team` / `lobby-items`
 
