@@ -14,6 +14,8 @@ import com.litebrawl.combat.CombatService;
 import com.litebrawl.combat.AntiFarmService;
 import com.litebrawl.combat.CombatTagService;
 import com.litebrawl.command.RootCommand;
+import com.litebrawl.compat.NoCheatPlusCompat;
+import com.litebrawl.config.ConfigMerger;
 import com.litebrawl.data.ProfileService;
 import com.litebrawl.data.SqlStorage;
 import com.litebrawl.data.Storage;
@@ -26,6 +28,7 @@ import com.litebrawl.game.LobbyService;
 import com.litebrawl.game.MobCleanupService;
 import com.litebrawl.game.ProtectionService;
 import com.litebrawl.game.QuiverService;
+import com.litebrawl.game.WeaponNameService;
 import com.litebrawl.listener.ChatListener;
 import com.litebrawl.listener.CombatListener;
 import com.litebrawl.listener.PlayerListener;
@@ -48,13 +51,15 @@ import com.litebrawl.ui.TabService;
 import org.bukkit.command.PluginCommand;
 import org.bukkit.plugin.java.JavaPlugin;
 
+import java.io.IOException;
+import java.io.InputStream;
 import java.util.Map;
 
 public final class LiteBrawlPlugin extends JavaPlugin {
 
     private static final String[] COMMANDS = {
             "litebrawl", "maps", "map", "shop", "start", "stats", "leaderboard", "sidebar", "board", "play", "vote", "link",
-            "team", "cosmetic", "spawn"
+            "team", "cosmetic", "spawn", "weaponname"
     };
 
     private Settings settings;
@@ -63,6 +68,7 @@ public final class LiteBrawlPlugin extends JavaPlugin {
     private ProfileService profiles;
     private MapService maps;
     private KitService kits;
+    private WeaponNameService weaponNames;
     private QuiverService quivers;
     private CombatService combat;
     private GameService game;
@@ -108,6 +114,7 @@ public final class LiteBrawlPlugin extends JavaPlugin {
         this.firstRun = firstInstall;
         saveDefaultConfig();
         migrateHotfixSafety();
+        mergeDefaultConfig();
         this.settings = new Settings(this);
 
         this.storage = new SqlStorage(this, settings);
@@ -123,6 +130,7 @@ public final class LiteBrawlPlugin extends JavaPlugin {
         this.profiles = new ProfileService(this);
         this.maps = new MapService(this);
         this.kits = new KitService(this);
+        this.weaponNames = new WeaponNameService(this);
         this.quivers = new QuiverService(this);
         this.combat = new CombatService(this);
         this.game = new GameService(this);
@@ -363,6 +371,7 @@ public final class LiteBrawlPlugin extends JavaPlugin {
 
     @Override
     public void onDisable() {
+        NoCheatPlusCompat.clearAll();
         stopPlaceholderApi();
         if (backups != null) {
             backups.stop();
@@ -443,6 +452,7 @@ public final class LiteBrawlPlugin extends JavaPlugin {
     /** /litebrawl reload：重读磁盘配置 + 重建运行时组件。 */
     public void reload() {
         reloadConfig();
+        mergeDefaultConfig();
         if (hotfixes != null) {
             hotfixes.reapplyLoadedRules();
         }
@@ -491,6 +501,7 @@ public final class LiteBrawlPlugin extends JavaPlugin {
         for (org.bukkit.entity.Player player : getServer().getOnlinePlayers()) {
             game.prepareLobby(player);
         }
+        game.startQueued();
     }
 
     /**
@@ -600,6 +611,20 @@ public final class LiteBrawlPlugin extends JavaPlugin {
         saveConfig();
     }
 
+    /** 版本升级时把发行包中新增的配置键补进现有文件，不覆盖用户值。 */
+    private void mergeDefaultConfig() {
+        java.io.File file = new java.io.File(getDataFolder(), "config.yml");
+        try (InputStream defaults = getResource("config.yml")) {
+            ConfigMerger.Result result = ConfigMerger.mergeMissing(file, defaults, getConfig());
+            if (result.added() > 0) {
+                getLogger().info("config.yml 已自动合并 " + result.added()
+                        + " 个新增配置项，原文件备份为 " + result.backup().getFileName());
+            }
+        } catch (IOException ex) {
+            getLogger().warning("自动合并 config.yml 失败: " + ex.getMessage());
+        }
+    }
+
     private void stopPlaceholderApi() {
         if (!placeholderStarted) {
             return;
@@ -632,6 +657,10 @@ public final class LiteBrawlPlugin extends JavaPlugin {
 
     public KitService kits() {
         return kits;
+    }
+
+    public WeaponNameService weaponNames() {
+        return weaponNames;
     }
 
     public QuiverService quivers() {

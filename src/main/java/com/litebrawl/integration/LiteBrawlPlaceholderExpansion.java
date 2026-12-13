@@ -71,9 +71,15 @@ public final class LiteBrawlPlaceholderExpansion extends PlaceholderExpansion {
             case "protection" -> player == null ? "0" : String.valueOf(plugin.protection().remainingSeconds(player));
             case "status" -> player != null && plugin.game().isPlaying(player) ? "playing" : "idle";
             case "map" -> plugin.maps().active().map(map -> map.displayName()).orElse("");
+            case "countdown" -> String.valueOf(Math.max(0, plugin.rotation().remainingSeconds()));
+            case "join_locked" -> String.valueOf(plugin.rotation().joinLocked());
             case "alive" -> String.valueOf(plugin.getServer().getOnlinePlayers().stream()
                     .filter(plugin.game()::isPlaying).count());
             case "bots" -> String.valueOf(plugin.bots().count());
+            case "weapon_name_sword" -> profile == null ? ""
+                    : profile.setting("weapon-name-sword", "");
+            case "weapon_name_bow" -> profile == null ? ""
+                    : profile.setting("weapon-name-bow", "");
             case "online" -> String.valueOf(plugin.getServer().getOnlinePlayers().size());
             case "max_players" -> String.valueOf(plugin.getServer().getMaxPlayers());
             default -> null;

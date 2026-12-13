@@ -12,7 +12,8 @@ public final class ShopItem {
     public enum Special {
         NONE,
         QUIVER,
-        COSMETIC
+        COSMETIC,
+        WEAPON_RENAME
     }
 
     private final String key;

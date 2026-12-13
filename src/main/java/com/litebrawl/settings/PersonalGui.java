@@ -87,6 +87,7 @@ public final class PersonalGui implements Listener {
         inventory.setItem(28, slotItem(player, "bow", "弓", Material.BOW));
         inventory.setItem(29, slotItem(player, "arrows", "箭", Material.ARROW));
         inventory.setItem(30, slotItem(player, "food", "食物", Material.COOKED_BEEF));
+        inventory.setItem(31, weaponNameItem(player));
         inventory.setItem(32, botsItem(player));
         inventory.setItem(34, simple(Material.BOOK, "<gold>排行榜面板</gold>",
                 "<gray>左键切时间维度</gray>", "<gray>右键反向 / Shift 切统计项</gray>", "<yellow>点击打开</yellow>"));
@@ -152,6 +153,26 @@ public final class PersonalGui implements Listener {
                     Msg.mini(on ? "<green>已开启</green> <gray>（会被假人攻击）</gray>"
                             : "<red>已关闭</red> <gray>（看不见也不会被打）</gray>"),
                     Msg.mini("<dark_gray>点击切换</dark_gray>")
+            ));
+            stack.setItemMeta(meta);
+        }
+        return stack;
+    }
+
+    private ItemStack weaponNameItem(Player player) {
+        String sword = plugin.profiles().get(player).setting("weapon-name-sword", "");
+        String bow = plugin.profiles().get(player).setting("weapon-name-bow", "");
+        ItemStack stack = new ItemStack(Material.NAME_TAG);
+        ItemMeta meta = stack.getItemMeta();
+        if (meta != null) {
+            meta.displayName(Msg.mini("<gold>自定义武器名称</gold>"));
+            meta.lore(List.of(
+                    net.kyori.adventure.text.Component.text(
+                            "剑：" + (sword.isBlank() ? "未设置" : sword)),
+                    net.kyori.adventure.text.Component.text(
+                            "弓：" + (bow.isBlank() ? "未设置" : bow)),
+                    Msg.mini("<gray>首次 499，之后每次 99</gray>"),
+                    Msg.mini("<yellow>点击查看命令</yellow>")
             ));
             stack.setItemMeta(meta);
         }
@@ -237,6 +258,14 @@ public final class PersonalGui implements Listener {
                     ? "<green>已开启假人</green> <gray>（会被假人攻击）</gray>"
                     : "<gray>已关闭假人，看不见也不会被打。</gray>");
             open(player);
+            return;
+        }
+
+        if (slot == 31) {
+            player.closeInventory();
+            Msg.info(player, plugin.settings().prefix(),
+                    "<gray>使用</gray> <white>/weaponname sword|bow <名称></white>"
+                            + " <dark_gray>·</dark_gray> <gray>支持 &a &b &c &l</gray>");
             return;
         }
 

@@ -56,6 +56,12 @@ public final class RotationService {
         return task == null ? -1 : remainingSeconds;
     }
 
+    /** 当前是否处于禁止加入旧地图、只能预约下一张地图的窗口。 */
+    public boolean joinLocked() {
+        int lock = plugin.settings().rotationJoinLockSeconds();
+        return lock > 0 && remainingSeconds() > 0 && remainingSeconds() <= lock;
+    }
+
     private void tick() {
         remainingSeconds--;
         int announce = plugin.settings().rotationAnnounceSeconds();

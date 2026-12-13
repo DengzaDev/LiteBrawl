@@ -1,6 +1,7 @@
 package com.litebrawl.chat;
 
 import com.litebrawl.LiteBrawlPlugin;
+import com.litebrawl.config.ConfigMerger;
 import org.bukkit.Material;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.configuration.file.YamlConfiguration;
@@ -8,9 +9,6 @@ import org.bukkit.configuration.file.YamlConfiguration;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.InputStreamReader;
-import java.nio.charset.StandardCharsets;
-import java.io.Reader;
 
 /**
  * 播报文案（messages.yml）。
@@ -41,16 +39,13 @@ public final class MessageService {
     /** 版本升级时补上新增的默认键，不覆盖用户已有的值。 */
     private void mergeDefaults() {
         try (InputStream in = plugin.getResource("messages.yml")) {
-            if (in == null) {
-                return;
-            }
-            try (Reader reader = new InputStreamReader(in, StandardCharsets.UTF_8)) {
-                YamlConfiguration defaults = YamlConfiguration.loadConfiguration(reader);
-                config.setDefaults(defaults);
-                config.options().copyDefaults(true);
+            ConfigMerger.Result result = ConfigMerger.mergeMissing(file, in, config);
+            if (result.added() > 0) {
+                plugin.getLogger().info("messages.yml 已自动合并 " + result.added()
+                        + " 个新增配置项，原文件备份为 " + result.backup().getFileName());
             }
         } catch (IOException ex) {
-            plugin.getLogger().warning("读取 messages.yml 默认值失败: " + ex.getMessage());
+            plugin.getLogger().warning("自动合并 messages.yml 失败: " + ex.getMessage());
         }
     }
 
