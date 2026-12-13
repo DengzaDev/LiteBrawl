@@ -2,6 +2,7 @@ package com.litebrawl.cosmetic;
 
 import com.litebrawl.LiteBrawlPlugin;
 import com.litebrawl.data.Profile;
+import com.litebrawl.util.Msg;
 import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.Location;
 import org.bukkit.Particle;
@@ -160,6 +161,24 @@ public final class CosmeticService {
     public void playProjectileTrail(Player shooter, Location where) {
         playEffect(shooter, CosmeticType.PROJECTILE_TRAIL, where, null,
                 0.0D, 0.04D, 0.04D, 0.04D, 0.0D);
+    }
+
+    /** 在玩家身边预览已拥有的外观，不改变当前装备状态。 */
+    public void preview(Player player, Cosmetic cosmetic) {
+        if (player == null || cosmetic == null) {
+            return;
+        }
+        Location where = player.getLocation().add(0.0D, 1.0D, 0.0D);
+        if (cosmetic.particle() != null) {
+            where.getWorld().spawnParticle(cosmetic.particle(), where, cosmetic.count(),
+                    0.6D, 0.6D, 0.6D, 0.03D);
+        }
+        if (cosmetic.sound() != null) {
+            where.getWorld().playSound(where, cosmetic.sound(), 0.7F, 1.2F);
+        }
+        Msg.info(player, plugin.settings().prefix(),
+                "<gray>外观预览：</gray><white>%name%</white>",
+                "name", Msg.plain(Msg.mini(cosmetic.name())));
     }
 
     private void playEffect(Player player, CosmeticType type, Location where,

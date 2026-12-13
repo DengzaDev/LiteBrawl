@@ -29,7 +29,8 @@ public final class Cosmetic {
         this.price = Math.max(0L, price);
         this.payload = payload == null ? "" : payload;
         this.particle = particle;
-        this.count = Math.max(1, count);
+        // 单个外观的粒子量必须有上限，避免错误配置一次生成几十万粒子拖垮客户端。
+        this.count = Math.max(1, Math.min(200, count));
         this.sound = sound;
         this.color = color;
     }
