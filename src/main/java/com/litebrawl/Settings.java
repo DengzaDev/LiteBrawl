@@ -70,6 +70,7 @@ public final class Settings {
     private int mobCleanupSeconds = 10;
     private boolean allowItemDrop = false;
     private boolean fallDamage = true;
+    private boolean immediateRespawn = true;
     private String deathMessage = "<gray>%victim%</gray> 被 <white>%killer%</white> 击败了";
     private String deathMessageUnknown = "<gray>%victim%</gray> 阵亡了";
 
@@ -170,6 +171,9 @@ public final class Settings {
     private int arrowGroundSeconds = 3;
     private double combatAttackSpeed = 1024.0D;
     private double knockbackMultiplier = 1.0D;
+    private boolean legacyAttackSound = true;
+    private double legacyAttackSoundVolume = 0.65D;
+    private double legacyAttackSoundPitch = 1.0D;
 
     private Material settingsItemMaterial = Material.COMPARATOR;
     private int settingsItemSlot = 3;
@@ -322,6 +326,7 @@ public final class Settings {
         mobCleanupSeconds = Math.max(5, Math.min(300, c.getInt("rules.mob-cleanup-seconds", 10)));
         allowItemDrop = c.getBoolean("rules.allow-item-drop", false);
         fallDamage = c.getBoolean("rules.fall-damage", true);
+        immediateRespawn = c.getBoolean("respawn.immediate.enabled", true);
         deathMessage = c.getString("rules.death-message", deathMessage);
         deathMessageUnknown = c.getString("rules.death-message-unknown", deathMessageUnknown);
 
@@ -428,6 +433,11 @@ public final class Settings {
         combatAttackSpeed = Math.max(4.0D, c.getDouble("combat.attack-speed", 1024.0D));
         knockbackMultiplier = Math.max(0.0D, Math.min(4.0D,
                 c.getDouble("combat.knockback-multiplier", 1.0D)));
+        legacyAttackSound = c.getBoolean("combat.legacy-attack-sound", true);
+        legacyAttackSoundVolume = Math.max(0.0D, Math.min(2.0D,
+                c.getDouble("combat.legacy-attack-sound-volume", 0.65D)));
+        legacyAttackSoundPitch = Math.max(0.5D, Math.min(2.0D,
+                c.getDouble("combat.legacy-attack-sound-pitch", 1.0D)));
 
         settingsItemMaterial = material(c, "lobby-items.settings.material", Material.COMPARATOR);
         settingsItemSlot = clamp(c.getInt("lobby-items.settings.slot", 3), 0, 35);
@@ -670,7 +680,7 @@ public final class Settings {
                 "<gray>玩家 <white>%player%</white></gray>",
                 "<gray>状态 %status%</gray>",
                 " ",
-                "<gray>等级 <yellow>Lv.%level%</yellow> <dark_gray>(%exp% exp)</dark_gray></gray>",
+                "<gray>等级 <yellow>Lv.%level%</yellow> <dark_gray>(%exp% exp · 升级还差 <yellow>%exp_left%</yellow>)</dark_gray></gray>",
                 "<gray>硬币 <gold>%coins%</gold></gray>",
                 " ",
                 "<gray>击杀 <white>%kills%</white> <dark_gray>·</dark_gray> 死亡 <white>%deaths%</white></gray>",
@@ -893,6 +903,10 @@ public final class Settings {
 
     public boolean fallDamage() {
         return fallDamage;
+    }
+
+    public boolean immediateRespawn() {
+        return immediateRespawn;
     }
 
     public String deathMessage() {
@@ -1452,6 +1466,18 @@ public final class Settings {
 
     public double knockbackMultiplier() {
         return knockbackMultiplier;
+    }
+
+    public boolean legacyAttackSound() {
+        return legacyAttackSound;
+    }
+
+    public double legacyAttackSoundVolume() {
+        return legacyAttackSoundVolume;
+    }
+
+    public double legacyAttackSoundPitch() {
+        return legacyAttackSoundPitch;
     }
 
     public boolean webEnabled() {

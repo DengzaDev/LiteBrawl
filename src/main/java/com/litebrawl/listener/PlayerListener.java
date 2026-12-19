@@ -47,6 +47,10 @@ public final class PlayerListener implements Listener {
     @EventHandler
     public void onQuit(PlayerQuitEvent event) {
         Player player = event.getPlayer();
+        if (plugin.game().isPlaying(player)) {
+            plugin.getLogger().info("玩家 " + player.getName() + " 在战场断开连接: reason="
+                    + event.getReason() + ", world=" + player.getWorld().getName());
+        }
         plugin.game().quit(player);
         plugin.teams().quit(player);
         plugin.sidebar().remove(player);
@@ -90,7 +94,7 @@ public final class PlayerListener implements Listener {
         }
         if (plugin.kits().isCosmeticButton(item)) {
             event.setCancelled(true);
-            plugin.cosmeticGui().open(event.getPlayer());
+            plugin.cosmeticShop().open(event.getPlayer());
             return;
         }
         if (plugin.kits().isSettingsButton(item)) {

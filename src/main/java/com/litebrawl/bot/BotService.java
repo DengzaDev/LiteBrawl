@@ -1,6 +1,7 @@
 package com.litebrawl.bot;
 
 import com.litebrawl.LiteBrawlPlugin;
+import com.litebrawl.combat.LegacyAttackSoundService;
 import com.litebrawl.data.Profile;
 import com.litebrawl.map.LiteMap;
 import com.litebrawl.util.AttributeCompat;
@@ -21,6 +22,7 @@ import org.bukkit.enchantments.Enchantment;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
+import org.bukkit.event.entity.EntityDamageEvent;
 import org.bukkit.event.entity.EntityDeathEvent;
 import org.bukkit.event.entity.EntityTargetLivingEntityEvent;
 import org.bukkit.event.entity.ProjectileLaunchEvent;
@@ -29,8 +31,10 @@ import org.bukkit.scheduler.BukkitTask;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 
@@ -54,6 +58,9 @@ public final class BotService implements Listener {
     private int botCounter;
     private BukkitTask task;
 
+    private record TargetCandidate(Player player, Location location) {
+    }
+
     public BotService(LiteBrawlPlugin plugin) {
         this.plugin = plugin;
     }
@@ -72,6 +79,25 @@ public final class BotService implements Listener {
 
     public boolean isSpawning() {
         return spawning;
+    }
+
+    /** 实体是否为当前注册的陪练假人。 */
+    public boolean isBot(Entity entity) {
+        return entity != null && bots.containsKey(entity.getUniqueId());
+    }
+
+    /** 某次伤害是否直接来自假人或假人射出的弹射物。 */
+    public boolean isBotDamage(EntityDamageEvent event) {
+        if (!(event instanceof EntityDamageByEntityEvent byEntity)) {
+            return false;
+        }
+        Entity damager = byEntity.getDamager();
+        if (isBot(damager)) {
+            return true;
+        }
+        return damager instanceof Projectile projectile
+                && projectile.getShooter() instanceof Entity shooter
+                && isBot(shooter);
     }
 
     public int count() {
@@ -313,6 +339,20 @@ public final class BotService implements Listener {
 
     /** 大师与弓箭手追击最近的玩家；新手不设目标。 */
     private void targetPlayers() {
+        if (bots.isEmpty()) {
+            return;
+        }
+        // 每 tick 只统计一次可被追击的玩家与位置，避免每只假人重复读取设置/坐标。
+        Map<org.bukkit.World, List<TargetCandidate>> candidatesByWorld = new HashMap<>();
+        Set<UUID> eligibleIds = new HashSet<>();
+        for (Player player : Bukkit.getOnlinePlayers()) {
+            if (!plugin.game().isPlaying(player) || !plugin.playerSettings().bots(player)) {
+                continue;
+            }
+            eligibleIds.add(player.getUniqueId());
+            candidatesByWorld.computeIfAbsent(player.getWorld(), ignored -> new ArrayList<>())
+                    .add(new TargetCandidate(player, player.getLocation()));
+        }
         for (Map.Entry<UUID, BotKind> entry : bots.entrySet()) {
             Entity entity = Bukkit.getEntity(entry.getKey());
             if (!(entity instanceof Mob mob) || !mob.isValid()) {
@@ -323,27 +363,23 @@ public final class BotService implements Listener {
                 continue;
             }
             if (mob.getTarget() != null && mob.getTarget().isValid()
-                    && mob.getTarget() instanceof Player target && plugin.game().isPlaying(target)
-                    && plugin.playerSettings().bots(target)) {
+                    && mob.getTarget() instanceof Player target
+                    && eligibleIds.contains(target.getUniqueId())) {
+                continue;
+            }
+            List<TargetCandidate> candidates = candidatesByWorld.get(mob.getWorld());
+            if (candidates == null || candidates.isEmpty()) {
+                mob.setTarget(null);
                 continue;
             }
             Player nearest = null;
             double best = 24 * 24;
-            for (Player player : Bukkit.getOnlinePlayers()) {
-                if (!plugin.game().isPlaying(player)) {
-                    continue;
-                }
-                // 玩家在个人设置里关掉假人后，不再被锁定
-                if (!plugin.playerSettings().bots(player)) {
-                    continue;
-                }
-                if (!player.getWorld().equals(mob.getWorld())) {
-                    continue;
-                }
-                double distance = player.getLocation().distanceSquared(mob.getLocation());
+            Location mobLocation = mob.getLocation();
+            for (TargetCandidate candidate : candidates) {
+                double distance = candidate.location().distanceSquared(mobLocation);
                 if (distance < best) {
                     best = distance;
-                    nearest = player;
+                    nearest = candidate.player();
                 }
             }
             mob.setTarget(nearest);
@@ -449,6 +485,13 @@ public final class BotService implements Listener {
     /** 新手假人打不出伤害；弓箭手按配置造成箭矢伤害。 */
     @EventHandler(ignoreCancelled = true)
     public void onDamage(EntityDamageByEntityEvent event) {
+        if (bots.containsKey(event.getEntity().getUniqueId())) {
+            if (event.getDamager() instanceof Player attacker
+                    && plugin.game().isPlaying(attacker)) {
+                LegacyAttackSoundService.play(plugin, event.getEntity().getLocation());
+            }
+            return;
+        }
         LivingEntity bot = botDamager(event.getDamager());
         if (bot == null) {
             return;
@@ -512,8 +555,6 @@ public final class BotService implements Listener {
         int before = plugin.profiles().levelOf(profile.getExperience());
         coins = plugin.boost().applyCoins(killer, coins);
         exp = plugin.boost().applyExp(killer, exp);
-        profile.addKills(1);
-        plugin.profiles().recordKill(profile);
         profile.addCoins(coins);
         profile.addExperience(exp);
         plugin.profiles().saveAsync(profile);

@@ -18,6 +18,11 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public final class ProfileService {
 
+    /** 一次循环算出的完整等级进度，避免侧边栏/占位符反复遍历等级曲线。 */
+    public record LevelProgress(int level, long floor, long required, long remaining,
+                                long nextAt, double fraction, int percent) {
+    }
+
     private final LiteBrawlPlugin plugin;
     private final Map<UUID, Profile> cache = new ConcurrentHashMap<>();
     private final java.util.Set<UUID> loaded = ConcurrentHashMap.newKeySet();
@@ -293,32 +298,60 @@ public final class ProfileService {
 
     /** 累计经验换算等级（1 级起步，0 经验）。 */
     public int levelOf(long experience) {
-        int max = plugin.settings().levelMax();
-        double base = plugin.settings().levelBaseExp();
-        double growth = plugin.settings().levelGrowth();
+        return levelProgress(experience).level();
+    }
+
+    /** 一次 O(level) 计算等级、本级需求、剩余经验和进度。 */
+    public LevelProgress levelProgress(long experience) {
+        return computeLevelProgress(experience, plugin.settings().levelMax(),
+                plugin.settings().levelBaseExp(), plugin.settings().levelGrowth());
+    }
+
+    static LevelProgress computeLevelProgress(long experience, int max,
+                                              double base, double growth) {
+        max = Math.max(1, max);
+        base = Math.max(1.0D, base);
+        growth = Math.max(1.0D, growth);
         int level = 1;
         long accumulated = 0L;
         double step = base;
         while (level < max) {
-            accumulated += Math.max(1L, Math.round(step));
-            if (experience < accumulated) {
-                break;
+            long required = Math.max(1L, Math.round(step));
+            long next = accumulated + required;
+            if (experience < next) {
+                double fraction = required <= 0L ? 1.0D
+                        : Math.max(0.0D, Math.min(1.0D,
+                        (double) (experience - accumulated) / (double) required));
+                return new LevelProgress(level, accumulated, required,
+                        Math.max(0L, next - experience), next,
+                        fraction, (int) Math.round(fraction * 100.0D));
             }
+            accumulated = next;
             level++;
             step *= growth;
         }
-        return level;
+        return new LevelProgress(level, accumulated, 0L, 0L,
+                accumulated, 1.0D, 100);
     }
 
     /** 当前等级内的经验进度，0..1。 */
     public double progressOf(long experience) {
-        int level = levelOf(experience);
-        long lower = experienceForLevel(level);
-        long upper = experienceForLevel(level + 1);
-        if (upper <= lower) {
-            return 1.0D;
-        }
-        return Math.max(0.0D, Math.min(1.0D, (double) (experience - lower) / (double) (upper - lower)));
+        return levelProgress(experience).fraction();
+    }
+
+    /** 距离下一级还差多少经验；满级返回 0。 */
+    public long experienceRemaining(long experience) {
+        return levelProgress(experience).remaining();
+    }
+
+    /** 当前等级升到下一级总共需要多少经验；满级返回 0。 */
+    public long experienceRequiredForCurrentLevel(long experience) {
+        return levelProgress(experience).required();
+    }
+
+    /** 当前等级已完成的经验百分比（0-100）。 */
+    public int experienceProgressPercent(long experience) {
+        return levelProgress(experience).percent();
     }
 
     /** 达到某个等级所需的累计经验。 */

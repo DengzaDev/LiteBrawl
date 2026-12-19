@@ -58,6 +58,17 @@ public final class LiteBrawlPlaceholderExpansion extends PlaceholderExpansion {
             case "coins" -> String.valueOf(profile == null ? 0L : profile.getCoins());
             case "experience", "exp" -> String.valueOf(profile == null ? 0L : profile.getExperience());
             case "level" -> String.valueOf(profile == null ? 1 : plugin.profiles().levelOf(profile.getExperience()));
+            case "exp_left", "exp_remaining" -> String.valueOf(profile == null ? 0L
+                    : plugin.profiles().experienceRemaining(profile.getExperience()));
+            case "exp_required" -> String.valueOf(profile == null ? 0L
+                    : plugin.profiles().experienceRequiredForCurrentLevel(profile.getExperience()));
+            case "exp_next" -> {
+                int level = profile == null ? 1 : plugin.profiles().levelOf(profile.getExperience());
+                yield String.valueOf(level >= plugin.settings().levelMax() ? 0L
+                        : plugin.profiles().experienceForLevel(level + 1));
+            }
+            case "exp_percent" -> String.valueOf(profile == null ? 0
+                    : plugin.profiles().experienceProgressPercent(profile.getExperience()));
             case "kills" -> String.valueOf(profile == null ? 0 : profile.getKills());
             case "deaths" -> String.valueOf(profile == null ? 0 : profile.getDeaths());
             case "assists" -> String.valueOf(profile == null ? 0 : profile.getAssists());

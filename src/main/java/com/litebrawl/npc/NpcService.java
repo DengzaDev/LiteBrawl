@@ -570,7 +570,7 @@ public final class NpcService implements Listener {
         }
         switch (npc.type) {
             case SHOP -> plugin.shop().open(player);
-            case COSMETIC -> plugin.cosmeticGui().open(player);
+            case COSMETIC -> plugin.cosmeticShop().open(player);
             case BOARD -> plugin.boardPanel().open(player);
         }
     }

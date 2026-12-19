@@ -1,0 +1,357 @@
+# 外观与粒子特效定义。购买展示由 cosmetics-shop.yml 管理。
+# ---------------- 外观（击杀/死亡播报、特效、聊天） ----------------
+# 用特殊商品在商店出售：special: cosmetic + cosmetic: <这里的 id>
+cosmetics:
+  items:
+    kill_blood:
+      type: KILL_MESSAGE
+      name: "<red>撕裂播报</red>"
+      price: 60
+      message: "<dark_red>☠ %killer%</dark_red> <gray>撕碎了</gray> <dark_red>%victim%</dark_red>"
+    death_soul:
+      type: DEATH_MESSAGE
+      name: "<gray>灵魂播报</gray>"
+      price: 40
+      message: "<gray>%victim% 的灵魂飘走了…</gray>"
+    effect_totem:
+      type: KILL_EFFECT
+      name: "<gold>不死图腾特效</gold>"
+      price: 80
+      particle: TOTEM_OF_UNDYING
+      count: 40
+      sound: ENTITY_PLAYER_LEVELUP
+    effect_lightning:
+      type: KILL_EFFECT
+      name: "<aqua>雷霆击杀</aqua>"
+      price: 90
+      particle: ELECTRIC_SPARK
+      count: 55
+      sound: ENTITY_LIGHTNING_BOLT_IMPACT
+    effect_flame:
+      type: KILL_EFFECT
+      name: "<red>烈焰击杀</red>"
+      price: 75
+      particle: FLAME
+      count: 45
+      sound: ITEM_FIRECHARGE_USE
+    effect_heart:
+      type: KILL_EFFECT
+      name: "<pink>爱心击杀</pink>"
+      price: 65
+      particle: HEART
+      count: 25
+      sound: BLOCK_NOTE_BLOCK_BELL
+    effect_soul:
+      type: KILL_EFFECT
+      name: "<blue>灵魂击杀</blue>"
+      price: 75
+      particle: SOUL
+      count: 35
+      sound: BLOCK_SOUL_SAND_BREAK
+    effect_portal:
+      type: KILL_EFFECT
+      name: "<dark_purple>末地传送</dark_purple>"
+      price: 100
+      particle: PORTAL
+      count: 60
+      sound: BLOCK_PORTAL_TRAVEL
+    effect_explosion:
+      type: KILL_EFFECT
+      name: "<gold>爆炸击杀</gold>"
+      price: 110
+      particle: EXPLOSION
+      count: 3
+      sound: ENTITY_GENERIC_EXPLODE
+    effect_dragon:
+      type: KILL_EFFECT
+      name: "<dark_purple>龙息击杀</dark_purple>"
+      price: 115
+      particle: DRAGON_BREATH
+      count: 60
+      sound: ENTITY_ENDER_DRAGON_GROWL
+    effect_sonic:
+      type: KILL_EFFECT
+      name: "<dark_aqua>幽匿音爆</dark_aqua>"
+      price: 125
+      particle: SONIC_BOOM
+      count: 4
+      sound: ENTITY_WARDEN_SONIC_BOOM
+    effect_bloom:
+      type: KILL_EFFECT
+      name: "<pink>樱花绽放</pink>"
+      price: 85
+      particle: CHERRY_LEAVES
+      count: 45
+      sound: BLOCK_AZALEA_LEAVES_BREAK
+    effect_frost:
+      type: KILL_EFFECT
+      name: "<aqua>冰晶碎裂</aqua>"
+      price: 90
+      particle: SNOWFLAKE
+      count: 55
+      sound: BLOCK_SNOW_BREAK
+    effect_nautilus:
+      type: KILL_EFFECT
+      name: "<blue>潮汐回响</blue>"
+      price: 105
+      particle: NAUTILUS
+      count: 35
+      sound: BLOCK_CONDUIT_ACTIVATE
+    hit_crit:
+      type: HIT_EFFECT
+      name: "<yellow>暴击星火</yellow>"
+      price: 70
+      particle: CRIT
+      count: 12
+      sound: ENTITY_PLAYER_ATTACK_CRIT
+    hit_sweep:
+      type: HIT_EFFECT
+      name: "<white>横扫冲击</white>"
+      price: 70
+      particle: SWEEP_ATTACK
+      count: 5
+      sound: ENTITY_PLAYER_ATTACK_SWEEP
+    hit_spark:
+      type: HIT_EFFECT
+      name: "<aqua>电流火花</aqua>"
+      price: 75
+      particle: ELECTRIC_SPARK
+      count: 14
+      sound: ENTITY_LIGHTNING_BOLT_IMPACT
+    hit_frost:
+      type: HIT_EFFECT
+      name: "<aqua>霜冻碎屑</aqua>"
+      price: 75
+      particle: SNOWFLAKE
+      count: 16
+      sound: BLOCK_SNOW_BREAK
+    death_explosion:
+      type: DEATH_EFFECT
+      name: "<dark_red>爆裂退场</dark_red>"
+      price: 80
+      particle: EXPLOSION
+      count: 5
+      sound: ENTITY_GENERIC_EXPLODE
+    spawn_teleport:
+      type: SPAWN_EFFECT
+      name: "<dark_aqua>传送门</dark_aqua>"
+      price: 85
+      particle: PORTAL
+      count: 50
+      sound: ENTITY_ENDERMAN_TELEPORT
+    trail_flame:
+      type: PROJECTILE_TRAIL
+      name: "<red>烈焰轨迹</red>"
+      price: 60
+      particle: FLAME
+      count: 1
+    trail_end_rod:
+      type: PROJECTILE_TRAIL
+      name: "<white>末地烛光</white>"
+      price: 80
+      particle: END_ROD
+      count: 1
+    trail_heart:
+      type: PROJECTILE_TRAIL
+      name: "<pink>爱心轨迹</pink>"
+      price: 70
+      particle: HEART
+      count: 1
+    trail_witch:
+      type: PROJECTILE_TRAIL
+      name: "<light_purple>女巫魔法</light_purple>"
+      price: 75
+      particle: WITCH
+      count: 2
+    death_lava:
+      type: DEATH_EFFECT
+      name: "<gold>岩浆爆发</gold>"
+      price: 80
+      particle: LAVA
+      count: 50
+      sound: BLOCK_LAVA_POP
+    death_soul_fire:
+      type: DEATH_EFFECT
+      name: "<aqua>灵魂火</aqua>"
+      price: 85
+      particle: SOUL_FIRE_FLAME
+      count: 45
+      sound: ENTITY_BLAZE_HURT
+    death_void:
+      type: DEATH_EFFECT
+      name: "<dark_purple>虚空裂隙</dark_purple>"
+      price: 95
+      particle: PORTAL
+      count: 70
+      sound: ENTITY_ENDERMAN_TELEPORT
+    death_wither:
+      type: DEATH_EFFECT
+      name: "<dark_gray>凋灵哀嚎</dark_gray>"
+      price: 110
+      particle: SMOKE
+      count: 55
+      sound: ENTITY_WITHER_DEATH
+    death_phantom:
+      type: DEATH_EFFECT
+      name: "<blue>幻影消散</blue>"
+      price: 90
+      particle: ASH
+      count: 50
+      sound: ENTITY_PHANTOM_DEATH
+    death_bloom:
+      type: DEATH_EFFECT
+      name: "<pink>落樱</pink>"
+      price: 90
+      particle: CHERRY_LEAVES
+      count: 60
+      sound: BLOCK_AZALEA_LEAVES_BREAK
+    death_firework:
+      type: DEATH_EFFECT
+      name: "<gold>最后的烟火</gold>"
+      price: 105
+      particle: FIREWORK
+      count: 50
+      sound: ENTITY_FIREWORK_ROCKET_BLAST
+    spawn_lightning:
+      type: SPAWN_EFFECT
+      name: "<aqua>闪电降临</aqua>"
+      price: 90
+      particle: ELECTRIC_SPARK
+      count: 70
+      sound: ENTITY_LIGHTNING_BOLT_THUNDER
+    spawn_flame:
+      type: SPAWN_EFFECT
+      name: "<red>烈焰降临</red>"
+      price: 80
+      particle: FLAME
+      count: 60
+      sound: ITEM_FIRECHARGE_USE
+    spawn_cloud:
+      type: SPAWN_EFFECT
+      name: "<white>云朵降临</white>"
+      price: 70
+      particle: CLOUD
+      count: 55
+    spawn_heart:
+      type: SPAWN_EFFECT
+      name: "<pink>爱心降临</pink>"
+      price: 75
+      particle: HEART
+      count: 35
+      sound: BLOCK_NOTE_BLOCK_BELL
+    spawn_enchant:
+      type: SPAWN_EFFECT
+      name: "<light_purple>附魔降临</light_purple>"
+      price: 95
+      particle: ENCHANT
+      count: 80
+      sound: BLOCK_ENCHANTMENT_TABLE_USE
+    spawn_nautilus:
+      type: SPAWN_EFFECT
+      name: "<blue>海潮回响</blue>"
+      price: 95
+      particle: NAUTILUS
+      count: 45
+      sound: BLOCK_CONDUIT_ACTIVATE
+    spawn_firework:
+      type: SPAWN_EFFECT
+      name: "<gold>烟火登场</gold>"
+      price: 100
+      particle: FIREWORK
+      count: 65
+      sound: ENTITY_FIREWORK_ROCKET_LAUNCH
+    trail_crit:
+      type: PROJECTILE_TRAIL
+      name: "<yellow>暴击星火</yellow>"
+      price: 65
+      particle: CRIT
+      count: 1
+    trail_soul:
+      type: PROJECTILE_TRAIL
+      name: "<blue>灵魂之光</blue>"
+      price: 75
+      particle: SOUL
+      count: 1
+    trail_dragon:
+      type: PROJECTILE_TRAIL
+      name: "<dark_purple>龙息</dark_purple>"
+      price: 95
+      particle: DRAGON_BREATH
+      count: 1
+    trail_enchant:
+      type: PROJECTILE_TRAIL
+      name: "<light_purple>附魔符文</light_purple>"
+      price: 85
+      particle: ENCHANT
+      count: 2
+    trail_cloud:
+      type: PROJECTILE_TRAIL
+      name: "<white>云迹</white>"
+      price: 65
+      particle: CLOUD
+      count: 1
+    trail_cherry:
+      type: PROJECTILE_TRAIL
+      name: "<pink>樱花</pink>"
+      price: 80
+      particle: CHERRY_LEAVES
+      count: 2
+    trail_spark:
+      type: PROJECTILE_TRAIL
+      name: "<aqua>电流</aqua>"
+      price: 75
+      particle: ELECTRIC_SPARK
+      count: 1
+    trail_frost:
+      type: PROJECTILE_TRAIL
+      name: "<aqua>霜冻</aqua>"
+      price: 75
+      particle: SNOWFLAKE
+      count: 2
+    trail_nautilus:
+      type: PROJECTILE_TRAIL
+      name: "<blue>潮汐</blue>"
+      price: 90
+      particle: NAUTILUS
+      count: 1
+    trail_spore:
+      type: PROJECTILE_TRAIL
+      name: "<green>孢子微风</green>"
+      price: 80
+      particle: SPORE_BLOSSOM_AIR
+      count: 2
+    chat_gold:
+      type: CHAT_EFFECT
+      name: "<gold>金色聊天前缀</gold>"
+      price: 40
+      prefix: "<gold>✦ </gold>"
+    # ---- 名字样式：message 是 Tab/聊天的渲染（%name% 替换成玩家名），
+    #      color 是头顶铭牌的纯色（渐变色头顶做不到，客户端限制）
+    name_gold:
+      type: NAME_STYLE
+      name: "<gold>金色名字</gold>"
+      price: 50
+      message: "<gold>%name%</gold>"
+      color: GOLD
+    name_rainbow:
+      type: NAME_STYLE
+      name: "<rainbow>渐变名字</rainbow>"
+      price: 120
+      message: "<gradient:#ff7eb3:#7afcff>%name%</gradient>"
+      color: LIGHT_PURPLE
+    # ---- 称号：显示在名字后面的 [称号]
+    title_slayer:
+      type: TITLE
+      name: "<red>称号：杀戮之王</red>"
+      price: 80
+      message: "<red>杀戮之王</red>"
+    title_tycoon:
+      type: TITLE
+      name: "<gold>称号：富可敌国</gold>"
+      price: 60
+      message: "<gold>富可敌国</gold>"
+    title_void:
+      type: TITLE
+      name: "<dark_purple>称号：虚空行者</dark_purple>"
+      price: 95
+      message: "<dark_purple>虚空行者</dark_purple>"

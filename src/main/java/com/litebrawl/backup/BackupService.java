@@ -33,7 +33,8 @@ public final class BackupService {
 
     /** 会被打进备份的配置文件（不存在就跳过）。 */
     private static final List<String> CONFIG_FILES = List.of(
-            "config.yml", "features.yml", "messages.yml", "maps.yml",
+            "config.yml", "features.yml", "shop.yml", "cosmetics-shop.yml",
+            "cosmetics.yml", "messages.yml", "maps.yml",
             "boards.yml", "boost.yml", "npcs.yml");
 
     private static final DateTimeFormatter STAMP =

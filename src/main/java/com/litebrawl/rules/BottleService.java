@@ -61,6 +61,9 @@ public final class BottleService implements Listener {
     /** 清掉玩家背包里的空瓶子，返回清掉的数量。 */
     public int sweep(Player player) {
         PlayerInventory inventory = player.getInventory();
+        if (!inventory.contains(Material.GLASS_BOTTLE)) {
+            return 0;
+        }
         ItemStack[] contents = inventory.getStorageContents();
         int removed = 0;
         boolean changed = false;
@@ -74,6 +77,11 @@ public final class BottleService implements Listener {
         }
         if (changed) {
             inventory.setStorageContents(contents);
+        }
+        ItemStack offhand = inventory.getItemInOffHand();
+        if (offhand != null && offhand.getType() == Material.GLASS_BOTTLE) {
+            removed += offhand.getAmount();
+            inventory.setItemInOffHand(null);
         }
         return removed;
     }

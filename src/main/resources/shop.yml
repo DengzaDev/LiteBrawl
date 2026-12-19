@@ -1,0 +1,169 @@
+# 普通物品商店。修改后执行 /lb reload。
+# 特效/外观商品已分离到 cosmetics-shop.yml，外观定义在 cosmetics.yml。
+# ---------------- 商店 ----------------
+# 你给出最终道具清单后，照着这个结构继续加即可。
+shop:
+  title: "<dark_gray>杂货铺"
+  # GUI 排版版本：升级后自动修正旧版分散的槽位。
+  layout-version: 2
+  # 3 行：前两行按 7×2 居中摆放 14 件商品，最后一行放余额与翻页按钮。
+  rows: 3
+  # 商品区占前 rows-1 行，最后一行固定放余额与翻页按钮。
+  # page 从 0 开始；每页 slot 范围是 0 到 (rows-1)*9-1。
+  # 只有没进战场时才能打开商店
+  lobby-only: true
+  items:
+    golden_apple:
+      slot: 1
+      material: GOLDEN_APPLE
+      amount: 1
+      price: 5
+      name: "<gold>金苹果</gold>"
+      lore:
+        - "<gray>价格：<gold>%price%</gold> 硬币</gray>"
+    ender_pearl:
+      slot: 2
+      material: ENDER_PEARL
+      amount: 1
+      price: 15
+      name: "<light_purple>末影珍珠</light_purple>"
+      lore:
+        - "<gray>位移，用来追击或逃命</gray>"
+        - "<gray>价格：<gold>%price%</gold> 硬币</gray>"
+    swiftness:
+      slot: 3
+      material: POTION
+      amount: 1
+      price: 8
+      potion-effect: SPEED
+      duration: 2400
+      amplifier: 0
+      name: "<aqua>迅捷药水</aqua>"
+      lore:
+        - "<gray>速度 I · 2 分钟</gray>"
+        - "<gray>价格：<gold>%price%</gold> 硬币</gray>"
+    healing:
+      slot: 4
+      material: POTION
+      amount: 1
+      price: 10
+      potion-effect: HEAL
+      duration: 1
+      amplifier: 1
+      name: "<light_purple>治疗药水</light_purple>"
+      lore:
+        - "<gray>立即回复 4 颗心</gray>"
+        - "<gray>价格：<gold>%price%</gold> 硬币</gray>"
+    strength:
+      slot: 5
+      material: POTION
+      amount: 1
+      price: 18
+      potion-effect: STRENGTH
+      duration: 600
+      amplifier: 0
+      name: "<red>力量药水</red>"
+      lore:
+        - "<gray>力量 I · 30 秒</gray>"
+        - "<gray>价格：<gold>%price%</gold> 硬币</gray>"
+    quiver:
+      slot: 6
+      material: ARROW
+      amount: 1
+      price: 20
+      special: quiver
+      name: "<white>箭袋扩容</white>"
+      lore:
+        - "<gray>箭上限 +1，死亡后失效</gray>"
+        - "<gray>价格：<gold>%price%</gold> 硬币</gray>"
+    golden_apple_bundle:
+      slot: 7
+      material: GOLDEN_APPLE
+      amount: 3
+      price: 12
+      name: "<gold>金苹果 ×3</gold>"
+      lore:
+        - "<gray>一次购买三个，下一局发放</gray>"
+        - "<gray>价格：<gold>%price%</gold> 硬币</gray>"
+    ender_pearl_bundle:
+      slot: 10
+      material: ENDER_PEARL
+      amount: 3
+      price: 35
+      name: "<light_purple>末影珍珠 ×3</light_purple>"
+      lore:
+        - "<gray>更多追击和撤离机会</gray>"
+        - "<gray>价格：<gold>%price%</gold> 硬币</gray>"
+    regeneration:
+      slot: 11
+      material: POTION
+      amount: 1
+      price: 16
+      potion-effect: REGENERATION
+      duration: 200
+      amplifier: 1
+      name: "<light_purple>再生药水 II</light_purple>"
+      lore:
+        - "<gray>再生 II · 10 秒</gray>"
+        - "<gray>价格：<gold>%price%</gold> 硬币</gray>"
+    fire_resistance:
+      slot: 12
+      material: POTION
+      amount: 1
+      price: 12
+      potion-effect: FIRE_RESISTANCE
+      duration: 600
+      amplifier: 0
+      name: "<gold>抗火药水</gold>"
+      lore:
+        - "<gray>抗火 · 30 秒</gray>"
+        - "<gray>价格：<gold>%price%</gold> 硬币</gray>"
+    jump_boost:
+      slot: 13
+      material: POTION
+      amount: 1
+      price: 10
+      potion-effect: JUMP_BOOST
+      duration: 600
+      amplifier: 1
+      name: "<green>跳跃药水 II</green>"
+      lore:
+        - "<gray>跳跃提升 II · 30 秒</gray>"
+        - "<gray>价格：<gold>%price%</gold> 硬币</gray>"
+    invisibility:
+      slot: 14
+      material: POTION
+      amount: 1
+      price: 18
+      potion-effect: INVISIBILITY
+      duration: 300
+      amplifier: 0
+      name: "<gray>隐身药水</gray>"
+      lore:
+        - "<gray>隐身 · 15 秒</gray>"
+        - "<gray>价格：<gold>%price%</gold> 硬币</gray>"
+    absorption:
+      slot: 15
+      material: POTION
+      amount: 1
+      price: 14
+      potion-effect: ABSORPTION
+      duration: 600
+      amplifier: 1
+      name: "<yellow>伤害吸收药水</yellow>"
+      lore:
+        - "<gray>额外吸收伤害 · 30 秒</gray>"
+        - "<gray>价格：<gold>%price%</gold> 硬币</gray>"
+    # ---- 武器改名 ----
+    weapon_rename:
+      slot: 16
+      material: NAME_TAG
+      amount: 1
+      price: 499
+      special: weapon_rename
+      name: "<gold>自定义武器名称</gold>"
+      lore:
+        - "<gray>首次改名 <gold>499</gold> 硬币</gray>"
+        - "<gray>之后每次 <gold>99</gold> 硬币</gray>"
+        - "<gray>支持 &a &b &c &l 颜色格式</gray>"
+        - "<yellow>点击查看命令</yellow>"

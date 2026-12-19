@@ -49,6 +49,9 @@ public final class Msg {
         if (text == null) {
             return "";
         }
+        if (text.indexOf('%') < 0 || placeholders == null || placeholders.length < 2) {
+            return text;
+        }
         String out = text;
         for (int i = 0; i + 1 < placeholders.length; i += 2) {
             String value = placeholders[i + 1];

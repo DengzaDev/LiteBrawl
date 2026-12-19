@@ -1,6 +1,7 @@
 package com.litebrawl.listener;
 
 import com.litebrawl.LiteBrawlPlugin;
+import com.litebrawl.combat.LegacyAttackSoundService;
 import org.bukkit.Material;
 import org.bukkit.entity.Arrow;
 import org.bukkit.entity.Entity;
@@ -62,6 +63,9 @@ public final class CombatListener implements Listener {
         if (plugin.protection().isProtected(victim) || plugin.protection().isProtected(attacker)) {
             event.setCancelled(true);
             return;
+        }
+        if (event.getDamager() instanceof Player) {
+            LegacyAttackSoundService.play(plugin, victim.getLocation());
         }
         plugin.combat().recordDamage(victim, attacker, event.getFinalDamage());
         plugin.combatTag().tag(victim);

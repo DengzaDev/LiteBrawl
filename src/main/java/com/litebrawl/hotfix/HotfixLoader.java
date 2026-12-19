@@ -705,13 +705,13 @@ public final class HotfixLoader {
         }
         if (trimmed.startsWith("sound:")) {
             String raw = trimmed.substring("sound:".length()).trim();
-            try {
-                org.bukkit.Sound sound = org.bukkit.Sound.valueOf(raw.toUpperCase(java.util.Locale.ROOT));
+            org.bukkit.Sound sound = com.litebrawl.util.SoundResolver.resolve(raw);
+            if (sound == null) {
+                plugin.getLogger().warning("无效的音效名: " + raw);
+            } else {
                 for (var player : Bukkit.getOnlinePlayers()) {
                     player.playSound(player.getLocation(), sound, 1.0F, 1.0F);
                 }
-            } catch (IllegalArgumentException ex) {
-                plugin.getLogger().warning("无效的音效名: " + raw);
             }
             return;
         }

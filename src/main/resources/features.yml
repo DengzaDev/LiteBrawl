@@ -6,3 +6,7 @@ features:
   weapon-rename: true
   # 允许箭矢轨迹外观生效。
   projectile-trails: true
+  # 启用本地扩展 JAR 加载（extensions 目录）。扩展代码等同 Bukkit 插件，只装可信文件。
+  extensions-enabled: true
+  # 启动服务器时自动加载 extensions/*.jar。
+  extensions-load-on-start: true

@@ -72,6 +72,7 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
             case "coins" -> economy(sender, args, true);
             case "exp" -> economy(sender, args, false);
             case "hotfix" -> hotfix(sender, args);
+            case "extension" -> extension(sender, args);
             case "npc" -> npc(sender, args);
             case "boost" -> boost(sender, args);
             case "status" -> status(sender);
@@ -99,6 +100,7 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
                 + "<newline><white>/litebrawl backup <now|list></white> <dark_gray>完整备份（配置 + 数据库）</dark_gray>"
                 + "<newline><white>/litebrawl kit save|list|remove</white> <dark_gray>保存服务器装备预设</dark_gray>"
                 + "<newline><white>/litebrawl build</white> <dark_gray>开关建造模式（默认关闭，重启重置）</dark_gray>"
+                + "<newline><white>/litebrawl extension list|load|unload|reload</white> <dark_gray>管理本地扩展 JAR</dark_gray>"
                 + "<newline><white>/shop</white> <white>/stats</white> <white>/top</white> <white>/sb</white>");
     }
 
@@ -664,6 +666,7 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
         var active = maps.active().orElse(null);
         long playing = Bukkit.getOnlinePlayers().stream().filter(plugin.game()::isPlaying).count();
         int hotfixes = plugin.hotfixes().loadedIds().size();
+        int extensions = plugin.extensions().count();
         int boosts = plugin.boost().activeBoosts().size();
 
         msg(sender, "<gray>—— <white>LiteBrawl</white> 状态 ——</gray>"
@@ -680,7 +683,7 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
                         + (active != null && active.world() != null
                         ? active.world().getDifficulty().name() : "-") + "</white></gray>"
                         + "<newline><gray>热更新：<white>" + hotfixes + "</white> 个，加成：<white>"
-                        + boosts + "</white> 项</gray>"
+                        + boosts + "</white> 项，扩展：<white>" + extensions + "</white> 个</gray>"
                         + "<newline><gray>周期数据保留：<white>"
                         + (plugin.settings().periodRetentionDays() <= 0
                         ? "不清理"
@@ -888,6 +891,85 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
                                 : "<red>热更新失败：%error%</red>",
                         "id", args[1], "error", error == null ? "" : error);
             }
+        }
+    }
+
+    private void extension(CommandSender sender, String[] args) {
+        if (!sender.hasPermission("litebrawl.extension")) {
+            msg(sender, "<red>你没有管理 LiteBrawl 扩展的权限。</red>");
+            return;
+        }
+        if (!plugin.features().extensionsEnabled()) {
+            msg(sender, "<red>扩展系统已关闭（features.yml 的 extensions-enabled）。</red>");
+            return;
+        }
+        if (args.length < 2) {
+            msg(sender, "<gray>/lb extension list <dark_gray>|</dark_gray> load <文件名> "
+                    + "<dark_gray>|</dark_gray> unload <id> <dark_gray>|</dark_gray> "
+                    + "reload <id> <dark_gray>|</dark_gray> info <id></gray>"
+                    + "<newline><dark_gray>JAR 放在 " + plugin.extensions().folder().getAbsolutePath() + "</dark_gray>");
+            return;
+        }
+        switch (args[1].toLowerCase(Locale.ROOT)) {
+            case "list" -> {
+                var lines = plugin.extensions().describe();
+                if (lines.isEmpty()) {
+                    msg(sender, "<gray>当前没有已加载扩展。目录：<white>%dir%</white></gray>",
+                            "dir", plugin.extensions().folder().getAbsolutePath());
+                    return;
+                }
+                StringBuilder builder = new StringBuilder("<gray>—— 已加载扩展 ——</gray>");
+                for (String line : lines) {
+                    builder.append("<newline><white>").append(line).append("</white>");
+                }
+                msg(sender, builder.toString());
+            }
+            case "load" -> {
+                if (args.length < 3) {
+                    msg(sender, "<red>用法: /lb extension load <文件名.jar></red>");
+                    return;
+                }
+                String error = plugin.extensions().load(args[2]);
+                msg(sender, error == null
+                                ? "<green>扩展已加载：<white>%file%</white></green>"
+                                : "<red>扩展加载失败：%error%</red>",
+                        "file", args[2], "error", error == null ? "" : error);
+            }
+            case "unload" -> {
+                if (args.length < 3) {
+                    msg(sender, "<red>用法: /lb extension unload <id></red>");
+                    return;
+                }
+                String error = plugin.extensions().unload(args[2]);
+                msg(sender, error == null ? "<green>已卸载扩展 %id%</green>" : "<red>%error%</red>",
+                        "id", args[2], "error", error == null ? "" : error);
+            }
+            case "reload" -> {
+                if (args.length < 3) {
+                    msg(sender, "<red>用法: /lb extension reload <id></red>");
+                    return;
+                }
+                String error = plugin.extensions().reload(args[2]);
+                msg(sender, error == null ? "<green>已重新加载扩展 %id%</green>" : "<red>%error%</red>",
+                        "id", args[2], "error", error == null ? "" : error);
+            }
+            case "info" -> {
+                if (args.length < 3) {
+                    msg(sender, "<red>用法: /lb extension info <id></red>");
+                    return;
+                }
+                var lines = plugin.extensions().info(args[2]);
+                if (lines.isEmpty()) {
+                    msg(sender, "<red>找不到已加载扩展: %id%</red>", "id", args[2]);
+                    return;
+                }
+                StringBuilder builder = new StringBuilder("<gray>—— 扩展详情 ——</gray>");
+                for (String line : lines) {
+                    builder.append("<newline>").append(line);
+                }
+                msg(sender, builder.toString());
+            }
+            default -> msg(sender, "<gray>/lb extension list|load|unload|reload|info</gray>");
         }
     }
 
@@ -1316,7 +1398,20 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
         }
         if (name.equals("litebrawl")) {
             if (args.length == 1) {
-                return filter(List.of("reload", "coins", "exp", "kit", "bot", "help"), args[0]);
+                return filter(List.of("reload", "coins", "exp", "kit", "bot", "extension", "help"), args[0]);
+            }
+            if (args.length == 2 && args[0].equalsIgnoreCase("extension")) {
+                return filter(List.of("list", "load", "unload", "reload", "info"), args[1]);
+            }
+            if (args.length == 3 && args[0].equalsIgnoreCase("extension")
+                    && args[1].equalsIgnoreCase("load")) {
+                return filter(plugin.extensions().jarNames(), args[2]);
+            }
+            if (args.length == 3 && args[0].equalsIgnoreCase("extension")
+                    && (args[1].equalsIgnoreCase("unload")
+                    || args[1].equalsIgnoreCase("reload")
+                    || args[1].equalsIgnoreCase("info"))) {
+                return filter(plugin.extensions().ids(), args[2]);
             }
             if (args.length == 2 && (args[0].equalsIgnoreCase("coins") || args[0].equalsIgnoreCase("exp"))) {
                 return filter(List.of("give", "take", "set"), args[1]);

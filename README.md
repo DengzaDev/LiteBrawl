@@ -68,6 +68,8 @@
 - 功能 NPC：商店 / 外观 / 排行榜，右键打开对应界面，重启自动重生
 - 双倍加成：手动开、每天定时开、或由连杀/在线人数触发
 - 热更新：不重启就能改配置、执行动作、加载新类名的模块
+- 扩展系统：把带清单的 JAR 放进 `extensions/`，即可注册监听器、命令、配置与任务
+- 每次 GitHub Release 自动附带一个可直接编辑的 `.hotfix` 热更新模板包
 
 **网页控制台**
 
@@ -101,7 +103,7 @@ cd LiteBrawl
 mvn -B package
 ```
 
-产物：`target/LiteBrawl-1.1.4-Release.jar`。
+产物：`target/LiteBrawl-1.1.5-Release.jar`。
 SQLite 与 MySQL 驱动已经 shade 进包里，服务器上不需要额外装依赖。
 
 ### 部署
@@ -345,13 +347,17 @@ display:
 
 `features.yml` 中 `features.permanent-quiver: true` 可让箭袋扩容不再因死亡清零。
 
-加新道具不用改代码，往 `shop.items` 里加一段即可：
+`combat.legacy-attack-sound` 会额外播放与 1.8 `random.successful_hit` 同素材的经典命中声。
+音量、音调由 `legacy-attack-sound-volume` 与 `legacy-attack-sound-pitch` 调整；
+原版 1.9+ 客户端预测攻击音无法通过 Bukkit 静默，因此这是听感补偿层。
+
+普通商品配置在独立文件 `shop.yml`，加新道具不用改代码，往 `shop.items` 里加一段即可：
 
 ```yaml
 shop:
   items:
     my_item:
-      page: 1        # 0 = 第一页；每页可用 slot 0–44
+      page: 0        # 0 = 第一页；每页可用 slot 0–44
       slot: 17
       material: GOLDEN_APPLE
       amount: 1
@@ -366,7 +372,9 @@ shop:
 
 ### 外观 `cosmetics`
 
-10 类外观，定义在 `cosmetics.items`，用 `special: cosmetic` 在商店出售：
+10 类外观，效果定义在独立文件 `cosmetics.yml`；出售商品与分页在
+`cosmetics-shop.yml`，用 `special: cosmetic` 关联效果 id。普通物品与特效商品已经拆成
+两个 GUI：`/shop` 打开物品商店，大厅绿宝石或“我的外观”入口打开特效商店。
 
 | 类型 | 作用 | 默认 id |
 |---|---|---|
@@ -497,6 +505,10 @@ http://127.0.0.1:8787/?token=<web.token>
 
 ## 热更新
 
+每次 GitHub Release 都会附带 `LiteBrawl-vX.Y.Z.hotfix`：默认不修改游戏数值，只发送
+加载提示；服主可解压修改 `hotfix.yml` 后重新打包。Custom 版发布流程通过
+`HOTFIX_PRIVATE_KEY`（Base64 PEM 私钥）签名后上传。
+
 `plugins/LiteBrawl/HotFix/*.hotfix`（其实是 zip）可以在不重启的情况下改变行为。v2 格式：
 
 > 出于安全考虑，`hotfix.auto-load` 默认关闭。热更新可以执行控制台命令和加载新类，
@@ -603,13 +615,14 @@ kills       INT,
 deaths      INT,
 assists     INT,
 updated_at  BIGINT,
-cosmetics   VARCHAR(512) NOT NULL DEFAULT '',   -- 已拥有 + 已装备
+cosmetics   TEXT NOT NULL,                      -- 已拥有 + 已装备
 settings    VARCHAR(512) NOT NULL DEFAULT '',   -- 个人开关
 quiver_bonus INT NOT NULL DEFAULT 0,            -- 当前生命周期的箭袋扩容
 pending_items TEXT                              -- 已购买、待下局发放的物品
 ```
 
-旧库启动时会自动补上 `quiver_bonus` 和 `pending_items` 两列，不需要手工迁移。
+旧库启动时会自动补齐新列，并将 MySQL 旧表的 `cosmetics` 从 `VARCHAR(512)` 升级为
+`TEXT`，不需要手工迁移。
 
 周期榜（日 / 周 / 月 / 年）单独一张 `litebrawl_profiles_period` 表，按 `period_key` 分区，
 不会污染总榜数据。
@@ -650,6 +663,33 @@ Velocity 需要在 `velocity.toml` 里开启 `bungee-plugin-message-channel = tr
 
 ## 插件接口
 
+### 本地扩展 JAR
+
+扩展目录固定为 `plugins/LiteBrawl/extensions/`（Custom 版对应
+`plugins/LiteBrawl-Custom/extensions/`），不会联网下载或从网页上传。
+
+扩展 JAR 根目录需要 `litebrawl-extension.yml`：
+
+```yaml
+id: example-tools
+name: Example Tools
+version: 1.0.0
+api: 1
+main: com.example.litebrawl.ExampleExtension
+```
+
+主类实现 `com.litebrawl.extension.LiteBrawlExtension`。`ExtensionContext` 提供：
+
+- 扩展独立数据目录与 `config.yml`
+- 自动随卸载解除的 Bukkit 事件监听器
+- Paper 顶层命令、补全和控制台/玩家发送者
+- 同步、延迟与异步调度器
+
+管理命令：`/lb extension list|load <jar>|unload <id>|reload <id>|info <id>`。
+权限节点为 `litebrawl.extension`。完整示例见 `tools/extension-example/`。
+扩展 JAR 上限为 64 MB / 解压 256 MB / 4000 个 class；加载前会记录 SHA-256。
+扩展代码权限等同普通 Bukkit 插件，只安装可信来源的 JAR。
+
 ### PlaceholderAPI
 
 安装 PlaceholderAPI 后会自动注册 `litebrawl` expansion，不需要额外下载。
@@ -659,6 +699,7 @@ Velocity 需要在 `velocity.toml` 里开启 `bungee-plugin-message-channel = tr
 |---|---|
 | `%litebrawl_coins%` | 硬币 |
 | `%litebrawl_level%` / `%litebrawl_exp%` | 等级 / 累计经验 |
+| `%litebrawl_exp_left%` / `%litebrawl_exp_required%` / `%litebrawl_exp_percent%` | 距下一级经验 / 本级需求 / 本级进度 |
 | `%litebrawl_kills%` / `%litebrawl_deaths%` / `%litebrawl_assists%` | 战绩 |
 | `%litebrawl_kd%` / `%litebrawl_streak%` / `%litebrawl_bounty%` | K/D / 连杀 / 悬赏 |
 | `%litebrawl_playing%` / `%litebrawl_alive%` / `%litebrawl_team%` | 战场状态 / 在场人数 / 队伍 |

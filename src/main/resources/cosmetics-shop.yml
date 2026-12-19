@@ -1,0 +1,494 @@
+# 特效商店。外观定义在 cosmetics.yml，普通物品在 shop.yml。
+# 修改后执行 /lb reload。
+cosmetics-shop:
+  title: "<dark_gray>特效商店"
+  # GUI 排版版本：升级后自动修正旧版分散的槽位。
+  layout-version: 2
+  # 4 行：前 3 行每页完整摆放 27 件商品，最后一行放余额、翻页和“我的外观”。
+  rows: 4
+  lobby-only: true
+  items:
+    cosmetic_kill_blood:
+      page: 1
+      slot: 25
+      material: PAPER
+      amount: 1
+      price: 60
+      special: cosmetic
+      cosmetic: kill_blood
+      name: "<red>外观：撕裂播报</red>"
+      lore:
+        - "<gray>击杀时换一种播报文案</gray>"
+        - "<gray>价格：<gold>%price%</gold> 硬币</gray>"
+    cosmetic_effect_totem:
+      slot: 0
+      material: PAPER
+      amount: 1
+      price: 80
+      special: cosmetic
+      cosmetic: effect_totem
+      name: "<gold>外观：不死图腾特效</gold>"
+      lore:
+        - "<gray>击杀时绽放图腾粒子</gray>"
+        - "<gray>价格：<gold>%price%</gold> 硬币</gray>"
+    cosmetic_chat_gold:
+      slot: 24
+      material: PAPER
+      amount: 1
+      price: 40
+      special: cosmetic
+      cosmetic: chat_gold
+      name: "<gold>外观：金色聊天前缀</gold>"
+      lore:
+        - "<gray>聊天名字前多一个金色标记</gray>"
+        - "<gray>价格：<gold>%price%</gold> 硬币</gray>"
+    cosmetic_death_soul:
+      page: 1
+      slot: 26
+      material: PAPER
+      amount: 1
+      price: 40
+      special: cosmetic
+      cosmetic: death_soul
+      name: "<gray>外观：灵魂播报</gray>"
+      lore:
+        - "<gray>阵亡时的文案</gray>"
+        - "<gray>价格：<gold>%price%</gold> 硬币</gray>"
+    cosmetic_name_gold:
+      slot: 25
+      material: NAME_TAG
+      amount: 1
+      price: 50
+      special: cosmetic
+      cosmetic: name_gold
+      name: "<gold>名字：金色</gold>"
+      lore:
+        - "<gray>Tab 与聊天里名字变金色</gray>"
+        - "<gray>价格：<gold>%price%</gold> 硬币</gray>"
+    cosmetic_name_rainbow:
+      slot: 26
+      material: NAME_TAG
+      amount: 1
+      price: 120
+      special: cosmetic
+      cosmetic: name_rainbow
+      name: "<rainbow>名字：渐变</rainbow>"
+      lore:
+        - "<gray>Tab 与聊天的渐变名字</gray>"
+        - "<gray>价格：<gold>%price%</gold> 硬币</gray>"
+    cosmetic_title_slayer:
+      page: 1
+      slot: 22
+      material: NAME_TAG
+      amount: 1
+      price: 80
+      special: cosmetic
+      cosmetic: title_slayer
+      name: "<red>称号：杀戮之王</red>"
+      lore:
+        - "<gray>名字后显示 [杀戮之王]</gray>"
+        - "<gray>价格：<gold>%price%</gold> 硬币</gray>"
+    cosmetic_title_tycoon:
+      page: 1
+      slot: 23
+      material: NAME_TAG
+      amount: 1
+      price: 60
+      special: cosmetic
+      cosmetic: title_tycoon
+      name: "<gold>称号：富可敌国</gold>"
+      lore:
+        - "<gray>名字后显示 [富可敌国]</gray>"
+        - "<gray>价格：<gold>%price%</gold> 硬币</gray>"
+    cosmetic_effect_lightning:
+      slot: 1
+      material: PAPER
+      amount: 1
+      price: 90
+      special: cosmetic
+      cosmetic: effect_lightning
+      name: "<aqua>特效：雷霆击杀</aqua>"
+    cosmetic_effect_flame:
+      slot: 2
+      material: PAPER
+      amount: 1
+      price: 75
+      special: cosmetic
+      cosmetic: effect_flame
+      name: "<red>特效：烈焰击杀</red>"
+    cosmetic_effect_heart:
+      slot: 3
+      material: PAPER
+      amount: 1
+      price: 65
+      special: cosmetic
+      cosmetic: effect_heart
+      name: "<pink>特效：爱心击杀</pink>"
+    cosmetic_effect_soul:
+      slot: 4
+      material: PAPER
+      amount: 1
+      price: 75
+      special: cosmetic
+      cosmetic: effect_soul
+      name: "<blue>特效：灵魂击杀</blue>"
+    cosmetic_effect_portal:
+      slot: 5
+      material: PAPER
+      amount: 1
+      price: 100
+      special: cosmetic
+      cosmetic: effect_portal
+      name: "<dark_purple>特效：末地传送</dark_purple>"
+    cosmetic_effect_explosion:
+      slot: 6
+      material: PAPER
+      amount: 1
+      price: 110
+      special: cosmetic
+      cosmetic: effect_explosion
+      name: "<gold>特效：爆炸击杀</gold>"
+    cosmetic_hit_crit:
+      slot: 12
+      material: PAPER
+      amount: 1
+      price: 70
+      special: cosmetic
+      cosmetic: hit_crit
+      name: "<yellow>命中：暴击星火</yellow>"
+    cosmetic_hit_sweep:
+      slot: 13
+      material: PAPER
+      amount: 1
+      price: 70
+      special: cosmetic
+      cosmetic: hit_sweep
+      name: "<white>命中：横扫冲击</white>"
+    cosmetic_death_explosion:
+      slot: 16
+      material: PAPER
+      amount: 1
+      price: 80
+      special: cosmetic
+      cosmetic: death_explosion
+      name: "<dark_red>阵亡：爆裂退场</dark_red>"
+    cosmetic_spawn_teleport:
+      page: 1
+      slot: 0
+      material: PAPER
+      amount: 1
+      price: 85
+      special: cosmetic
+      cosmetic: spawn_teleport
+      name: "<dark_aqua>进场：传送门</dark_aqua>"
+    cosmetic_trail_flame:
+      page: 1
+      slot: 8
+      material: PAPER
+      amount: 1
+      price: 60
+      special: cosmetic
+      cosmetic: trail_flame
+      name: "<red>箭矢轨迹：烈焰</red>"
+    cosmetic_trail_end_rod:
+      page: 1
+      slot: 9
+      material: PAPER
+      amount: 1
+      price: 80
+      special: cosmetic
+      cosmetic: trail_end_rod
+      name: "<white>箭矢轨迹：末地烛光</white>"
+    cosmetic_trail_heart:
+      page: 1
+      slot: 10
+      material: PAPER
+      amount: 1
+      price: 70
+      special: cosmetic
+      cosmetic: trail_heart
+      name: "<pink>箭矢轨迹：爱心</pink>"
+    cosmetic_trail_witch:
+      page: 1
+      slot: 11
+      material: PAPER
+      amount: 1
+      price: 75
+      special: cosmetic
+      cosmetic: trail_witch
+      name: "<light_purple>箭矢轨迹：女巫魔法</light_purple>"
+    cosmetic_title_void:
+      page: 1
+      slot: 24
+      material: NAME_TAG
+      amount: 1
+      price: 95
+      special: cosmetic
+      cosmetic: title_void
+      name: "<dark_purple>称号：虚空行者</dark_purple>"
+    cosmetic_death_lava:
+      slot: 17
+      material: MAGMA_CREAM
+      amount: 1
+      price: 80
+      special: cosmetic
+      cosmetic: death_lava
+      name: "<gold>阵亡：岩浆爆发</gold>"
+    cosmetic_death_soul_fire:
+      slot: 18
+      material: SOUL_TORCH
+      amount: 1
+      price: 85
+      special: cosmetic
+      cosmetic: death_soul_fire
+      name: "<aqua>阵亡：灵魂火</aqua>"
+    cosmetic_death_void:
+      slot: 19
+      material: ENDER_EYE
+      amount: 1
+      price: 95
+      special: cosmetic
+      cosmetic: death_void
+      name: "<dark_purple>阵亡：虚空裂隙</dark_purple>"
+    cosmetic_death_wither:
+      slot: 20
+      material: WITHER_SKELETON_SKULL
+      amount: 1
+      price: 110
+      special: cosmetic
+      cosmetic: death_wither
+      name: "<dark_gray>阵亡：凋灵哀嚎</dark_gray>"
+    cosmetic_death_phantom:
+      slot: 21
+      material: PHANTOM_MEMBRANE
+      amount: 1
+      price: 90
+      special: cosmetic
+      cosmetic: death_phantom
+      name: "<blue>阵亡：幻影消散</blue>"
+    cosmetic_spawn_lightning:
+      page: 1
+      slot: 1
+      material: LIGHTNING_ROD
+      amount: 1
+      price: 90
+      special: cosmetic
+      cosmetic: spawn_lightning
+      name: "<aqua>进场：闪电降临</aqua>"
+    cosmetic_effect_dragon:
+      slot: 7
+      material: DRAGON_BREATH
+      amount: 1
+      price: 115
+      special: cosmetic
+      cosmetic: effect_dragon
+      name: "<dark_purple>特效：龙息击杀</dark_purple>"
+    cosmetic_spawn_flame:
+      page: 1
+      slot: 2
+      material: FIRE_CHARGE
+      amount: 1
+      price: 80
+      special: cosmetic
+      cosmetic: spawn_flame
+      name: "<red>进场：烈焰降临</red>"
+    cosmetic_spawn_cloud:
+      page: 1
+      slot: 3
+      material: WHITE_WOOL
+      amount: 1
+      price: 70
+      special: cosmetic
+      cosmetic: spawn_cloud
+      name: "<white>进场：云朵降临</white>"
+    cosmetic_spawn_heart:
+      page: 1
+      slot: 4
+      material: POPPY
+      amount: 1
+      price: 75
+      special: cosmetic
+      cosmetic: spawn_heart
+      name: "<pink>进场：爱心降临</pink>"
+    cosmetic_spawn_enchant:
+      page: 1
+      slot: 5
+      material: ENCHANTED_BOOK
+      amount: 1
+      price: 95
+      special: cosmetic
+      cosmetic: spawn_enchant
+      name: "<light_purple>进场：附魔降临</light_purple>"
+    cosmetic_trail_crit:
+      page: 1
+      slot: 12
+      material: ARROW
+      amount: 1
+      price: 65
+      special: cosmetic
+      cosmetic: trail_crit
+      name: "<yellow>轨迹：暴击星火</yellow>"
+    cosmetic_trail_soul:
+      page: 1
+      slot: 13
+      material: SOUL_TORCH
+      amount: 1
+      price: 75
+      special: cosmetic
+      cosmetic: trail_soul
+      name: "<blue>轨迹：灵魂之光</blue>"
+    cosmetic_trail_dragon:
+      page: 1
+      slot: 14
+      material: DRAGON_BREATH
+      amount: 1
+      price: 95
+      special: cosmetic
+      cosmetic: trail_dragon
+      name: "<dark_purple>轨迹：龙息</dark_purple>"
+    cosmetic_trail_enchant:
+      page: 1
+      slot: 15
+      material: EXPERIENCE_BOTTLE
+      amount: 1
+      price: 85
+      special: cosmetic
+      cosmetic: trail_enchant
+      name: "<light_purple>轨迹：附魔符文</light_purple>"
+    cosmetic_trail_cloud:
+      page: 1
+      slot: 16
+      material: FEATHER
+      amount: 1
+      price: 65
+      special: cosmetic
+      cosmetic: trail_cloud
+      name: "<white>轨迹：云迹</white>"
+    cosmetic_trail_cherry:
+      page: 1
+      slot: 17
+      material: CHERRY_SAPLING
+      amount: 1
+      price: 80
+      special: cosmetic
+      cosmetic: trail_cherry
+      name: "<pink>轨迹：樱花</pink>"
+    # ---- 第二页：新增击杀、命中、阵亡、进场与箭矢轨迹 ----
+    cosmetic_effect_sonic:
+      slot: 8
+      material: SCULK_SHRIEKER
+      amount: 1
+      price: 125
+      special: cosmetic
+      cosmetic: effect_sonic
+      name: "<dark_aqua>特效：幽匿音爆</dark_aqua>"
+    cosmetic_effect_bloom:
+      slot: 9
+      material: CHERRY_LEAVES
+      amount: 1
+      price: 85
+      special: cosmetic
+      cosmetic: effect_bloom
+      name: "<pink>特效：樱花绽放</pink>"
+    cosmetic_effect_frost:
+      slot: 10
+      material: SNOWBALL
+      amount: 1
+      price: 90
+      special: cosmetic
+      cosmetic: effect_frost
+      name: "<aqua>特效：冰晶碎裂</aqua>"
+    cosmetic_effect_nautilus:
+      slot: 11
+      material: NAUTILUS_SHELL
+      amount: 1
+      price: 105
+      special: cosmetic
+      cosmetic: effect_nautilus
+      name: "<blue>特效：潮汐回响</blue>"
+    cosmetic_hit_spark:
+      slot: 14
+      material: LIGHTNING_ROD
+      amount: 1
+      price: 75
+      special: cosmetic
+      cosmetic: hit_spark
+      name: "<aqua>命中：电流火花</aqua>"
+    cosmetic_hit_frost:
+      slot: 15
+      material: ICE
+      amount: 1
+      price: 75
+      special: cosmetic
+      cosmetic: hit_frost
+      name: "<aqua>命中：霜冻碎屑</aqua>"
+    cosmetic_death_bloom:
+      slot: 22
+      material: PINK_PETALS
+      amount: 1
+      price: 90
+      special: cosmetic
+      cosmetic: death_bloom
+      name: "<pink>阵亡：落樱</pink>"
+    cosmetic_death_firework:
+      slot: 23
+      material: FIREWORK_ROCKET
+      amount: 1
+      price: 105
+      special: cosmetic
+      cosmetic: death_firework
+      name: "<gold>阵亡：最后的烟火</gold>"
+    cosmetic_spawn_nautilus:
+      page: 1
+      slot: 6
+      material: HEART_OF_THE_SEA
+      amount: 1
+      price: 95
+      special: cosmetic
+      cosmetic: spawn_nautilus
+      name: "<blue>进场：海潮回响</blue>"
+    cosmetic_spawn_firework:
+      page: 1
+      slot: 7
+      material: FIREWORK_STAR
+      amount: 1
+      price: 100
+      special: cosmetic
+      cosmetic: spawn_firework
+      name: "<gold>进场：烟火登场</gold>"
+    cosmetic_trail_spark:
+      page: 1
+      slot: 18
+      material: ARROW
+      amount: 1
+      price: 75
+      special: cosmetic
+      cosmetic: trail_spark
+      name: "<aqua>轨迹：电流</aqua>"
+    cosmetic_trail_frost:
+      page: 1
+      slot: 19
+      material: ARROW
+      amount: 1
+      price: 75
+      special: cosmetic
+      cosmetic: trail_frost
+      name: "<aqua>轨迹：霜冻</aqua>"
+    cosmetic_trail_nautilus:
+      page: 1
+      slot: 20
+      material: ARROW
+      amount: 1
+      price: 90
+      special: cosmetic
+      cosmetic: trail_nautilus
+      name: "<blue>轨迹：潮汐</blue>"
+    cosmetic_trail_spore:
+      page: 1
+      slot: 21
+      material: ARROW
+      amount: 1
+      price: 80
+      special: cosmetic
+      cosmetic: trail_spore
+      name: "<green>轨迹：孢子微风</green>"

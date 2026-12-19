@@ -2,6 +2,7 @@ package com.litebrawl.shop;
 
 import com.litebrawl.LiteBrawlPlugin;
 import com.litebrawl.api.event.LiteBrawlPurchaseEvent;
+import com.litebrawl.config.ConfigMerger;
 import com.litebrawl.data.Profile;
 import com.litebrawl.util.Msg;
 import net.kyori.adventure.text.Component;
@@ -10,6 +11,7 @@ import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.Sound;
 import org.bukkit.configuration.ConfigurationSection;
+import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
@@ -22,6 +24,9 @@ import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
 import org.bukkit.potion.PotionType;
 
+import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -38,11 +43,14 @@ import java.util.Map;
 public final class ShopService {
 
     private final LiteBrawlPlugin plugin;
+    private final File file;
+    private YamlConfiguration config;
     private final NamespacedKey priceKey;
     private final NamespacedKey pageKey;
 
     private final Map<String, ShopItem> byKey = new LinkedHashMap<>();
     private final Map<Integer, Map<Integer, ShopItem>> byPage = new LinkedHashMap<>();
+    private final Map<String, ItemStack> templates = new LinkedHashMap<>();
     private int rows = 3;
     private int totalPages = 1;
 
@@ -51,6 +59,7 @@ public final class ShopService {
 
     public ShopService(LiteBrawlPlugin plugin) {
         this.plugin = plugin;
+        this.file = new File(plugin.getDataFolder(), "shop.yml");
         this.priceKey = new NamespacedKey(plugin, "shop_item");
         this.pageKey = new NamespacedKey(plugin, "shop_page");
     }
@@ -58,13 +67,15 @@ public final class ShopService {
     public void load() {
         byKey.clear();
         byPage.clear();
-        ConfigurationSection section = plugin.getConfig().getConfigurationSection("shop.items");
+        templates.clear();
+        ensureConfig();
+        ConfigurationSection section = config.getConfigurationSection("shop.items");
         if (section == null) {
-            rows = Math.max(2, Math.min(6, plugin.getConfig().getInt("shop.rows", 3)));
+            rows = Math.max(2, Math.min(6, config.getInt("shop.rows", 3)));
             totalPages = 1;
             return;
         }
-        int configuredRows = Math.max(2, Math.min(6, plugin.getConfig().getInt("shop.rows", 3)));
+        int configuredRows = Math.max(2, Math.min(6, config.getInt("shop.rows", 3)));
         int largestSlot = 0;
         for (String key : section.getKeys(false)) {
             ConfigurationSection entry = section.getConfigurationSection(key);
@@ -118,11 +129,8 @@ public final class ShopService {
             if (specialName != null && specialName.equalsIgnoreCase("quiver")) {
                 special = ShopItem.Special.QUIVER;
             } else if (specialName != null && specialName.equalsIgnoreCase("cosmetic")) {
-                if (plugin.cosmetics().get(cosmeticId) == null) {
-                    plugin.getLogger().warning("shop.items." + key + " 的 cosmetic 无效: " + cosmeticId);
-                    continue;
-                }
-                special = ShopItem.Special.COSMETIC;
+                // 特效商品已迁移至 cosmetics-shop.yml；旧配置里的条目不再重复加载。
+                continue;
             } else if (specialName != null && specialName.equalsIgnoreCase("weapon_rename")) {
                 special = ShopItem.Special.WEAPON_RENAME;
             }
@@ -148,18 +156,39 @@ public final class ShopService {
         return byKey;
     }
 
+    public YamlConfiguration config() {
+        if (config == null) {
+            ensureConfig();
+        }
+        return config;
+    }
+
+    public boolean lobbyOnly() {
+        return config().getBoolean("shop.lobby-only", true);
+    }
+
+    public boolean save() {
+        try {
+            config().save(file);
+            return true;
+        } catch (IOException ex) {
+            plugin.getLogger().warning("保存 shop.yml 失败: " + ex.getMessage());
+            return false;
+        }
+    }
+
     public void open(Player player) {
         open(player, 0);
     }
 
     public void open(Player player, int requestedPage) {
-        if (plugin.settings().shopLobbyOnly() && plugin.game().isPlaying(player)) {
+        if (lobbyOnly() && plugin.game().isPlaying(player)) {
             Msg.info(player, plugin.settings().prefix(),
                     "<red>战斗中不能打开商店，回大厅再买。</red>");
             return;
         }
         int page = Math.max(0, Math.min(totalPages - 1, requestedPage));
-        String title = plugin.getConfig().getString("shop.title", "<dark_gray>杂货铺");
+        String title = config().getString("shop.title", "<dark_gray>杂货铺");
         ShopHolder holder = new ShopHolder(page);
         Inventory inventory = Bukkit.createInventory(holder, rows * 9, Msg.mini(title));
         holder.inventory(inventory);
@@ -205,7 +234,11 @@ public final class ShopService {
         return stack;
     }
 
-    private ItemStack render(ShopItem item) {
+    ItemStack render(ShopItem item) {
+        ItemStack cached = templates.get(item.key());
+        if (cached != null) {
+            return cached.clone();
+        }
         ItemStack stack = new ItemStack(item.material(), item.amount());
         ItemMeta rawMeta = stack.getItemMeta();
         if (rawMeta == null) {
@@ -227,10 +260,11 @@ public final class ShopService {
         meta.getPersistentDataContainer().set(priceKey, PersistentDataType.STRING, item.key());
         meta.addItemFlags(ItemFlag.HIDE_ATTRIBUTES);
         stack.setItemMeta(meta);
+        templates.put(item.key(), stack.clone());
         return stack;
     }
 
-    private ItemStack balanceItem(Player player) {
+    ItemStack balanceItem(Player player) {
         Profile profile = plugin.profiles().get(player);
         ItemStack stack = new ItemStack(Material.GOLD_NUGGET);
         ItemMeta meta = stack.getItemMeta();
@@ -243,6 +277,71 @@ public final class ShopService {
             stack.setItemMeta(meta);
         }
         return stack;
+    }
+
+    private void ensureConfig() {
+        boolean first = !file.exists();
+        if (first) {
+            plugin.saveResource("shop.yml", false);
+        }
+        config = YamlConfiguration.loadConfiguration(file);
+        int layoutVersion = first
+                ? config.getInt("shop.layout-version", ShopLayoutMigrator.CURRENT_VERSION)
+                : config.getInt("shop.layout-version", 0);
+        boolean legacyMigrated = first && migrateLegacyShop();
+        try (InputStream defaults = plugin.getResource("shop.yml")) {
+            ConfigMerger.mergeMissing(file, defaults, config);
+        } catch (IOException ex) {
+            plugin.getLogger().warning("自动合并 shop.yml 失败: " + ex.getMessage());
+        }
+        if (layoutVersion < ShopLayoutMigrator.CURRENT_VERSION || legacyMigrated) {
+            migrateLayout();
+        }
+    }
+
+    private void migrateLayout() {
+        try (InputStream defaults = plugin.getResource("shop.yml")) {
+            if (ShopLayoutMigrator.migrate(
+                    config, defaults, "shop", ShopLayoutMigrator.CURRENT_VERSION)) {
+                save();
+            }
+        } catch (IOException ex) {
+            plugin.getLogger().warning("自动修正 shop.yml 排版失败: " + ex.getMessage());
+        }
+    }
+
+    /** 首次升级时保留旧 config.yml 中普通商店的定制值。 */
+    private boolean migrateLegacyShop() {
+        ConfigurationSection legacy = plugin.getConfig().getConfigurationSection("shop");
+        if (legacy == null) {
+            return false;
+        }
+        for (String key : legacy.getKeys(false)) {
+            if (!key.equals("items")) {
+                config.set("shop." + key, legacy.get(key));
+            }
+        }
+        ConfigurationSection oldItems = legacy.getConfigurationSection("items");
+        if (oldItems == null) {
+            return true;
+        }
+        for (String key : oldItems.getKeys(false)) {
+            ConfigurationSection entry = oldItems.getConfigurationSection(key);
+            if (entry == null || "cosmetic".equalsIgnoreCase(entry.getString("special", ""))) {
+                continue;
+            }
+            copySection(entry, "shop.items." + key);
+        }
+        save();
+        return true;
+    }
+
+    private void copySection(ConfigurationSection source, String target) {
+        for (String key : source.getKeys(true)) {
+            if (!source.isConfigurationSection(key)) {
+                config.set(target + "." + key, source.get(key));
+            }
+        }
     }
 
     /** 读取待发放物品，但不立刻删除；确认发放成功后再调用 {@link #clearPending}。 */

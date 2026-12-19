@@ -20,6 +20,7 @@ import com.litebrawl.config.FeatureService;
 import com.litebrawl.data.ProfileService;
 import com.litebrawl.data.SqlStorage;
 import com.litebrawl.data.Storage;
+import com.litebrawl.extension.ExtensionManager;
 import com.litebrawl.game.BountyService;
 import com.litebrawl.game.GameService;
 import com.litebrawl.game.KitService;
@@ -65,6 +66,7 @@ public final class LiteBrawlPlugin extends JavaPlugin {
 
     private Settings settings;
     private FeatureService features;
+    private ExtensionManager extensions;
     private Storage storage;
 
     private ProfileService profiles;
@@ -104,6 +106,7 @@ public final class LiteBrawlPlugin extends JavaPlugin {
     private SettingsGui settingsGui;
     private PersonalGui personalGui;
     private ShopService shop;
+    private com.litebrawl.shop.CosmeticShopService cosmeticShop;
     private BoardService boards;
     private BackupService backups;
     private BoardPanelGui boardPanel;
@@ -119,6 +122,7 @@ public final class LiteBrawlPlugin extends JavaPlugin {
         mergeDefaultConfig();
         this.settings = new Settings(this);
         this.features = new FeatureService(this);
+        this.extensions = new ExtensionManager(this);
 
         this.storage = new SqlStorage(this, settings);
         try {
@@ -166,6 +170,7 @@ public final class LiteBrawlPlugin extends JavaPlugin {
         this.settingsGui = new SettingsGui(this);
         this.personalGui = new PersonalGui(this);
         this.shop = new ShopService(this);
+        this.cosmeticShop = new com.litebrawl.shop.CosmeticShopService(this);
         this.boards = new BoardService(this);
         this.boardPanel = new BoardPanelGui(this);
         this.backups = new BackupService(this);
@@ -175,6 +180,7 @@ public final class LiteBrawlPlugin extends JavaPlugin {
         // 外观必须先于商店加载：商店里引用了 cosmetics.items 的 id
         cosmetics.load();
         shop.load();
+        cosmeticShop.load();
         boards.load();
         npcs.load();
         npcs.start();
@@ -182,6 +188,7 @@ public final class LiteBrawlPlugin extends JavaPlugin {
 
         registerListeners();
         registerCommands();
+        extensions.start();
 
         quivers.start();
         boards.start();
@@ -376,6 +383,9 @@ public final class LiteBrawlPlugin extends JavaPlugin {
     public void onDisable() {
         NoCheatPlusCompat.clearAll();
         stopPlaceholderApi();
+        if (extensions != null) {
+            extensions.stop();
+        }
         if (backups != null) {
             backups.stop();
         }
@@ -466,9 +476,13 @@ public final class LiteBrawlPlugin extends JavaPlugin {
     public void reloadRuntime() {
         settings.reload();
         features.load();
+        if (extensions != null && !features.extensionsEnabled()) {
+            extensions.stop();
+        }
         messages.load();
         cosmetics.load();
         shop.load();
+        cosmeticShop.load();
         boards.reload();
         sidebar.restart();
         rotation.restart();
@@ -502,10 +516,36 @@ public final class LiteBrawlPlugin extends JavaPlugin {
         applyWorldRules();
         // 目标图没有同类 NPC 时，把上一张图的布局按出生点相对位置带过去
         npcs.onMapSwitch(previousMapId, currentMapId);
-        for (org.bukkit.entity.Player player : getServer().getOnlinePlayers()) {
-            game.prepareLobby(player);
+        // 跨世界切图会同时发送出生点周围大量区块包。每 4 人一批、隔 2 tick 传送，
+        // 避免几十名玩家在同一 tick 触发网络突发，降低客户端 Connection reset。
+        java.util.List<org.bukkit.entity.Player> online =
+                new java.util.ArrayList<>(getServer().getOnlinePlayers());
+        long lastDelay = 0L;
+        for (int i = 0; i < online.size(); i++) {
+            org.bukkit.entity.Player player = online.get(i);
+            long delay = mapSwitchTeleportDelay(i);
+            lastDelay = Math.max(lastDelay, delay);
+            if (delay == 0L) {
+                game.prepareLobby(player);
+            } else {
+                getServer().getScheduler().runTaskLater(this, () -> {
+                    if (player.isOnline()) {
+                        game.prepareLobby(player);
+                    }
+                }, delay);
+            }
         }
-        game.startQueued();
+        if (online.isEmpty()) {
+            game.startQueued();
+        } else {
+            long queuedDelay = lastDelay + 2L;
+            getServer().getScheduler().runTaskLater(this, game::startQueued, queuedDelay);
+        }
+    }
+
+    /** 切图跨世界传送的分批延迟：每 4 人一批，批次间隔 2 tick。 */
+    static long mapSwitchTeleportDelay(int playerIndex) {
+        return (Math.max(0, playerIndex) / 4L) * 2L;
     }
 
     /**
@@ -556,6 +596,7 @@ public final class LiteBrawlPlugin extends JavaPlugin {
         manager.registerEvents(new CombatListener(this), this);
         manager.registerEvents(new ChatListener(this), this);
         manager.registerEvents(new ShopListener(this), this);
+        manager.registerEvents(cosmeticShop, this);
         manager.registerEvents(teams, this);
         manager.registerEvents(cosmeticGui, this);
         manager.registerEvents(npcs, this);
@@ -651,6 +692,10 @@ public final class LiteBrawlPlugin extends JavaPlugin {
         return features;
     }
 
+    public ExtensionManager extensions() {
+        return extensions;
+    }
+
     public Storage storage() {
         return storage;
     }
@@ -718,6 +763,10 @@ public final class LiteBrawlPlugin extends JavaPlugin {
 
     public ShopService shop() {
         return shop;
+    }
+
+    public com.litebrawl.shop.CosmeticShopService cosmeticShop() {
+        return cosmeticShop;
     }
 
     public BoardService boards() {

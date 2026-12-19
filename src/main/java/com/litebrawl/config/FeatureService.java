@@ -52,6 +52,14 @@ public final class FeatureService {
         return config.getBoolean("features.projectile-trails", true);
     }
 
+    public boolean extensionsEnabled() {
+        return config.getBoolean("features.extensions-enabled", true);
+    }
+
+    public boolean extensionsLoadOnStart() {
+        return config.getBoolean("features.extensions-load-on-start", true);
+    }
+
     public boolean save() {
         try {
             config.save(file);

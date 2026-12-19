@@ -1,11 +1,15 @@
-id: balance-tweak
+# 每次 GitHub Release 都会把这个文件打成 .hotfix 附件。
+# 默认只发送一条加载提示；服主可按注释加入临时平衡数值后再投放。
+id: example-balance
 api: 2
-description: 示例 v2 热更新：增量调赏金 + 加快补箭 + 执行动作
-requires: "1.0"
-rules:
-  bounty.base: "+15"
-  bounty.per-kill: "+5"
-  kit.arrow-regen-seconds: 3
+requires: "1.1"
+description: LiteBrawl 发布热更新模板
+enabled: true
+
+# 示例：不改原配置，只临时调整假人奖励
+# rules:
+#   bots.reward.master.coins: 3
+#   bots.reward.archer.exp: 3
+
 actions:
-  - "console:say HOTFIX_ACTION_OK"
-  - "broadcast:<gold>[热更新]</gold> <gray>平衡性调整已生效</gray>"
+  - "broadcast:<green>[LiteBrawl]</green> <gray>发布热更新包已加载</gray>"

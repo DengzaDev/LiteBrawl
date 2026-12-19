@@ -1,0 +1,7 @@
+id: example-tools
+name: Example Tools
+version: 1.0.0
+api: 1
+main: com.example.litebrawl.ExampleExtension
+description: LiteBrawl extension example
+authors: [ DengzaDev ]

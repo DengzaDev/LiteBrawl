@@ -9,6 +9,7 @@ import org.yaml.snakeyaml.Yaml;
 import java.io.Reader;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
@@ -28,14 +29,36 @@ class ShopCosmeticConfigTest {
         try (Reader reader = Files.newBufferedReader(Path.of("src/main/resources/config.yml"))) {
             root = new Yaml().load(reader);
         }
+        assertFalse(root.containsKey("shop"), "普通商店应位于 shop.yml");
+        assertFalse(root.containsKey("cosmetics"), "外观定义应位于 cosmetics.yml");
+        Map<String, Object> shopRoot;
+        try (Reader reader = Files.newBufferedReader(Path.of("src/main/resources/shop.yml"))) {
+            shopRoot = new Yaml().load(reader);
+        }
+        Map<String, Object> cosmeticShopRoot;
+        try (Reader reader = Files.newBufferedReader(Path.of("src/main/resources/cosmetics-shop.yml"))) {
+            cosmeticShopRoot = new Yaml().load(reader);
+        }
+        Map<String, Object> cosmeticsRoot;
+        try (Reader reader = Files.newBufferedReader(Path.of("src/main/resources/cosmetics.yml"))) {
+            cosmeticsRoot = new Yaml().load(reader);
+        }
 
-        Map<String, Object> shop = (Map<String, Object>) root.get("shop");
+        Map<String, Object> shop = (Map<String, Object>) shopRoot.get("shop");
         Map<String, Object> items = (Map<String, Object>) shop.get("items");
         int rows = ((Number) shop.get("rows")).intValue();
+        Map<String, Object> cosmeticShop = (Map<String, Object>) cosmeticShopRoot.get("cosmetics-shop");
+        Map<String, Object> cosmeticItems = (Map<String, Object>) cosmeticShop.get("items");
+        int cosmeticRows = ((Number) cosmeticShop.get("rows")).intValue();
         Map<String, Object> cosmetics = (Map<String, Object>)
-                ((Map<String, Object>) root.get("cosmetics")).get("items");
-        Set<String> slots = new HashSet<>();
-        Set<Integer> pages = new HashSet<>();
+                cosmeticsRoot.get("cosmetics");
+        cosmetics = (Map<String, Object>) cosmetics.get("items");
+        assertEquals(2, ((Number) shop.get("layout-version")).intValue());
+        assertEquals(2, ((Number) cosmeticShop.get("layout-version")).intValue());
+        assertEquals(3, rows);
+        assertEquals(4, cosmeticRows);
+        Set<String> shopSlots = new HashSet<>();
+        Set<Integer> shopPages = new HashSet<>();
         for (Object value : items.values()) {
             Map<String, Object> item = (Map<String, Object>) value;
             int page = item.containsKey("page") ? ((Number) item.get("page")).intValue() : 0;
@@ -43,16 +66,28 @@ class ShopCosmeticConfigTest {
             assertTrue(page >= 0, "商店页码不能为负数: " + page);
             assertTrue(slot >= 0 && slot < (rows - 1) * 9,
                     "商店槽位超出商品区: page=" + page + ", slot=" + slot);
-            assertTrue(slots.add(page + ":" + slot),
+            assertTrue(shopSlots.add(page + ":" + slot),
                     "商店槽位重复: page=" + page + ", slot=" + slot);
-            pages.add(page);
-            if ("cosmetic".equals(item.get("special"))) {
-                assertTrue(cosmetics.containsKey(item.get("cosmetic")),
-                        "商店引用了不存在的外观: " + item.get("cosmetic"));
-            }
+            shopPages.add(page);
+            assertFalse("cosmetic".equals(item.get("special")),
+                    "普通物品商店不应包含外观商品: " + item.get("cosmetic"));
             if (item.containsKey("particle")) {
                 assertFalse(Particle.valueOf(String.valueOf(item.get("particle"))).getDataType() != Void.class);
             }
+        }
+        Set<String> cosmeticSlots = new HashSet<>();
+        Set<Integer> cosmeticPages = new HashSet<>();
+        Map<Integer, Integer> cosmeticPageCounts = new HashMap<>();
+        for (Object value : cosmeticItems.values()) {
+            Map<String, Object> item = (Map<String, Object>) value;
+            int page = item.containsKey("page") ? ((Number) item.get("page")).intValue() : 0;
+            int slot = ((Number) item.get("slot")).intValue();
+            assertTrue(slot >= 0 && slot < (cosmeticRows - 1) * 9);
+            assertTrue(cosmeticSlots.add(page + ":" + slot));
+            assertTrue(cosmetics.containsKey(item.get("cosmetic")),
+                    "特效商店引用了不存在的外观: " + item.get("cosmetic"));
+            cosmeticPages.add(page);
+            cosmeticPageCounts.merge(page, 1, Integer::sum);
         }
 
         for (Object value : cosmetics.values()) {
@@ -71,8 +106,12 @@ class ShopCosmeticConfigTest {
         assertTrue(kit.containsKey("sword-lore"));
         assertTrue(kit.containsKey("bow-name"));
         assertTrue(kit.containsKey("bow-lore"));
-        assertEquals(68, items.size());
-        assertTrue(pages.contains(0) && pages.contains(1), "应至少包含两页商店");
+        assertEquals(14, items.size());
+        assertEquals(54, cosmeticItems.size());
+        assertEquals(Set.of(0), shopPages);
+        assertEquals(Set.of(0, 1), cosmeticPages);
+        assertEquals(27, cosmeticPageCounts.get(0));
+        assertEquals(27, cosmeticPageCounts.get(1));
         assertTrue(cosmetics.size() >= 46, "应包含新增粒子特效");
         assertEquals("weapon_rename",
                 ((Map<String, Object>) items.get("weapon_rename")).get("special"));

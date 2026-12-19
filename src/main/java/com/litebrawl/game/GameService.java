@@ -219,9 +219,12 @@ public final class GameService {
         plugin.cosmetics().playDeathEffect(victim, victim.getLocation());
 
         Profile victimProfile = plugin.profiles().get(victim);
-        victimProfile.addDeaths(1);
-        plugin.profiles().saveAsync(victimProfile);
-        plugin.profiles().recordDeath(victimProfile);
+        // 假人属于陪练，不参与 PvP 战绩：被假人击杀不增加死亡数，避免拉低 KD。
+        if (!plugin.bots().isBotDamage(victim.getLastDamageCause())) {
+            victimProfile.addDeaths(1);
+            plugin.profiles().saveAsync(victimProfile);
+            plugin.profiles().recordDeath(victimProfile);
+        }
 
         List<UUID> assists = plugin.combat().consumeAssists(victim, killer);
         playing.remove(victim.getUniqueId());
@@ -328,6 +331,24 @@ public final class GameService {
         }
         plugin.callApiEvent(new LiteBrawlKillEvent(
                 plugin, killer, victim, eventCoins, eventExp, eventBounty, assists));
+        scheduleImmediateRespawn(victim);
+    }
+
+    /**
+     * 下一 tick 由服务端触发重生，跳过死亡界面。
+     *
+     * <p>放到下一 tick 是为了等死亡事件和结算全部结束；仍然检查
+     * {@link Player#isDead()}，所以被其他插件取消的死亡不会被误重生。</p>
+     */
+    private void scheduleImmediateRespawn(Player player) {
+        if (!plugin.settings().immediateRespawn()) {
+            return;
+        }
+        Bukkit.getScheduler().runTask(plugin, () -> {
+            if (player.isOnline() && player.isDead()) {
+                player.spigot().respawn();
+            }
+        });
     }
 
     /** 重生：回到地图出生点，然后回大厅状态。 */

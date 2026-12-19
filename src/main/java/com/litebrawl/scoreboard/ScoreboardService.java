@@ -2,6 +2,7 @@ package com.litebrawl.scoreboard;
 
 import com.litebrawl.LiteBrawlPlugin;
 import com.litebrawl.data.Profile;
+import com.litebrawl.data.ProfileService;
 import com.litebrawl.util.Msg;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
@@ -34,6 +35,10 @@ public final class ScoreboardService {
 
     private static final int MAX_LINES = 15;
     private static final String OBJECTIVE_NAME = "litebrawl_sidebar";
+    private static final String LEGACY_LEVEL_LINE =
+            "<gray>等级 <yellow>Lv.%level%</yellow> <dark_gray>(%exp% exp)</dark_gray></gray>";
+    private static final String LEVEL_LINE_WITH_REMAINING =
+            "<gray>等级 <yellow>Lv.%level%</yellow> <dark_gray>(%exp% exp · 升级还差 <yellow>%exp_left%</yellow>)</dark_gray></gray>";
     private static final LegacyComponentSerializer LEGACY =
             LegacyComponentSerializer.builder().character('\u00A7').hexColors().build();
 
@@ -54,6 +59,7 @@ public final class ScoreboardService {
         private final List<String> entries = new ArrayList<>();
         private final List<Team> teams = new ArrayList<>();
         private final List<Component> rendered = new ArrayList<>();
+        private final List<String> renderedText = new ArrayList<>();
         private int lineCount = -1;
 
         private Session(Scoreboard scoreboard, Objective objective) {
@@ -65,7 +71,7 @@ public final class ScoreboardService {
     private record GlobalSnapshot(long alive, String map, String countdown) {
     }
 
-    private record PlayerSnapshot(Profile profile, int level, boolean playing,
+    private record PlayerSnapshot(Profile profile, ProfileService.LevelProgress progress, boolean playing,
                                   String status, String health, int arrows, int arrowsMax,
                                   long bounty, int streak, int protection, String team) {
     }
@@ -201,8 +207,10 @@ public final class ScoreboardService {
     private PlayerSnapshot playerSnapshot(Player player, GlobalSnapshot global) {
         Profile profile = plugin.profiles().get(player);
         boolean playing = plugin.game().isPlaying(player);
+        ProfileService.LevelProgress progress =
+                plugin.profiles().levelProgress(profile.getExperience());
         return new PlayerSnapshot(profile,
-                plugin.profiles().levelOf(profile.getExperience()),
+                progress,
                 playing,
                 playing ? plugin.settings().sidebarStatusPlaying() : plugin.settings().sidebarStatusIdle(),
                 String.format(Locale.ROOT, "%.1f", player.getHealth()),
@@ -215,12 +223,9 @@ public final class ScoreboardService {
     }
 
     private void apply(Player player, Session session, GlobalSnapshot global) {
-        List<String> template = new ArrayList<>(plugin.settings().sidebarLines());
-        template.addAll(plugin.settings().sidebarFooter());
-        if (template.size() > MAX_LINES) {
-            template = new ArrayList<>(template.subList(0, MAX_LINES));
-        }
-        int lineCount = template.size();
+        List<String> primary = plugin.settings().sidebarLines();
+        List<String> footer = plugin.settings().sidebarFooter();
+        int lineCount = Math.min(MAX_LINES, primary.size() + footer.size());
 
         // 行数变化（改配置后）需要重建，否则会残留旧行
         if (lineCount != session.lineCount) {
@@ -230,12 +235,22 @@ public final class ScoreboardService {
         PlayerSnapshot personal = playerSnapshot(player, global);
 
         for (int i = 0; i < lineCount; i++) {
-            Component rendered = render(player, template.get(i), personal, global);
-            if (i < session.rendered.size() && Objects.equals(session.rendered.get(i), rendered)) {
+            String template = i < primary.size()
+                    ? primary.get(i)
+                    : footer.get(i - primary.size());
+            String resolved = renderText(player, template, personal, global);
+            if (i < session.renderedText.size()
+                    && Objects.equals(session.renderedText.get(i), resolved)) {
                 continue;
             }
+            Component rendered = Msg.mini(resolved);
             Team team = session.teams.get(i);
             team.prefix(rendered);
+            if (i < session.renderedText.size()) {
+                session.renderedText.set(i, resolved);
+            } else {
+                session.renderedText.add(resolved);
+            }
             if (i < session.rendered.size()) {
                 session.rendered.set(i, rendered);
             } else {
@@ -255,6 +270,7 @@ public final class ScoreboardService {
         session.entries.clear();
         session.teams.clear();
         session.rendered.clear();
+        session.renderedText.clear();
 
         for (int i = 0; i < lineCount; i++) {
             String entry = entryKey(i);
@@ -282,18 +298,30 @@ public final class ScoreboardService {
         return "lbl" + index;
     }
 
-    private Component render(Player player, String template,
-                             PlayerSnapshot personal, GlobalSnapshot global) {
+    private String renderText(Player player, String template,
+                              PlayerSnapshot personal, GlobalSnapshot global) {
         if (template == null || template.isBlank()) {
-            return Component.space();
+            return " ";
+        }
+        // 旧版默认配置没有“还差多少经验”，自动升级这一行，不覆盖服主自定义的其它行。
+        template = upgradeTemplate(template);
+        if (template.indexOf('%') < 0) {
+            return template;
         }
         Profile profile = personal.profile();
+        long experience = profile.getExperience();
+        ProfileService.LevelProgress progress = personal.progress();
 
-        String text = Msg.replace(template,
+        return Msg.replace(template,
                 "player", player.getName(),
                 "status", personal.status(),
-                "level", String.valueOf(personal.level()),
-                "exp", String.valueOf(profile.getExperience()),
+                "level", String.valueOf(progress.level()),
+                "exp", String.valueOf(experience),
+                "exp_left", String.valueOf(progress.remaining()),
+                "exp_remaining", String.valueOf(progress.remaining()),
+                "exp_required", String.valueOf(progress.required()),
+                "exp_next", String.valueOf(progress.nextAt()),
+                "exp_percent", String.valueOf(progress.percent()),
                 "coins", String.valueOf(profile.getCoins()),
                 "kills", String.valueOf(profile.getKills()),
                 "deaths", String.valueOf(profile.getDeaths()),
@@ -310,6 +338,9 @@ public final class ScoreboardService {
                 "map", global.map(),
                 "countdown", global.countdown(),
                 "combat", String.valueOf(plugin.combatTag().remainingSeconds(player)));
-        return Msg.mini(text);
+    }
+
+    static String upgradeTemplate(String template) {
+        return LEGACY_LEVEL_LINE.equals(template) ? LEVEL_LINE_WITH_REMAINING : template;
     }
 }

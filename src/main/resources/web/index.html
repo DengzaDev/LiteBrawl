@@ -394,6 +394,7 @@
       <div class="actions">
         <button class="ghost" data-action="backup">备份配置文件</button>
         <button class="ghost" data-action="backups">查看备份列表</button>
+        <button class="ghost" data-action="extensions">查看已加载扩展</button>
         <button class="ghost" data-action="map_next">立即切到下一张图</button>
         <button class="ghost" data-action="scan">扫描出生方块</button>
         <button class="ghost" data-action="boost_stop">关闭所有加成</button>
@@ -639,11 +640,18 @@ const SECTIONS = [
     { path: 'features.permanent-quiver', label: '箭袋扩容永久生效', type: 'bool' },
     { path: 'features.weapon-rename', label: '允许武器改名', type: 'bool' },
     { path: 'features.projectile-trails', label: '启用箭矢轨迹特效', type: 'bool' },
+    { path: 'features.extensions-enabled', label: '启用扩展系统', type: 'bool' },
+    { path: 'features.extensions-load-on-start', label: '启动时加载扩展', type: 'bool' },
   ]},
-  { id: 'shop', title: '商店与特效', desc: '商店基础信息。商品、分页与特效定义可在“配置文件”中编辑 config.yml。', fields: [
+  { id: 'shop', title: '物品商店', desc: '普通物品商店，数据来自 shop.yml；商品列表可在“配置文件”中编辑。', fields: [
     { path: 'shop.title', label: '商店标题', type: 'text' },
     { path: 'shop.rows', label: '商店行数', type: 'number', hint: '商品较多时会自动补足到能容纳全部槽位' },
     { path: 'shop.lobby-only', label: '仅大厅可购买', type: 'bool' },
+  ]},
+  { id: 'cosmetics-shop', title: '特效商店', desc: '外观与粒子商品，数据来自 cosmetics-shop.yml；效果定义在 cosmetics.yml。', fields: [
+    { path: 'cosmetics-shop.title', label: '特效商店标题', type: 'text' },
+    { path: 'cosmetics-shop.rows', label: '商店行数', type: 'number' },
+    { path: 'cosmetics-shop.lobby-only', label: '仅大厅可购买', type: 'bool' },
   ]},
   { id: 'economy', title: '经济', desc: '击杀奖励、赏金、等级曲线。', fields: [
     { path: 'rewards.kill.coins', label: '击杀硬币', type: 'number' },
@@ -665,6 +673,9 @@ const SECTIONS = [
   { id: 'combat', title: '战斗', desc: '手感与规则开关。', fields: [
     { path: 'combat.no-attack-cooldown', label: '取消攻击冷却', type: 'bool' },
     { path: 'combat.knockback-multiplier', label: '击退倍率', type: 'number' },
+    { path: 'combat.legacy-attack-sound', label: '还原 1.8 命中音效', type: 'bool' },
+    { path: 'combat.legacy-attack-sound-volume', label: '经典命中音量', type: 'number' },
+    { path: 'combat.legacy-attack-sound-pitch', label: '经典命中音调', type: 'number' },
     { path: 'combat.tag-seconds', label: '战斗模式时长（秒）', type: 'number' },
     { path: 'combat.arrow-ground-seconds', label: '箭矢落地清除（秒）', type: 'number' },
     { path: 'protection.seconds', label: '出生保护（秒）', type: 'number' },
@@ -672,6 +683,7 @@ const SECTIONS = [
     { path: 'rules.lava-damage', label: '岩浆伤害', type: 'bool' },
     { path: 'rules.fall-damage', label: '摔落伤害', type: 'bool' },
     { path: 'rules.confiscate-glass-bottles', label: '没收玻璃瓶', type: 'bool' },
+    { path: 'respawn.immediate.enabled', label: '立即重生（跳过死亡界面）', type: 'bool' },
   ]},
   { id: 'bots', title: '假人', desc: '陪练假人。', fields: [
     { path: 'bots.enabled', label: '启用假人', type: 'bool' },
@@ -1259,6 +1271,7 @@ function renderFeatureStatus() {
     ['永久箭袋', flat['features.permanent-quiver'] === true],
     ['武器改名', flat['features.weapon-rename'] === true],
     ['箭矢轨迹', flat['features.projectile-trails'] === true],
+    ['扩展系统', flat['features.extensions-enabled'] === true],
   ];
   box.innerHTML = rows.map(([label, enabled]) =>
     '<div class="feature-row"><span>' + label + '</span><b class="' +
@@ -1280,6 +1293,7 @@ async function loadState() {
       <div class="stat"><span>TPS</span><b class="${s.tps >= 18 ? 'ok' : 'warn'}">${s.tps}</b></div>
       <div class="stat"><span>地图</span><b>${s.maps.length}</b></div>
       <div class="stat"><span>商品 / 外观</span><b>${s.shopItems} / ${s.cosmeticItems}</b></div>
+      <div class="stat"><span>扩展</span><b>${s.extensions}</b></div>
       <div class="stat"><span>当前地图</span><b>${escapeHtml(s.activeMap || '无')}</b></div>
       <div class="stat"><span>轮换</span><b>${escapeHtml(s.rotation.mode)}${s.rotation.remaining > 0 ? ' · ' + s.rotation.remaining + 's' : ''}</b></div>
       <div class="stat"><span>投票数</span><b>${s.rotation.votes}</b></div>

@@ -23,5 +23,7 @@ class FeatureConfigTest {
         assertEquals(false, features.get("permanent-quiver"));
         assertEquals(true, features.get("weapon-rename"));
         assertEquals(true, features.get("projectile-trails"));
+        assertEquals(true, features.get("extensions-enabled"));
+        assertEquals(true, features.get("extensions-load-on-start"));
     }
 }

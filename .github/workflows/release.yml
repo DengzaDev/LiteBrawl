@@ -36,8 +36,10 @@ jobs:
 
       - name: 打包热更新示例
         run: |
+          set -e
           cd tools/hotfix-src
-          zip -q -r "$GITHUB_WORKSPACE/target/LiteBrawl-$RELEASE_TAG.hotfix" hotfix.yml
+          test -f hotfix.yml
+          zip -q -r "$GITHUB_WORKSPACE/target/LiteBrawl-$RELEASE_TAG.hotfix" hotfix.yml README.txt
           ls -l "$GITHUB_WORKSPACE/target"
 
       - name: 打包测试服务器包

@@ -1,15 +1,21 @@
 package com.litebrawl.cosmetic;
 
 import com.litebrawl.LiteBrawlPlugin;
+import com.litebrawl.config.ConfigMerger;
 import com.litebrawl.data.Profile;
 import com.litebrawl.util.Msg;
+import com.litebrawl.util.SoundResolver;
 import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.Location;
 import org.bukkit.Particle;
 import org.bukkit.Sound;
 import org.bukkit.configuration.ConfigurationSection;
+import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Player;
 
+import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -25,17 +31,21 @@ import java.util.Map;
 public final class CosmeticService {
 
     private final LiteBrawlPlugin plugin;
+    private final File file;
+    private YamlConfiguration config;
     private final Map<String, Cosmetic> byId =
             java.util.Collections.synchronizedMap(new LinkedHashMap<>());
 
     public CosmeticService(LiteBrawlPlugin plugin) {
         this.plugin = plugin;
+        this.file = new File(plugin.getDataFolder(), "cosmetics.yml");
     }
 
     public void load() {
+        ensureConfig();
         synchronized (byId) {
             byId.clear();
-            ConfigurationSection root = plugin.getConfig().getConfigurationSection("cosmetics.items");
+            ConfigurationSection root = config.getConfigurationSection("cosmetics.items");
             if (root == null) {
                 return;
             }
@@ -70,9 +80,8 @@ public final class CosmeticService {
                 Sound sound = null;
                 String rawSound = section.getString("sound");
                 if (rawSound != null && !rawSound.isBlank()) {
-                    try {
-                        sound = Sound.valueOf(rawSound.trim().toUpperCase(Locale.ROOT));
-                    } catch (IllegalArgumentException ex) {
+                    sound = SoundResolver.resolve(rawSound);
+                    if (sound == null) {
                         plugin.getLogger().warning("cosmetics.items." + id
                                 + " 的 sound 无效: " + rawSound);
                     }
@@ -96,6 +105,52 @@ public final class CosmeticService {
             }
         }
         plugin.getLogger().info("已加载 " + byId.size() + " 个外观");
+    }
+
+    public YamlConfiguration config() {
+        if (config == null) {
+            ensureConfig();
+        }
+        return config;
+    }
+
+    public boolean save() {
+        try {
+            config().save(file);
+            return true;
+        } catch (IOException ex) {
+            plugin.getLogger().warning("保存 cosmetics.yml 失败: " + ex.getMessage());
+            return false;
+        }
+    }
+
+    private void ensureConfig() {
+        boolean first = !file.exists();
+        if (first) {
+            plugin.saveResource("cosmetics.yml", false);
+        }
+        config = YamlConfiguration.loadConfiguration(file);
+        if (first) {
+            migrateLegacyCosmetics();
+        }
+        try (InputStream defaults = plugin.getResource("cosmetics.yml")) {
+            ConfigMerger.mergeMissing(file, defaults, config);
+        } catch (IOException ex) {
+            plugin.getLogger().warning("自动合并 cosmetics.yml 失败: " + ex.getMessage());
+        }
+    }
+
+    private void migrateLegacyCosmetics() {
+        ConfigurationSection legacy = plugin.getConfig().getConfigurationSection("cosmetics");
+        if (legacy == null) {
+            return;
+        }
+        for (String key : legacy.getKeys(true)) {
+            if (!legacy.isConfigurationSection(key)) {
+                config.set("cosmetics." + key, legacy.get(key));
+            }
+        }
+        save();
     }
 
     public Cosmetic get(String id) {

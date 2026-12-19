@@ -83,19 +83,7 @@ public final class SqlStorage implements Storage {
     }
 
     private void createTable() throws SQLException {
-        String ddl = "CREATE TABLE IF NOT EXISTS " + table + " ("
-                + "uuid VARCHAR(36) NOT NULL PRIMARY KEY,"
-                + "name VARCHAR(32) NOT NULL,"
-                + "coins BIGINT NOT NULL DEFAULT 0,"
-                + "experience BIGINT NOT NULL DEFAULT 0,"
-                + "kills INT NOT NULL DEFAULT 0,"
-                + "deaths INT NOT NULL DEFAULT 0,"
-                + "assists INT NOT NULL DEFAULT 0,"
-                + "cosmetics VARCHAR(512) NOT NULL DEFAULT '',"
-                + "settings VARCHAR(512) NOT NULL DEFAULT '',"
-                + "quiver_bonus INT NOT NULL DEFAULT 0,"
-                + "pending_items TEXT,"
-                + "updated_at BIGINT NOT NULL DEFAULT 0)";
+        String ddl = playerTableSql(table);
         try (Statement st = connection.createStatement()) {
             st.executeUpdate(ddl);
         }
@@ -124,15 +112,77 @@ public final class SqlStorage implements Storage {
         } catch (SQLException ignored) {
             // 列已存在
         }
+        widenCosmeticsColumn();
         verifyPlayerColumns();
+    }
+
+    static String playerTableSql(String table) {
+        return "CREATE TABLE IF NOT EXISTS " + table + " ("
+                + "uuid VARCHAR(36) NOT NULL PRIMARY KEY,"
+                + "name VARCHAR(32) NOT NULL,"
+                + "coins BIGINT NOT NULL DEFAULT 0,"
+                + "experience BIGINT NOT NULL DEFAULT 0,"
+                + "kills INT NOT NULL DEFAULT 0,"
+                + "deaths INT NOT NULL DEFAULT 0,"
+                + "assists INT NOT NULL DEFAULT 0,"
+                // 已拥有外观会持续增加，固定长度会在购齐后触发 Data truncation。
+                + "cosmetics TEXT NOT NULL,"
+                + "settings VARCHAR(512) NOT NULL DEFAULT '',"
+                + "quiver_bonus INT NOT NULL DEFAULT 0,"
+                + "pending_items TEXT,"
+                + "updated_at BIGINT NOT NULL DEFAULT 0)";
+    }
+
+    /**
+     * 旧版 MySQL 表的 cosmetics 列是 VARCHAR(512)。玩家拥有足够多的外观后，
+     * 整串会超过 512 字符，导致之后每次保存都失败。这里在启动阶段原地扩成 TEXT。
+     */
+    private void widenCosmeticsColumn() throws SQLException {
+        if (!mysql) {
+            // SQLite 的 VARCHAR 不强制截断；只升级新表的列类型即可。
+            return;
+        }
+        String dataType = null;
+        try (PreparedStatement ps = connection.prepareStatement(
+                "SELECT DATA_TYPE FROM information_schema.COLUMNS "
+                        + "WHERE TABLE_SCHEMA = DATABASE() "
+                        + "AND TABLE_NAME = ? AND COLUMN_NAME = 'cosmetics'")) {
+            ps.setString(1, table);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) {
+                    dataType = rs.getString(1);
+                }
+            }
+        }
+        if (dataType == null) {
+            throw new SQLException("无法确认 cosmetics 列类型: " + table);
+        }
+        if (!requiresCosmeticsTextMigration(dataType)) {
+            return;
+        }
+        try (Statement st = connection.createStatement()) {
+            st.executeUpdate("ALTER TABLE " + table + " MODIFY COLUMN cosmetics TEXT NOT NULL");
+        }
+        plugin.getLogger().info("已将 " + table + ".cosmetics 从 " + dataType + " 升级为 TEXT");
+    }
+
+    static boolean requiresCosmeticsTextMigration(String dataType) {
+        if (dataType == null) {
+            return true;
+        }
+        String normalized = dataType.toLowerCase(Locale.ROOT);
+        return !"text".equals(normalized)
+                && !"mediumtext".equals(normalized)
+                && !"longtext".equals(normalized);
     }
 
     /** 迁移失败时必须在启动阶段报错，不能等玩家进服读档才发现缺列。 */
     private void verifyPlayerColumns() throws SQLException {
         try (Statement st = connection.createStatement();
              ResultSet ignored = st.executeQuery(
-                     "SELECT quiver_bonus,pending_items FROM " + table + " WHERE 1 = 0")) {
-            // 查询本身成功就说明两列都存在
+                     "SELECT cosmetics,settings,quiver_bonus,pending_items FROM " + table
+                             + " WHERE 1 = 0")) {
+            // 查询本身成功就说明这些列都存在
         }
     }
 
