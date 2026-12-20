@@ -1,6 +1,7 @@
 package com.litebrawl.ui;
 
 import com.litebrawl.LiteBrawlPlugin;
+import com.litebrawl.compat.PlatformScheduler;
 import com.litebrawl.util.Msg;
 import net.kyori.adventure.text.Component;
 import org.bukkit.Bukkit;
@@ -12,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Tab 列表上下方文字（玩家列表的 header / footer）。
@@ -22,8 +24,8 @@ import java.util.UUID;
 public final class TabService {
 
     private final LiteBrawlPlugin plugin;
-    private final Map<UUID, Cached> cache = new HashMap<>();
-    private BukkitTask task;
+    private final Map<UUID, Cached> cache = new ConcurrentHashMap<>();
+    private PlatformScheduler.Handle task;
 
     private record GlobalSnapshot(String map, String countdown, int online, long alive) {
     }
@@ -41,7 +43,7 @@ public final class TabService {
             return;
         }
         long ticks = plugin.settings().tabUpdateSeconds() * 20L;
-        task = Bukkit.getScheduler().runTaskTimer(plugin, () -> refresh(), 20L, ticks);
+        task = PlatformScheduler.runTimer(plugin, 20L, ticks, this::refresh);
     }
 
     public void stop() {
@@ -51,9 +53,8 @@ public final class TabService {
         }
         cache.clear();
         List<Player> online = List.copyOf(Bukkit.getOnlinePlayers());
-        for (Player player : online) {
-            player.sendPlayerListHeaderAndFooter(Component.empty(), Component.empty());
-        }
+        PlatformScheduler.forEachPlayer(plugin, online,
+                player -> player.sendPlayerListHeaderAndFooter(Component.empty(), Component.empty()));
     }
 
     public void restart() {
@@ -67,12 +68,12 @@ public final class TabService {
         }
         List<Player> onlinePlayers = List.copyOf(Bukkit.getOnlinePlayers());
         GlobalSnapshot global = snapshot(onlinePlayers);
-        for (Player player : onlinePlayers) {
+        PlatformScheduler.forEachPlayer(plugin, onlinePlayers, player -> {
             if (!plugin.playerSettings().tab(player)) {
-                continue;
+                return;
             }
             send(player, global);
-        }
+        });
     }
 
     public void refresh(Player player) {
@@ -114,11 +115,17 @@ public final class TabService {
         if (template == null || template.isBlank()) {
             return "";
         }
+        var season = plugin.progression().season(viewer);
         return Msg.replace(template,
                 "player", viewer.getName(),
                 "online", String.valueOf(global.online()),
                 "map", global.map(),
                 "countdown", global.countdown(),
-                "alive", String.valueOf(global.alive()));
+                "alive", String.valueOf(global.alive()),
+                "rank", season.rank().name(),
+                "rank_badge", season.rank().badge(),
+                "elo", String.valueOf(season.elo()),
+                "energy", String.valueOf(plugin.progression().energy(viewer)),
+                "season", season.season());
     }
 }

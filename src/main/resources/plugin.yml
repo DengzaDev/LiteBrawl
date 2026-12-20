@@ -2,10 +2,11 @@ name: LiteBrawl
 version: '${project.version}'
 main: com.litebrawl.LiteBrawlPlugin
 api-version: '1.21'
+folia-supported: true
 authors: [ DengzaDev ]
 website: https://github.com/DengzaDev/LiteBrawl
 description: 小型大乱斗 · 随机出生点 / 固定装备 / 组队免伤 / 赏金 / 硬币与等级 / 外观与称号 / 记分板 / 假人 / 热更新
-softdepend: [ PlaceholderAPI, NoCheatPlus ]
+softdepend: [ PlaceholderAPI, NoCheatPlus, LuckPerms, GrimAC, AuthMe ]
 
 commands:
   litebrawl:
@@ -44,7 +45,7 @@ commands:
   cosmetic:
     description: 管理已购买的外观
     aliases: [ cos ]
-    usage: /cosmetic <list|equip <id>|off <类型>>
+    usage: /cosmetic <gui|list|equip <id>|off <类型>>
   spawn:
     description: 返回出生点（战斗中无法使用）
     usage: /spawn
@@ -68,6 +69,25 @@ commands:
     description: 购买并修改自己的剑或弓名称
     aliases: [ wname, renameweapon ]
     usage: /weaponname <sword|bow> <名称>
+  private:
+    description: 付费私人房间
+    aliases: [ privateroom ]
+    usage: /private <gui|create|join <邀请码>|leave|close [房间id]|list|info|settings|unlock <玩家>>
+  progress:
+    description: 打开成长中心（日/周任务、成就、赛季与 ELO 榜单）
+    aliases: [ growth, tasks, achievements ]
+    usage: /progress [daily|weekly|achievements|season|leaderboard|history]
+  season:
+    description: 查看赛季 ELO、段位徽章与剩余精力
+    usage: /season
+  elorenking:
+    description: 打开本赛季 ELO 排行榜
+    aliases: [ elotop ]
+    usage: /elorenking
+  duel:
+    description: 发起约战、接受约战或请求重赛
+    aliases: [ rematch ]
+    usage: /duel <玩家|accept|deny|rematch|info>
 
 permissions:
   litebrawl.admin:
@@ -81,4 +101,13 @@ permissions:
     default: false
   litebrawl.extension:
     description: 管理 LiteBrawl 本地扩展
+    default: op
+  litebrawl.private-room.create:
+    description: 创建付费私人房间
+    default: true
+  litebrawl.private-room.team:
+    description: 创建私人房间时带入在线队友
+    default: true
+  litebrawl.private-room.admin:
+    description: 查看并关闭任意私人房间
     default: op

@@ -30,7 +30,8 @@ import java.util.UUID;
 public final class SqlStorage implements Storage {
 
     private static final String COLUMNS =
-            "uuid,name,coins,experience,kills,deaths,assists,updated_at,cosmetics,settings,quiver_bonus,pending_items";
+            "uuid,name,coins,experience,kills,deaths,assists,updated_at,cosmetics,settings,"
+                    + "quiver_bonus,pending_items,private_room_unlocked";
 
     private final LiteBrawlPlugin plugin;
     private final Settings settings;
@@ -112,7 +113,14 @@ public final class SqlStorage implements Storage {
         } catch (SQLException ignored) {
             // 列已存在
         }
+        try (Statement st = connection.createStatement()) {
+            st.executeUpdate("ALTER TABLE " + table
+                    + " ADD COLUMN private_room_unlocked INT NOT NULL DEFAULT 0");
+        } catch (SQLException ignored) {
+            // 列已存在
+        }
         widenCosmeticsColumn();
+        widenSettingsColumn();
         verifyPlayerColumns();
     }
 
@@ -127,9 +135,11 @@ public final class SqlStorage implements Storage {
                 + "assists INT NOT NULL DEFAULT 0,"
                 // 已拥有外观会持续增加，固定长度会在购齐后触发 Data truncation。
                 + "cosmetics TEXT NOT NULL,"
-                + "settings VARCHAR(512) NOT NULL DEFAULT '',"
+                // 扩展会向 settings 写入布局和自动购买方案，固定长度会截断。
+                + "settings TEXT NOT NULL,"
                 + "quiver_bonus INT NOT NULL DEFAULT 0,"
                 + "pending_items TEXT,"
+                + "private_room_unlocked INT NOT NULL DEFAULT 0,"
                 + "updated_at BIGINT NOT NULL DEFAULT 0)";
     }
 
@@ -176,11 +186,51 @@ public final class SqlStorage implements Storage {
                 && !"longtext".equals(normalized);
     }
 
+    /** 旧版 MySQL 的 settings 只能是短串；扩展布局和购买队列需要升级为 TEXT。 */
+    private void widenSettingsColumn() throws SQLException {
+        if (!mysql) {
+            return;
+        }
+        String dataType = null;
+        try (PreparedStatement ps = connection.prepareStatement(
+                "SELECT DATA_TYPE FROM information_schema.COLUMNS "
+                        + "WHERE TABLE_SCHEMA = DATABASE() "
+                        + "AND TABLE_NAME = ? AND COLUMN_NAME = 'settings'")) {
+            ps.setString(1, table);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) {
+                    dataType = rs.getString(1);
+                }
+            }
+        }
+        if (dataType == null) {
+            throw new SQLException("无法确认 settings 列类型: " + table);
+        }
+        if (!requiresSettingsTextMigration(dataType)) {
+            return;
+        }
+        try (Statement st = connection.createStatement()) {
+            st.executeUpdate("ALTER TABLE " + table + " MODIFY COLUMN settings TEXT NOT NULL");
+        }
+        plugin.getLogger().info("已将 " + table + ".settings 从 " + dataType + " 升级为 TEXT");
+    }
+
+    static boolean requiresSettingsTextMigration(String dataType) {
+        if (dataType == null) {
+            return true;
+        }
+        String normalized = dataType.toLowerCase(Locale.ROOT);
+        return !"text".equals(normalized)
+                && !"mediumtext".equals(normalized)
+                && !"longtext".equals(normalized);
+    }
+
     /** 迁移失败时必须在启动阶段报错，不能等玩家进服读档才发现缺列。 */
     private void verifyPlayerColumns() throws SQLException {
         try (Statement st = connection.createStatement();
              ResultSet ignored = st.executeQuery(
-                     "SELECT cosmetics,settings,quiver_bonus,pending_items FROM " + table
+                     "SELECT cosmetics,settings,quiver_bonus,pending_items,private_room_unlocked FROM "
+                             + table
                              + " WHERE 1 = 0")) {
             // 查询本身成功就说明这些列都存在
         }
@@ -348,9 +398,41 @@ public final class SqlStorage implements Storage {
     }
 
     @Override
+    public synchronized List<Profile> all() {
+        String sql = "SELECT uuid,name,coins,experience,kills,deaths,assists,cosmetics,settings,"
+                + "quiver_bonus,pending_items,private_room_unlocked FROM " + table;
+        List<Profile> result = new ArrayList<>();
+        try {
+            ensureOpen();
+            try (PreparedStatement ps = connection.prepareStatement(sql);
+                 ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    Profile profile = new Profile(
+                            UUID.fromString(rs.getString("uuid")), rs.getString("name"));
+                    profile.setCoins(rs.getLong("coins"));
+                    profile.setExperience(rs.getLong("experience"));
+                    profile.setKills(rs.getInt("kills"));
+                    profile.setDeaths(rs.getInt("deaths"));
+                    profile.setAssists(rs.getInt("assists"));
+                    profile.loadCosmetics(rs.getString("cosmetics"));
+                    profile.loadSettings(rs.getString("settings"));
+                    profile.loadPurchaseState(rs.getInt("quiver_bonus"),
+                            rs.getString("pending_items"),
+                            rs.getInt("private_room_unlocked") != 0);
+                    profile.setDirty(false);
+                    result.add(profile);
+                }
+            }
+        } catch (SQLException | IllegalArgumentException e) {
+            plugin.getLogger().warning("读取全部玩家数据失败: " + e.getMessage());
+        }
+        return result;
+    }
+
+    @Override
     public synchronized FindResult find(UUID uuid) {
         String sql = "SELECT name,coins,experience,kills,deaths,assists,cosmetics,settings,"
-                + "quiver_bonus,pending_items FROM " + table + " WHERE uuid = ?";
+                + "quiver_bonus,pending_items,private_room_unlocked FROM " + table + " WHERE uuid = ?";
         try {
             ensureOpen();
             try (PreparedStatement ps = connection.prepareStatement(sql)) {
@@ -367,7 +449,8 @@ public final class SqlStorage implements Storage {
                     profile.setAssists(rs.getInt("assists"));
                     profile.loadCosmetics(rs.getString("cosmetics"));
                     profile.loadSettings(rs.getString("settings"));
-                    profile.loadPurchaseState(rs.getInt("quiver_bonus"), rs.getString("pending_items"));
+                    profile.loadPurchaseState(rs.getInt("quiver_bonus"), rs.getString("pending_items"),
+                            rs.getInt("private_room_unlocked") != 0);
                     profile.setDirty(false);
                     return FindResult.found(profile);
                 }
@@ -380,18 +463,7 @@ public final class SqlStorage implements Storage {
 
     @Override
     public synchronized void save(Profile profile) {
-        String sql = mysql
-                ? "INSERT INTO " + table + " (" + COLUMNS + ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?)"
-                + " ON DUPLICATE KEY UPDATE name=VALUES(name),coins=VALUES(coins),"
-                + "experience=VALUES(experience),kills=VALUES(kills),deaths=VALUES(deaths),"
-                + "assists=VALUES(assists),cosmetics=VALUES(cosmetics),settings=VALUES(settings),"
-                + "quiver_bonus=VALUES(quiver_bonus),pending_items=VALUES(pending_items),updated_at=VALUES(updated_at)"
-                : "INSERT INTO " + table + " (" + COLUMNS + ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?)"
-                + " ON CONFLICT(uuid) DO UPDATE SET name=excluded.name,coins=excluded.coins,"
-                + "experience=excluded.experience,kills=excluded.kills,deaths=excluded.deaths,"
-                + "assists=excluded.assists,cosmetics=excluded.cosmetics,settings=excluded.settings,"
-                + "quiver_bonus=excluded.quiver_bonus,pending_items=excluded.pending_items,"
-                + "updated_at=excluded.updated_at";
+        String sql = insertSql(table, mysql);
         // 先取一致快照：保存线程不再触碰可变的 Profile 本体，
         // 避免保存途中主线程改钱/换外观读到撕裂的数据或抛 ConcurrentModificationException
         Profile.Snapshot snap = profile.snapshot();
@@ -411,7 +483,8 @@ public final class SqlStorage implements Storage {
                 ps.setString(i++, snap.cosmetics);
                 ps.setString(i++, snap.settings);
                 ps.setInt(i++, snap.quiverBonus);
-                ps.setString(i, snap.pendingItems);
+                ps.setString(i++, snap.pendingItems);
+                ps.setInt(i, snap.privateRoomUnlocked ? 1 : 0);
                 ps.executeUpdate();
                 // 只在快照之后没人改过时才清脏标记，否则那次修改会丢
                 profile.markSaved(snap.revision);
@@ -419,6 +492,24 @@ public final class SqlStorage implements Storage {
         } catch (SQLException e) {
             plugin.getLogger().warning("保存玩家数据失败 (" + snap.uuid + "): " + e.getMessage());
         }
+    }
+
+    static String insertSql(String table, boolean mysql) {
+        String values = "(" + COLUMNS + ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)";
+        return mysql
+                ? "INSERT INTO " + table + " " + values
+                + " ON DUPLICATE KEY UPDATE name=VALUES(name),coins=VALUES(coins),"
+                + "experience=VALUES(experience),kills=VALUES(kills),deaths=VALUES(deaths),"
+                + "assists=VALUES(assists),cosmetics=VALUES(cosmetics),settings=VALUES(settings),"
+                + "quiver_bonus=VALUES(quiver_bonus),pending_items=VALUES(pending_items),"
+                + "private_room_unlocked=VALUES(private_room_unlocked),updated_at=VALUES(updated_at)"
+                : "INSERT INTO " + table + " " + values
+                + " ON CONFLICT(uuid) DO UPDATE SET name=excluded.name,coins=excluded.coins,"
+                + "experience=excluded.experience,kills=excluded.kills,deaths=excluded.deaths,"
+                + "assists=excluded.assists,cosmetics=excluded.cosmetics,settings=excluded.settings,"
+                + "quiver_bonus=excluded.quiver_bonus,pending_items=excluded.pending_items,"
+                + "private_room_unlocked=excluded.private_room_unlocked,"
+                + "updated_at=excluded.updated_at";
     }
 
     @Override

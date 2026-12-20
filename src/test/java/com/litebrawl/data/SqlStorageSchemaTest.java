@@ -25,7 +25,20 @@ class SqlStorageSchemaTest {
         String ddl = SqlStorage.playerTableSql("litebrawl_profiles");
 
         assertTrue(ddl.contains("cosmetics TEXT NOT NULL"));
+        assertTrue(ddl.contains("settings TEXT NOT NULL"));
+        assertTrue(ddl.contains("private_room_unlocked INT NOT NULL DEFAULT 0"));
         assertFalse(ddl.contains("cosmetics VARCHAR(512)"));
+        assertFalse(ddl.contains("settings VARCHAR(512)"));
+    }
+
+    @Test
+    @DisplayName("完整保存语句包含私人房间永久解锁列且占位符数量一致")
+    void insertContainsPrivateRoomUnlockColumn() {
+        String sql = SqlStorage.insertSql("litebrawl_profiles", true);
+        int start = sql.indexOf("VALUES (") + "VALUES (".length();
+        String values = sql.substring(start, sql.indexOf(')', start));
+        assertEquals(13, values.split("\\?", -1).length - 1);
+        assertTrue(sql.contains("private_room_unlocked=VALUES(private_room_unlocked)"));
     }
 
     @Test
@@ -38,6 +51,9 @@ class SqlStorageSchemaTest {
         assertFalse(SqlStorage.requiresCosmeticsTextMigration("text"));
         assertFalse(SqlStorage.requiresCosmeticsTextMigration("MEDIUMTEXT"));
         assertFalse(SqlStorage.requiresCosmeticsTextMigration("longtext"));
+        assertTrue(SqlStorage.requiresSettingsTextMigration("varchar"));
+        assertTrue(SqlStorage.requiresSettingsTextMigration(null));
+        assertFalse(SqlStorage.requiresSettingsTextMigration("text"));
     }
 
     @Test
@@ -49,23 +65,31 @@ class SqlStorageSchemaTest {
                     .mapToObj(i -> String.format("cosmetic_%02d", i))
                     .collect(Collectors.joining(","));
             assertTrue(cosmetics.length() > 512);
+            String settings = "lbfullbag.buy.items=golden_apple,healing;"
+                    + IntStream.range(0, 60)
+                    .mapToObj(i -> "lbfullbag.extra_" + i + "=value")
+                    .collect(Collectors.joining(";"));
+            assertTrue(settings.length() > 512);
 
             try (Connection connection = DriverManager.getConnection(
                     "jdbc:sqlite:" + database.toAbsolutePath());
                  Statement statement = connection.createStatement()) {
                 statement.executeUpdate(SqlStorage.playerTableSql("litebrawl_profiles"));
                 try (PreparedStatement insert = connection.prepareStatement(
-                        "INSERT INTO litebrawl_profiles (uuid,name,cosmetics) VALUES (?,?,?)")) {
+                        "INSERT INTO litebrawl_profiles (uuid,name,cosmetics,settings) "
+                                + "VALUES (?,?,?,?)")) {
                     insert.setString(1, "00000000-0000-0000-0000-000000000001");
                     insert.setString(2, "player");
                     insert.setString(3, cosmetics);
+                    insert.setString(4, settings);
                     insert.executeUpdate();
                 }
                 try (ResultSet row = statement.executeQuery(
-                        "SELECT cosmetics FROM litebrawl_profiles "
+                        "SELECT cosmetics,settings FROM litebrawl_profiles "
                                 + "WHERE uuid = '00000000-0000-0000-0000-000000000001'")) {
                     assertTrue(row.next());
                     assertEquals(cosmetics, row.getString("cosmetics"));
+                    assertEquals(settings, row.getString("settings"));
                 }
             }
         } finally {

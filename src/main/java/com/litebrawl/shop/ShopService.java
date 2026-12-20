@@ -3,6 +3,7 @@ package com.litebrawl.shop;
 import com.litebrawl.LiteBrawlPlugin;
 import com.litebrawl.api.event.LiteBrawlPurchaseEvent;
 import com.litebrawl.config.ConfigMerger;
+import com.litebrawl.compat.AuthMeCompat;
 import com.litebrawl.data.Profile;
 import com.litebrawl.util.Msg;
 import net.kyori.adventure.text.Component;
@@ -182,6 +183,11 @@ public final class ShopService {
     }
 
     public void open(Player player, int requestedPage) {
+        if (!AuthMeCompat.isAuthenticated(player)) {
+            Msg.info(player, plugin.settings().prefix(),
+                    "<red>请先完成 AuthMe 登录，再打开商店。</red>");
+            return;
+        }
         if (lobbyOnly() && plugin.game().isPlaying(player)) {
             Msg.info(player, plugin.settings().prefix(),
                     "<red>战斗中不能打开商店，回大厅再买。</red>");
@@ -192,18 +198,19 @@ public final class ShopService {
         ShopHolder holder = new ShopHolder(page);
         Inventory inventory = Bukkit.createInventory(holder, rows * 9, Msg.mini(title));
         holder.inventory(inventory);
+        boolean privateFree = inPrivateFreeShop(player);
 
         for (ShopItem item : byPage.getOrDefault(page, Map.of()).values()) {
-            inventory.setItem(item.slot(), render(item));
+            inventory.setItem(item.slot(), render(item, privateFree));
         }
-        renderFooter(inventory, player, page);
+        renderFooter(inventory, player, page, privateFree);
         player.openInventory(inventory);
         player.playSound(player.getLocation(), Sound.BLOCK_ENDER_CHEST_OPEN, 0.6F, 1.2F);
     }
 
-    private void renderFooter(Inventory inventory, Player player, int page) {
+    private void renderFooter(Inventory inventory, Player player, int page, boolean privateFree) {
         int base = (rows - 1) * 9;
-        inventory.setItem(base + 4, balanceItem(player));
+        inventory.setItem(base + 4, balanceItem(player, privateFree));
         if (totalPages <= 1) {
             return;
         }
@@ -235,36 +242,71 @@ public final class ShopService {
     }
 
     ItemStack render(ShopItem item) {
+        return render(item, false);
+    }
+
+    private ItemStack render(ShopItem item, boolean privateFree) {
         ItemStack cached = templates.get(item.key());
+        ItemStack stack;
         if (cached != null) {
-            return cached.clone();
+            stack = cached.clone();
+        } else {
+            stack = new ItemStack(item.material(), item.amount());
+            ItemMeta rawMeta = stack.getItemMeta();
+            if (rawMeta == null) {
+                return stack;
+            }
+            ItemMeta meta = rawMeta;
+            if (item.potionEffect() != null && rawMeta instanceof PotionMeta potionMeta) {
+                potionMeta.setBasePotionType(PotionType.WATER);
+                potionMeta.addCustomEffect(
+                        new PotionEffect(item.potionEffect(), item.duration(), item.amplifier()), true);
+                meta = potionMeta;
+            }
+            meta.displayName(Msg.mini(item.name()));
+            List<Component> lore = new ArrayList<>();
+            for (String line : item.lore()) {
+                lore.add(Msg.mini(line.replace("%price%", String.valueOf(item.price()))));
+            }
+            meta.lore(lore);
+            meta.getPersistentDataContainer().set(priceKey, PersistentDataType.STRING, item.key());
+            meta.addItemFlags(ItemFlag.HIDE_ATTRIBUTES);
+            stack.setItemMeta(meta);
+            templates.put(item.key(), stack.clone());
         }
-        ItemStack stack = new ItemStack(item.material(), item.amount());
-        ItemMeta rawMeta = stack.getItemMeta();
-        if (rawMeta == null) {
-            return stack;
+        if (privateFree) {
+            ItemMeta meta = stack.getItemMeta();
+            if (meta != null) {
+                List<Component> lore = meta.lore() == null
+                        ? new ArrayList<>() : new ArrayList<>(meta.lore());
+                lore.add(Msg.mini("<aqua>私人房间免费</aqua>"));
+                lore.add(Msg.mini("<gray>点击后加入本房间待发放队列</gray>"));
+                meta.lore(lore);
+                stack.setItemMeta(meta);
+            }
         }
-        ItemMeta meta = rawMeta;
-        if (item.potionEffect() != null && rawMeta instanceof PotionMeta potionMeta) {
-            potionMeta.setBasePotionType(PotionType.WATER);
-            potionMeta.addCustomEffect(
-                    new PotionEffect(item.potionEffect(), item.duration(), item.amplifier()), true);
-            meta = potionMeta;
-        }
-        meta.displayName(Msg.mini(item.name()));
-        List<Component> lore = new ArrayList<>();
-        for (String line : item.lore()) {
-            lore.add(Msg.mini(line.replace("%price%", String.valueOf(item.price()))));
-        }
-        meta.lore(lore);
-        meta.getPersistentDataContainer().set(priceKey, PersistentDataType.STRING, item.key());
-        meta.addItemFlags(ItemFlag.HIDE_ATTRIBUTES);
-        stack.setItemMeta(meta);
-        templates.put(item.key(), stack.clone());
         return stack;
     }
 
     ItemStack balanceItem(Player player) {
+        return balanceItem(player, false);
+    }
+
+    private ItemStack balanceItem(Player player, boolean privateFree) {
+        if (privateFree) {
+            ItemStack stack = new ItemStack(Material.EMERALD);
+            ItemMeta meta = stack.getItemMeta();
+            if (meta != null) {
+                meta.displayName(Msg.mini("<aqua>私人房间免费商店</aqua>"));
+                meta.lore(List.of(
+                        Msg.mini("<green>不消耗硬币，也不改动公共档案</green>"),
+                        Msg.mini("<gray>普通道具在下次开始时发放</gray>"),
+                        Msg.mini("<gray>箭袋扩容仅在当前房间有效</gray>")
+                ));
+                stack.setItemMeta(meta);
+            }
+            return stack;
+        }
         Profile profile = plugin.profiles().get(player);
         ItemStack stack = new ItemStack(Material.GOLD_NUGGET);
         ItemMeta meta = stack.getItemMeta();
@@ -385,8 +427,91 @@ public final class ShopService {
                 : meta.getPersistentDataContainer().get(pageKey, PersistentDataType.STRING);
     }
 
+    private boolean inPrivateFreeShop(Player player) {
+        return plugin.privateRooms() != null && plugin.privateRooms().freeShopFor(player);
+    }
+
+    private void refreshFooter(Player player) {
+        Inventory top = player.getOpenInventory().getTopInventory();
+        if (top.getHolder() instanceof ShopHolder) {
+            top.setItem((rows - 1) * 9 + 4, balanceItem(player, inPrivateFreeShop(player)));
+        }
+    }
+
+    /** 私人房间免费商店：只改当前房间的临时状态，不扣硬币、不写公共档案。 */
+    private boolean purchaseInPrivateRoom(Player player, ShopItem item) {
+        if (item == null) {
+            return false;
+        }
+        if (item.special() == ShopItem.Special.COSMETIC) {
+            Msg.info(player, plugin.settings().prefix(),
+                    "<red>私人房间免费商店不包含永久外观。</red> "
+                            + "<gray>如需购买，请离开房间后使用硬币购买。</gray>");
+            return false;
+        }
+        if (item.special() == ShopItem.Special.WEAPON_RENAME) {
+            Msg.info(player, plugin.settings().prefix(),
+                    "<gold>武器改名</gold> <dark_gray>·</dark_gray> "
+                            + "<gray>这是公共档案功能，私人房间免费商店不会永久修改它。</gray>"
+                            + "<newline><gray>离开房间后可使用 </gray><white>/weaponname sword|bow <名称></white>");
+            player.closeInventory();
+            return false;
+        }
+
+        LiteBrawlPurchaseEvent purchaseEvent = new LiteBrawlPurchaseEvent(plugin, player, item);
+        plugin.callApiEvent(purchaseEvent);
+        if (purchaseEvent.isCancelled()) {
+            Msg.info(player, plugin.settings().prefix(), "<red>本次购买被其他插件取消。</red>");
+            return false;
+        }
+
+        if (item.special() == ShopItem.Special.QUIVER) {
+            int maxPossible = plugin.settings().kitArrows() + plugin.settings().quiverMaxBonus();
+            int newMax = plugin.privateRooms().upgradeFreeQuiver(player);
+            if (newMax < 0) {
+                Msg.info(player, plugin.settings().prefix(),
+                        "<red>房间箭袋已经到上限了（%max% 支）。</red>",
+                        "max", String.valueOf(maxPossible));
+                player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 0.6F, 1.0F);
+                return false;
+            }
+            Msg.info(player, plugin.settings().prefix(),
+                    "<green>私人房间箭袋上限提升到</green> <white>%max%</white> <gray>支</gray>"
+                            + " <dark_gray>·</dark_gray> <gray>免费，仅在当前房间有效</gray>",
+                    "max", String.valueOf(newMax));
+        } else if (item.special() == ShopItem.Special.NONE) {
+            ItemStack stack = purchaseStack(item);
+            if (!plugin.privateRooms().addFreeItem(player, stack)) {
+                Msg.info(player, plugin.settings().prefix(),
+                        "<red>私人房间待发放队列已满（64 件），或房间正在关闭。</red>");
+                player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 0.6F, 1.0F);
+                return false;
+            }
+            Msg.info(player, plugin.settings().prefix(),
+                    "<green>已免费加入房间待发放队列</green> <dark_gray>·</dark_gray> <white>%name%</white>"
+                            + "<newline><gray>下次点击开始时发放；离开房间后失效。</gray>",
+                    "name", Msg.plain(Msg.mini(item.name())));
+        } else {
+            Msg.info(player, plugin.settings().prefix(),
+                    "<red>该商品不支持在私人房间免费购买。</red>");
+            return false;
+        }
+
+        player.playSound(player.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.7F, 1.4F);
+        refreshFooter(player);
+        return true;
+    }
+
     /** @return 是否购买成功 */
     public boolean purchase(Player player, ShopItem item) {
+        if (!AuthMeCompat.isAuthenticated(player)) {
+            Msg.info(player, plugin.settings().prefix(),
+                    "<red>请先完成 AuthMe 登录，再购买商品。</red>");
+            return false;
+        }
+        if (inPrivateFreeShop(player)) {
+            return purchaseInPrivateRoom(player, item);
+        }
         Profile profile = plugin.profiles().get(player);
         if (!plugin.profiles().isAvailable(player.getUniqueId())) {
             Msg.info(player, plugin.settings().prefix(),
@@ -502,10 +627,7 @@ public final class ShopService {
         plugin.profiles().saveAsync(profile);
 
         player.playSound(player.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.7F, 1.4F);
-        Inventory top = player.getOpenInventory().getTopInventory();
-        if (top.getHolder() instanceof ShopHolder) {
-            top.setItem((rows - 1) * 9 + 4, balanceItem(player));
-        }
+        refreshFooter(player);
         return true;
     }
 

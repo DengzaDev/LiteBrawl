@@ -23,6 +23,9 @@ public final class LiteMap {
     private float spawnPitch;
 
     private final List<int[]> spawnPoints = new ArrayList<>();
+    private int[] regionCornerA;
+    private int[] regionCornerB;
+    private boolean regionResetEnabled;
 
     public LiteMap(String id, String displayName, String worldName) {
         this.id = id;
@@ -121,6 +124,39 @@ public final class LiteMap {
 
     public void clearSpawnPoints() {
         spawnPoints.clear();
+    }
+
+    public int[] regionCornerA() {
+        return regionCornerA == null ? null : regionCornerA.clone();
+    }
+
+    public int[] regionCornerB() {
+        return regionCornerB == null ? null : regionCornerB.clone();
+    }
+
+    public void setRegionCornerA(int[] corner) {
+        regionCornerA = corner == null || corner.length != 3 ? null : corner.clone();
+    }
+
+    public void setRegionCornerB(int[] corner) {
+        regionCornerB = corner == null || corner.length != 3 ? null : corner.clone();
+    }
+
+    public MapRegion region() {
+        if (regionCornerA == null || regionCornerB == null) {
+            return null;
+        }
+        return MapRegion.between(
+                regionCornerA[0], regionCornerA[1], regionCornerA[2],
+                regionCornerB[0], regionCornerB[1], regionCornerB[2]);
+    }
+
+    public boolean regionResetEnabled() {
+        return regionResetEnabled;
+    }
+
+    public void setRegionResetEnabled(boolean enabled) {
+        this.regionResetEnabled = enabled;
     }
 
     public boolean ready() {

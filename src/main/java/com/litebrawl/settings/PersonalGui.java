@@ -1,6 +1,7 @@
 package com.litebrawl.settings;
 
 import com.litebrawl.LiteBrawlPlugin;
+import com.litebrawl.compat.AuthMeCompat;
 import com.litebrawl.cosmetic.Cosmetic;
 import com.litebrawl.cosmetic.CosmeticType;
 import com.litebrawl.util.Msg;
@@ -22,13 +23,17 @@ import java.util.List;
 /**
  * 个人设置：物品栏预设 + 外观（名字样式 / 称号 / 各种特效）。
  *
- * <p>外观那一排是「点一下切到下一个」，已购买的循环切换，切到末尾就是卸下，
- * 这样不用为每个类型再开子界面。</p>
+ * <p>外观类别分两排居中展示，点击后进入对应分类外观管理界面。</p>
  */
 public final class PersonalGui implements Listener {
 
     private static final int SIZE = 54;
-    private static final int SLOT_CLEAR = 53;
+    private static final int SLOT_CLEAR = 49;
+    private static final int SLOT_PRIVATE_ROOM = 33;
+    private static final int[] CATEGORY_SLOTS = {
+            10, 11, 12, 13, 14,
+            19, 20, 21, 22, 23
+    };
 
     private static final CosmeticType[] CATEGORIES = {
             CosmeticType.NAME_STYLE,
@@ -60,9 +65,15 @@ public final class PersonalGui implements Listener {
     }
 
     public void open(Player player) {
+        if (!AuthMeCompat.isAuthenticated(player)) {
+            Msg.info(player, plugin.settings().prefix(),
+                    "<red>请先完成 AuthMe 登录，再打开个人设置。</red>");
+            return;
+        }
         Holder holder = new Holder();
         Inventory inventory = Bukkit.createInventory(holder, SIZE, Msg.mini("<dark_gray>个人设置"));
         holder.inventory = inventory;
+        decorate(inventory);
 
         // 第一排：物品栏预设
         int slot = 0;
@@ -76,10 +87,9 @@ public final class PersonalGui implements Listener {
             slot++;
         }
 
-        // 第二排：外观类别
-        int index = 9;
-        for (CosmeticType type : CATEGORIES) {
-            inventory.setItem(index++, cosmeticItem(player, type));
+        // 中上部：外观类别（5 + 5 居中排列）
+        for (int i = 0; i < CATEGORIES.length && i < CATEGORY_SLOTS.length; i++) {
+            inventory.setItem(CATEGORY_SLOTS[i], cosmeticItem(player, CATEGORIES[i]));
         }
 
         // 第三排：自己调物品栏槽位
@@ -93,6 +103,9 @@ public final class PersonalGui implements Listener {
         inventory.setItem(32, botsItem(player));
         inventory.setItem(34, simple(Material.BOOK, "<gold>排行榜面板</gold>",
                 "<gray>左键切时间维度</gray>", "<gray>右键反向 / Shift 切统计项</gray>", "<yellow>点击打开</yellow>"));
+        if (showPrivateRoomEntry(player)) {
+            inventory.setItem(SLOT_PRIVATE_ROOM, privateRoomItem(player));
+        }
 
         ItemStack clear = new ItemStack(Material.BARRIER);
         ItemMeta meta = clear.getItemMeta();
@@ -103,6 +116,18 @@ public final class PersonalGui implements Listener {
         inventory.setItem(SLOT_CLEAR, clear);
 
         player.openInventory(inventory);
+    }
+
+    private void decorate(Inventory inventory) {
+        ItemStack filler = new ItemStack(Material.GRAY_STAINED_GLASS_PANE);
+        ItemMeta meta = filler.getItemMeta();
+        if (meta != null) {
+            meta.displayName(Msg.mini(""));
+            filler.setItemMeta(meta);
+        }
+        for (int i = 0; i < SIZE; i++) {
+            inventory.setItem(i, filler.clone());
+        }
     }
 
     private ItemStack layoutItem(com.litebrawl.Settings.KitLayout layout, boolean selected) {
@@ -240,15 +265,22 @@ public final class PersonalGui implements Listener {
             return;
         }
 
-        if (slot >= 9 && slot < 9 + CATEGORIES.length) {
-            cycle(player, CATEGORIES[slot - 9]);
-            open(player);
-            return;
+        for (int i = 0; i < CATEGORY_SLOTS.length; i++) {
+            if (slot == CATEGORY_SLOTS[i]) {
+                player.closeInventory();
+                plugin.cosmeticGui().openCategory(player, CATEGORIES[i], 0);
+                return;
+            }
         }
 
         if (slot == 34) {
             player.closeInventory();
             plugin.boardPanel().open(player);
+            return;
+        }
+
+        if (slot == SLOT_PRIVATE_ROOM) {
+            openPrivateRoomEntry(player);
             return;
         }
 
@@ -292,6 +324,94 @@ public final class PersonalGui implements Listener {
             Msg.info(player, plugin.settings().prefix(), "<gray>已卸下全部外观。</gray>");
             open(player);
         }
+    }
+
+    private boolean showPrivateRoomEntry(Player player) {
+        if (plugin.privateRooms() == null || !plugin.settings().privateRoomEnabled()
+                || !player.hasPermission("litebrawl.private-room.create")) {
+            return false;
+        }
+        return plugin.privateRooms().isInRoom(player) || !plugin.game().isPlaying(player);
+    }
+
+    private ItemStack privateRoomItem(Player player) {
+        var room = plugin.privateRooms().roomOf(player.getUniqueId());
+        if (room != null) {
+            return simple(Material.NETHER_STAR, "<gold>私人房间管理</gold>",
+                    "<gray>当前房间：<white>" + room.id() + "</white></gray>",
+                    "<gray>成员：<white>" + room.members().size() + "</white> 人</gray>",
+                    "<yellow>点击打开独立管理界面</yellow>");
+        }
+        var team = plugin.teams().teamOf(player.getUniqueId());
+        if (team != null && !team.leader().equals(player.getUniqueId())) {
+            return simple(Material.GRAY_DYE, "<gray>私人房间</gray>",
+                    "<red>只有组队长可以创建私人房间</red>",
+                    "<dark_gray>请让队长打开个人设置</dark_gray>");
+        }
+        if (!plugin.profiles().isAvailable(player.getUniqueId())) {
+            return simple(Material.GRAY_DYE, "<gray>私人房间</gray>",
+                    "<red>玩家数据尚未加载完成</red>");
+        }
+        var profile = plugin.profiles().get(player);
+        long cost = plugin.settings().privateRoomCost();
+        return profile.privateRoomUnlocked()
+                ? simple(Material.ENDER_PEARL, "<gold>私人房间</gold>",
+                "<green>已永久解锁</green>",
+                "<gray>点击立即克隆当前地图</gray>",
+                "<yellow>点击创建</yellow>")
+                : simple(Material.ENDER_PEARL, "<gold>开通私人房间</gold>",
+                "<gray>首次需要 <gold>" + cost + "</gold> 硬币</gray>",
+                "<gray>当前硬币：<gold>" + profile.getCoins() + "</gold></gray>",
+                profile.getCoins() >= cost
+                        ? "<yellow>点击直接开通并创建</yellow>"
+                        : "<red>硬币不足</red>");
+    }
+
+    private void openPrivateRoomEntry(Player player) {
+        if (plugin.privateRooms() == null || !plugin.settings().privateRoomEnabled()
+                || !player.hasPermission("litebrawl.private-room.create")) {
+            Msg.info(player, plugin.settings().prefix(),
+                    "<red>你没有创建私人房间的权限。</red>");
+            return;
+        }
+        var room = plugin.privateRooms().roomOf(player.getUniqueId());
+        if (room != null) {
+            player.closeInventory();
+            plugin.privateRoomGui().open(player);
+            return;
+        }
+        if (plugin.game().isPlaying(player)) {
+            Msg.info(player, plugin.settings().prefix(),
+                    "<red>请先回到公共大厅，再创建私人房间。</red>");
+            return;
+        }
+        var team = plugin.teams().teamOf(player.getUniqueId());
+        if (team != null && !team.leader().equals(player.getUniqueId())) {
+            Msg.info(player, plugin.settings().prefix(),
+                    "<red>只有组队长可以创建私人房间。</red>");
+            return;
+        }
+        if (!plugin.profiles().isAvailable(player.getUniqueId())) {
+            Msg.info(player, plugin.settings().prefix(),
+                    "<red>玩家数据尚未加载完成，请稍后重试。</red>");
+            return;
+        }
+        var profile = plugin.profiles().get(player);
+        long cost = plugin.settings().privateRoomCost();
+        if (!profile.privateRoomUnlocked() && profile.getCoins() < cost) {
+            Msg.info(player, plugin.settings().prefix(),
+                    "<red>首次开通需要 <gold>%cost%</gold> 硬币，当前只有 <gold>%have%</gold>。</red>",
+                    "cost", String.valueOf(cost), "have", String.valueOf(profile.getCoins()));
+            return;
+        }
+        player.closeInventory();
+        Msg.info(player, plugin.settings().prefix(),
+                profile.privateRoomUnlocked()
+                        ? "<gray>已永久解锁，正在克隆当前地图，请稍候…</gray>"
+                        : "<gray>正在开通并克隆当前地图，请稍候…</gray>");
+        plugin.privateRooms().create(player, result -> Msg.info(player, plugin.settings().prefix(),
+                result.success() ? "<green>%message%</green>" : "<red>%message%</red>",
+                "message", result.message()));
     }
 
     @EventHandler

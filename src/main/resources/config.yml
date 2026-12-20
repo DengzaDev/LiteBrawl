@@ -77,6 +77,43 @@ spawn:
   scan-y-min: -64
   scan-y-max: 320
 
+# ---------------- 地图工具 ----------------
+map-tools:
+  # 区域快照最多包含多少方块，避免管理员误选超大区域把内存和磁盘打满
+  max-region-blocks: 200000
+  # 每 tick 最多读取/修改多少方块，数值越小越平滑、耗时越长
+  blocks-per-tick: 4096
+
+# ---------------- 私人房间 ----------------
+private-room:
+  enabled: true
+  # 每名玩家首次开通私人房间需要支付的硬币；支付一次后永久解锁，以后创建免费
+  cost: 999999
+  max-duration-minutes: 60
+  # 房间内没有玩家后多久自动关闭并删除克隆世界
+  empty-close-seconds: 60
+  # 克隆单个世界允许占用的最大磁盘空间，防止误克隆超大世界
+  max-copy-megabytes: 512
+  world-prefix: "lbr_private_"
+  # 新房间默认开启免费商店；房主可在房间内用 /private settings free-shop off 关闭
+  free-shop: true
+  # 聊天、死亡/击杀、赏金、连杀、地图轮换和公共加成播报按房间隔离；
+  # 管理员的 /lb hotfix 全服广播始终跨频道
+  isolate-messages: true
+
+# ---------------- 对局回放 ----------------
+replay:
+  enabled: true
+  # 公共地图有玩家在战场时自动分段录制；性能敏感服务器可保持关闭并手动 /lb replay start
+  auto-record: false
+  # 每隔多少 tick 采样一次位置
+  sample-ticks: 2
+  # 单段回放最长多少秒，超过后自动切成下一段
+  max-seconds: 120
+  max-file-megabytes: 32
+  # 最多保留多少份回放，超出的从旧到新删除
+  keep: 20
+
 # ---------------- 规则 ----------------
 rules:
   keep-inventory: true
@@ -89,7 +126,7 @@ rules:
   # 清理世界里已经存在的生物（从存档区块读出来的旧怪不会触发生成事件）
   remove-existing-mobs: true
   # 兜底清理间隔（秒）
-  mob-cleanup-seconds: 10
+  mob-cleanup-seconds: 30
   allow-item-drop: false
   fall-damage: true
   death-message: "<gray>%victim%</gray> <dark_gray>被</dark_gray> <white>%killer%</white> <dark_gray>击败了</dark_gray>"
@@ -238,8 +275,10 @@ combat:
   # 取消攻击冷却（原版 1.9+ 的攻击间隔），拉到很高就是 1.8 手感
   no-attack-cooldown: true
   attack-speed: 1024.0
-  # 击退倍率：1.0 = 原版，0.5 = 击退减半，1.5 = 击退加强
+  # 水平击退倍率：1.0 = 原版，0.5 = 击退减半，1.5 = 击退加强
   knockback-multiplier: 1.0
+  # 垂直击退单独控制，调整水平击退时不会顺带把挑飞高度改坏
+  knockback-vertical-multiplier: 1.0
   # 尝试还原 1.8 命中音效（1.8 random.successful_hit 与现版经验球音效同素材）。
   # 原版 1.9+ 预测音效无法由 Bukkit 静默；此项会额外播放经典命中声作为补偿。
   legacy-attack-sound: true
@@ -248,6 +287,11 @@ combat:
   # 战斗模式：玩家互相造成伤害后进入，期间禁止 /spawn、返回大厅、开商店
   tag-seconds: 15
   tag-notify: true
+  # 战斗中掉线时，把本次击杀与奖励记给最近造成伤害的玩家
+  disconnect-kill-credit: true
+  # 旧版“珍珠越界”实验已停用；边界始终与原版一致、客户端可见且不可穿越
+  pearls-cross-world-border: false
+  pearl-border-margin: 128.0
   # 箭矢落地后多少秒清除（拾取一律禁止）
   arrow-ground-seconds: 3
 

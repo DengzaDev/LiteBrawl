@@ -1,6 +1,7 @@
 package com.litebrawl.board;
 
 import com.litebrawl.LiteBrawlPlugin;
+import com.litebrawl.compat.PlatformScheduler;
 import com.litebrawl.data.Period;
 import com.litebrawl.data.Profile;
 import com.litebrawl.util.Msg;
@@ -90,12 +91,12 @@ public final class BoardPanelGui implements Listener {
             period = Period.ALL;
         }
         Period selected = period;
-        plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> {
+        PlatformScheduler.runAsync(plugin, () -> {
             List<Profile> top = plugin.profiles().topPeriod(selected, stat.column, LIST_SIZE);
             if (!plugin.isEnabled()) {
                 return;
             }
-            plugin.getServer().getScheduler().runTask(plugin, () -> {
+            PlatformScheduler.runEntity(plugin, player, () -> {
                 if (player.isOnline() && isCurrent(player, stat, selected)) {
                     render(player, stat, selected, top);
                 }

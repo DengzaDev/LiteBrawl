@@ -1,6 +1,7 @@
 package com.litebrawl.data;
 
 import com.litebrawl.LiteBrawlPlugin;
+import com.litebrawl.compat.PlatformScheduler;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 import org.bukkit.scheduler.BukkitTask;
@@ -37,7 +38,7 @@ public final class ProfileService {
     }
 
     private final Map<UUID, PendingSave> pendingSaves = new ConcurrentHashMap<>();
-    private BukkitTask autoSaveTask;
+    private PlatformScheduler.Handle autoSaveTask;
 
     public ProfileService(LiteBrawlPlugin plugin) {
         this.plugin = plugin;
@@ -136,7 +137,7 @@ public final class ProfileService {
         long token = loadSequence.incrementAndGet();
         loadTokens.put(uuid, token);
         try {
-            Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
+            PlatformScheduler.runAsync(plugin, () -> {
                 try {
                     load(uuid, name, token);
                 } finally {
@@ -167,7 +168,7 @@ public final class ProfileService {
         if (profile == null || !isAvailable(profile.getUuid())) {
             return;
         }
-        Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> save(profile));
+        PlatformScheduler.runAsync(plugin, () -> save(profile));
     }
 
     public void unload(Player player) {
@@ -185,7 +186,7 @@ public final class ProfileService {
         PendingSave pending = new PendingSave(profile, future);
         pendingSaves.put(uuid, pending);
         try {
-            Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
+            PlatformScheduler.runAsync(plugin, () -> {
                 try {
                     plugin.storage().save(profile);
                 } finally {
@@ -203,13 +204,13 @@ public final class ProfileService {
 
     public void startAutoSave() {
         long ticks = plugin.settings().storageSaveInterval() * 20L;
-        autoSaveTask = Bukkit.getScheduler().runTaskTimerAsynchronously(plugin, () -> {
+        autoSaveTask = PlatformScheduler.runAsyncTimer(plugin, ticks, ticks, () -> {
             for (Profile profile : cache.values()) {
                 if (profile.isDirty() && isAvailable(profile.getUuid())) {
                     plugin.storage().save(profile);
                 }
             }
-        }, ticks, ticks);
+        });
     }
 
     public void shutdown() {
@@ -280,7 +281,7 @@ public final class ProfileService {
         for (Period period : Period.tracked()) {
             keys.add(period.key());
         }
-        Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
+        PlatformScheduler.runAsync(plugin, () -> {
             for (String key : keys) {
                 plugin.storage().recordStat(uuid, name, key, column, 1);
             }
@@ -294,6 +295,11 @@ public final class ProfileService {
             return top(column, limit);
         }
         return plugin.storage().topPeriod(key, column, limit);
+    }
+
+    /** 会访问数据库；调用方必须放在异步线程。 */
+    public List<Profile> all() {
+        return plugin.storage().all();
     }
 
     /** 累计经验换算等级（1 级起步，0 经验）。 */

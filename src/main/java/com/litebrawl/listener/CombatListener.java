@@ -1,6 +1,7 @@
 package com.litebrawl.listener;
 
 import com.litebrawl.LiteBrawlPlugin;
+import com.litebrawl.compat.AuthMeCompat;
 import com.litebrawl.combat.LegacyAttackSoundService;
 import org.bukkit.Material;
 import org.bukkit.entity.Arrow;
@@ -12,6 +13,7 @@ import org.bukkit.event.Listener;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.entity.EntityPickupItemEvent;
 import org.bukkit.event.entity.ProjectileLaunchEvent;
+import org.bukkit.util.Vector;
 
 /** 伤害归属与箭袋补充。 */
 public final class CombatListener implements Listener {
@@ -25,11 +27,21 @@ public final class CombatListener implements Listener {
     /** 击退倍率（config: combat.knockback-multiplier），1.0 = 原版力度。 */
     @EventHandler
     public void onVelocity(org.bukkit.event.player.PlayerVelocityEvent event) {
-        double multiplier = plugin.settings().knockbackMultiplier();
-        if (Math.abs(multiplier - 1.0D) < 0.001D) {
+        double horizontal = plugin.settings().knockbackMultiplier();
+        double vertical = plugin.settings().knockbackVerticalMultiplier();
+        if (Math.abs(horizontal - 1.0D) < 0.001D
+                && Math.abs(vertical - 1.0D) < 0.001D) {
             return;
         }
-        event.setVelocity(event.getVelocity().multiply(multiplier));
+        Vector velocity = event.getVelocity();
+        double[] scaled = scaleKnockback(velocity.getX(), velocity.getY(), velocity.getZ(),
+                horizontal, vertical);
+        event.setVelocity(new Vector(scaled[0], scaled[1], scaled[2]));
+    }
+
+    static double[] scaleKnockback(double x, double y, double z,
+                                   double horizontal, double vertical) {
+        return new double[]{x * horizontal, y * vertical, z * horizontal};
     }
 
     @EventHandler(ignoreCancelled = true)
@@ -39,6 +51,11 @@ public final class CombatListener implements Listener {
         }
         Player attacker = resolveAttacker(event.getDamager());
         if (attacker == null || attacker.getUniqueId().equals(victim.getUniqueId())) {
+            return;
+        }
+        if (!AuthMeCompat.isAuthenticated(attacker)
+                || !AuthMeCompat.isAuthenticated(victim)) {
+            event.setCancelled(true);
             return;
         }
         // 大厅 / 非战场：只要有一方不在战场，就不允许互殴。
@@ -56,7 +73,9 @@ public final class CombatListener implements Listener {
         if (isCritical(attacker)) {
             event.setDamage(event.getDamage() / 1.5D);
         }
-        if (plugin.teams().sameTeam(attacker.getUniqueId(), victim.getUniqueId())) {
+        if (plugin.teams().sameTeam(attacker.getUniqueId(), victim.getUniqueId())
+                && (plugin.privateRooms() == null
+                || !plugin.privateRooms().allowsFriendlyFire(victim, attacker))) {
             event.setCancelled(true);
             return;
         }
@@ -64,8 +83,14 @@ public final class CombatListener implements Listener {
             event.setCancelled(true);
             return;
         }
+        if (plugin.privateRooms() != null) {
+            double multiplier = plugin.privateRooms().damageMultiplierFor(victim);
+            if (Math.abs(multiplier - 1.0D) >= 0.001D) {
+                event.setDamage(event.getDamage() * multiplier);
+            }
+        }
         if (event.getDamager() instanceof Player) {
-            LegacyAttackSoundService.play(plugin, victim.getLocation());
+            LegacyAttackSoundService.play(plugin, attacker, victim.getLocation());
         }
         plugin.combat().recordDamage(victim, attacker, event.getFinalDamage());
         plugin.combatTag().tag(victim);
@@ -104,6 +129,10 @@ public final class CombatListener implements Listener {
             return;
         }
         if (!(arrow.getShooter() instanceof Player player)) {
+            return;
+        }
+        if (!AuthMeCompat.isAuthenticated(player)) {
+            event.setCancelled(true);
             return;
         }
         if (!plugin.game().isPlaying(player)) {

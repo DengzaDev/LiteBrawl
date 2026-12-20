@@ -1,6 +1,7 @@
 package com.litebrawl.command;
 
 import com.litebrawl.LiteBrawlPlugin;
+import com.litebrawl.compat.AuthMeCompat;
 import com.litebrawl.api.event.LiteBrawlMapSwitchEvent;
 import com.litebrawl.board.BoardType;
 import com.litebrawl.data.Profile;
@@ -47,6 +48,13 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
             case "link" -> link(sender);
             case "cosmetic" -> cosmetic(sender, args);
             case "weaponname" -> weaponName(sender, args);
+            case "private" -> privateRoom(sender, args);
+            case "progress" -> progress(sender, args);
+            case "season" -> progress(sender, new String[]{"season"});
+            case "elorenking" -> progress(sender, new String[]{"leaderboard"});
+            case "duel" -> duel(sender,
+                    label.equalsIgnoreCase("rematch") && args.length == 0
+                            ? new String[]{"rematch"} : args);
             default -> {
             }
         }
@@ -81,6 +89,7 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
             case "backup" -> backup(sender, args);
             case "build" -> build(sender);
             case "kit" -> kitAdmin(sender, args);
+            case "replay" -> replay(sender, args);
             default -> help(sender);
         }
     }
@@ -101,6 +110,10 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
                 + "<newline><white>/litebrawl kit save|list|remove</white> <dark_gray>保存服务器装备预设</dark_gray>"
                 + "<newline><white>/litebrawl build</white> <dark_gray>开关建造模式（默认关闭，重启重置）</dark_gray>"
                 + "<newline><white>/litebrawl extension list|load|unload|reload</white> <dark_gray>管理本地扩展 JAR</dark_gray>"
+                + "<newline><white>/private create|leave|close|list|info|settings</white> <dark_gray>付费私人房间</dark_gray>"
+                + "<newline><white>/progress</white> <dark_gray>日/周任务、成就、赛季与 ELO 榜</dark_gray>"
+                + "<newline><white>/duel <玩家|accept|deny|rematch></white> <dark_gray>约战与重赛</dark_gray>"
+                + "<newline><white>/lb replay start|stop|list|play|stop-play|delete</white> <dark_gray>对局回放</dark_gray>"
                 + "<newline><white>/shop</white> <white>/stats</white> <white>/top</white> <white>/sb</white>");
     }
 
@@ -190,6 +203,7 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
                                 + "<newline><gray>下一步：站到出生点执行 </gray><white>/map setspawn</white>"
                                 + "<newline><gray>然后执行 </gray><white>/map scan</white><gray> 扫描绿宝石出生点</gray>",
                         "id", args[1]);
+                plugin.applyWorldRules();
                 // 顺带说明它不是当前地图时怎么切过去（否则玩家会以为"创建了却没生效"）
                 var createdMap = plugin.maps().byId(args[1]).orElse(null);
                 if (createdMap != null && !createdMap.id().equals(plugin.maps().activeId())) {
@@ -257,10 +271,18 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
 
     private void map(CommandSender sender, String[] args) {
         if (args.length == 0) {
-            msg(sender, "<gray>/map setspawn <dark_gray>|</dark_gray> /map scan <dark_gray>|</dark_gray> /map info <dark_gray>|</dark_gray> /map bar set|remove|list <榜单></gray>");
+            msg(sender, "<gray>/map wizard</gray> <dark_gray>·</dark_gray> <gray>/map setspawn</gray> <dark_gray>·</dark_gray> "
+                    + "<gray>/map scan</gray> <dark_gray>·</dark_gray> <gray>/map corner1|corner2</gray> <dark_gray>·</dark_gray> "
+                    + "<gray>/map snapshot|reset</gray>");
             return;
         }
         switch (args[0].toLowerCase(Locale.ROOT)) {
+            case "wizard" -> {
+                Player player = asPlayer(sender);
+                if (player != null) {
+                    plugin.mapWizard().open(player);
+                }
+            }
             case "setspawn" -> {
                 Player player = asPlayer(sender);
                 if (player == null) {
@@ -274,6 +296,66 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
                 msg(sender, "<green>出生点已设置为当前位置。</green>");
             }
             case "scan" -> scan(sender, args);
+            case "corner1", "corner2" -> {
+                Player player = asPlayer(sender);
+                if (player == null) {
+                    return;
+                }
+                int corner = args[0].equalsIgnoreCase("corner1") ? 1 : 2;
+                String error = plugin.maps().setRegionCorner(corner, player.getLocation());
+                msg(sender, error == null
+                                ? "<green>区域角点 %corner% 已设置为当前位置。</green>"
+                                : "<red>%error%</red>",
+                        "corner", String.valueOf(corner),
+                        "error", error == null ? "" : error);
+            }
+            case "region-reset" -> {
+                LiteMap map = plugin.maps().active().orElse(null);
+                if (map == null) {
+                    msg(sender, "<red>没有激活的地图。</red>");
+                    return;
+                }
+                boolean next;
+                if (args.length >= 2) {
+                    if (!args[1].equalsIgnoreCase("on") && !args[1].equalsIgnoreCase("off")) {
+                        msg(sender, "<red>用法: /map region-reset [on|off]</red>");
+                        return;
+                    }
+                    next = args[1].equalsIgnoreCase("on");
+                } else {
+                    next = !map.regionResetEnabled();
+                }
+                String error = plugin.maps().setRegionResetEnabled(next);
+                msg(sender, error == null
+                                ? "<green>区域重置已%state%</green>"
+                                : "<red>%error%</red>",
+                        "state", next ? "开启" : "关闭",
+                        "error", error == null ? "" : error);
+            }
+            case "snapshot" -> {
+                LiteMap map = plugin.maps().active().orElse(null);
+                if (map == null) {
+                    msg(sender, "<red>没有激活的地图。</red>");
+                    return;
+                }
+                msg(sender, "<gray>正在分批保存区域快照…</gray>");
+                plugin.regions().captureAsync(map,
+                        result -> replyRegionTask(sender, result));
+            }
+            case "reset" -> {
+                LiteMap map = plugin.maps().active().orElse(null);
+                if (map == null) {
+                    msg(sender, "<red>没有激活的地图。</red>");
+                    return;
+                }
+                if (!plugin.regions().hasSnapshot(map.id())) {
+                    msg(sender, "<red>还没有保存过区域快照。</red>");
+                    return;
+                }
+                msg(sender, "<gray>正在分批恢复区域快照…</gray>");
+                plugin.regions().restoreAsync(map,
+                        result -> replyRegionTask(sender, result));
+            }
             case "info" -> {
                 msg(sender, plugin.maps().describeActive());
                 int left = plugin.rotation().remainingSeconds();
@@ -291,6 +373,18 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
             }
             case "bar" -> bar(sender, args);
             default -> msg(sender, "<red>未知子命令。</red>");
+        }
+    }
+
+    private void replyRegionTask(CommandSender sender,
+                                 com.litebrawl.map.RegionSnapshotService.Result result) {
+        Runnable reply = () -> msg(sender, result.success()
+                        ? "<green>%message%</green>" : "<red>%message%</red>",
+                "message", result.message());
+        if (sender instanceof Player player) {
+            com.litebrawl.compat.PlatformScheduler.runEntity(plugin, player, reply);
+        } else {
+            reply.run();
         }
     }
 
@@ -414,7 +508,7 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
 
     private void weaponName(CommandSender sender, String[] args) {
         Player player = asPlayer(sender);
-        if (player == null) {
+        if (player == null || !requireAuthenticated(player)) {
             return;
         }
         if (args.length < 3) {
@@ -499,13 +593,18 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
         com.litebrawl.data.Period period = args.length > 1
                 ? com.litebrawl.data.Period.byId(args[1])
                 : type.period();
-        plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> {
+        com.litebrawl.compat.PlatformScheduler.runAsync(plugin, () -> {
             List<Profile> top = plugin.profiles().topPeriod(period, type.column(), 10);
             if (!plugin.isEnabled()) {
                 return;
             }
-            plugin.getServer().getScheduler().runTask(plugin,
-                    () -> sendLeaderboard(sender, type, period, top));
+            if (sender instanceof Player player) {
+                com.litebrawl.compat.PlatformScheduler.runEntity(plugin, player,
+                        () -> sendLeaderboard(sender, type, period, top));
+            } else {
+                com.litebrawl.compat.PlatformScheduler.run(plugin,
+                        () -> sendLeaderboard(sender, type, period, top));
+            }
         });
     }
 
@@ -536,12 +635,21 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
     /** /spawn：回出生点，战斗中不允许。 */
     private void spawn(CommandSender sender) {
         Player player = asPlayer(sender);
-        if (player == null) {
+        if (player == null || !requireAuthenticated(player)) {
             return;
         }
         if (plugin.combatTag().inCombat(player)) {
             msg(sender, "<red>战斗中无法返回出生点</red> <dark_gray>·</dark_gray> <gray>%seconds% 秒后可以</gray>",
                     "seconds", String.valueOf(plugin.combatTag().remainingSeconds(player)));
+            return;
+        }
+        if (plugin.privateRooms() != null && plugin.privateRooms().isInRoom(player)) {
+            if (plugin.privateRooms().leaveRound(player)) {
+                plugin.game().enterPrivateLobby(player);
+                msg(player, "<gray>已退出当前回合。</gray>");
+                return;
+            }
+            plugin.game().enterPrivateLobby(player);
             return;
         }
         plugin.game().prepareLobby(player);
@@ -717,7 +825,7 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
 
     private void team(CommandSender sender, String[] args) {
         Player player = asPlayer(sender);
-        if (player == null) {
+        if (player == null || !requireAuthenticated(player)) {
             return;
         }
         if (args.length == 0) {
@@ -761,10 +869,14 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
 
     private void cosmetic(CommandSender sender, String[] args) {
         Player player = asPlayer(sender);
-        if (player == null) {
+        if (player == null || !requireAuthenticated(player)) {
             return;
         }
-        if (args.length == 0 || args[0].equalsIgnoreCase("list")) {
+        if (args.length == 0 || args[0].equalsIgnoreCase("gui")) {
+            plugin.cosmeticGui().open(player);
+            return;
+        }
+        if (args[0].equalsIgnoreCase("list")) {
             var owned = plugin.cosmetics().ownedOf(player);
             if (owned.isEmpty()) {
                 msg(sender, "<gray>你还没有任何外观，去 <white>/shop</white> 看看。</gray>");
@@ -804,7 +916,7 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
                 plugin.cosmetics().unequip(player, type);
                 msg(sender, "<gray>已卸下 %type%</gray>", "type", type.label());
             }
-            default -> msg(sender, "<gray>/cosmetic <list|equip <id>|off <类型>></gray>");
+            default -> msg(sender, "<gray>/cosmetic <gui|list|equip <id>|off <类型>></gray>");
         }
     }
 
@@ -1310,10 +1422,15 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
         }
         msg(sender, "<gray>正在备份…</gray>");
         // 备份是纯 IO，放异步；结果再切回主线程发给玩家
-        plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> {
+        com.litebrawl.compat.PlatformScheduler.runAsync(plugin, () -> {
             String result = plugin.backups().create("手动");
-            plugin.getServer().getScheduler().runTask(plugin,
-                    () -> msg(sender, "<green>%result%</green>", "result", result));
+            if (sender instanceof Player player) {
+                com.litebrawl.compat.PlatformScheduler.runEntity(plugin, player,
+                        () -> msg(sender, "<green>%result%</green>", "result", result));
+            } else {
+                com.litebrawl.compat.PlatformScheduler.run(plugin,
+                        () -> msg(sender, "<green>%result%</green>", "result", result));
+            }
         });
     }
 
@@ -1365,11 +1482,385 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
                 "total", String.valueOf(plugin.bots().count()));
     }
 
-    private Player asPlayer(CommandSender sender) {        if (sender instanceof Player player) {
+    private void privateRoom(CommandSender sender, String[] args) {
+        if (sender instanceof Player player && !requireAuthenticated(player)) {
+            return;
+        }
+        if (args.length == 0) {
+            msg(sender, "<gray>/private gui <dark_gray>|</dark_gray> create <dark_gray>|</dark_gray> join <邀请码> <dark_gray>|</dark_gray> leave <dark_gray>|</dark_gray> "
+                    + "close [房间id] <dark_gray>|</dark_gray> list <dark_gray>|</dark_gray> info <dark_gray>|</dark_gray> "
+                    + "settings [键] [on|off]"
+                    + "<newline><gray>管理员：/private unlock <在线玩家></gray>");
+            return;
+        }
+        String sub = args[0].toLowerCase(Locale.ROOT);
+        if (!sub.equals("close") && !sub.equals("unlock") && !sub.equals("settings")
+                && !sub.equals("join")
+                && args.length > 1) {
+            msg(sender, sub.equals("create")
+                    ? "<red>/private create 不接受玩家参数。</red> <gray>先组队，然后由队长直接执行即可带入在线队员。</gray>"
+                    : "<red>/private %sub% 不接受额外参数。</red>", "sub", sub);
+            return;
+        }
+        if (sub.equals("close") && args.length > 2) {
+            msg(sender, "<red>用法: /private close [房间id]</red>");
+            return;
+        }
+        if (sub.equals("join") && args.length != 2) {
+            msg(sender, "<red>用法: /private join <邀请码></red>");
+            return;
+        }
+        if (sub.equals("settings") && args.length != 1 && args.length != 3) {
+            msg(sender, "<red>用法: /private settings [friendly-fire|immediate-respawn|fall-damage|free-shop|code-join] [on|off]，或 /private settings damage <0.5|1|2></red>");
+            return;
+        }
+        switch (sub) {
+            case "gui" -> {
+                Player player = asPlayer(sender);
+                if (player != null) {
+                    plugin.privateRoomGui().open(player);
+                }
+            }
+            case "join" -> {
+                Player player = asPlayer(sender);
+                if (player == null) {
+                    return;
+                }
+                var result = plugin.privateRooms().join(player, args[1]);
+                msg(player, result.success() ? "<green>%message%</green>"
+                                : "<red>%message%</red>",
+                        "message", result.message());
+            }
+            case "create" -> {
+                Player player = asPlayer(sender);
+                if (player == null) {
+                    return;
+                }
+                boolean unlocked = plugin.profiles().get(player).privateRoomUnlocked();
+                msg(player, unlocked
+                                ? "<gray>你已永久解锁私人房间，本次创建免费，正在克隆当前地图…</gray>"
+                                : "<gray>首次开通私人房间需要 <gold>%cost%</gold> 硬币，成功后永久免费；正在克隆当前地图…</gray>",
+                        "cost", String.valueOf(plugin.settings().privateRoomCost()));
+                plugin.privateRooms().create(player, result -> msg(player,
+                        result.success() ? "<green>%message%</green>"
+                                : "<red>%message%</red>",
+                        "message", result.message()));
+            }
+            case "leave" -> {
+                Player player = asPlayer(sender);
+                if (player != null && !plugin.privateRooms().leave(player)) {
+                    msg(player, "<red>你不在私人房间里。</red>");
+                }
+            }
+            case "ready" -> {
+                Player player = asPlayer(sender);
+                if (player != null && !plugin.privateRooms().toggleReady(player)) {
+                    msg(player, "<red>当前无法切换准备状态。</red>");
+                }
+            }
+            case "start" -> {
+                Player player = asPlayer(sender);
+                if (player == null) {
+                    return;
+                }
+                var room = plugin.privateRooms().roomOf(player.getUniqueId());
+                if (room == null) {
+                    msg(player, "<red>你不在私人房间里。</red>");
+                    return;
+                }
+                var result = plugin.privateRooms().startRound(room, player);
+                msg(player, result.success() ? "<green>%message%</green>"
+                                : "<red>%message%</red>",
+                        "message", result.message());
+            }
+            case "close" -> {
+                var room = plugin.privateRooms().rooms().stream()
+                        .filter(candidate -> args.length < 2
+                                ? sender instanceof Player player
+                                && candidate.owner().equals(player.getUniqueId())
+                                : candidate.id().equalsIgnoreCase(args[1]))
+                        .findFirst().orElse(null);
+                if (room == null) {
+                    msg(sender, "<red>找不到可关闭的私人房间。</red>");
+                    return;
+                }
+                if (sender instanceof Player player
+                        && !room.owner().equals(player.getUniqueId())
+                        && !player.hasPermission("litebrawl.private-room.admin")) {
+                    msg(sender, "<red>只有房主或管理员可以关闭该房间。</red>");
+                    return;
+                }
+                plugin.privateRooms().close(room, "房主关闭");
+                msg(sender, "<green>私人房间 %id% 正在关闭。</green>", "id", room.id());
+            }
+            case "list" -> {
+                var rooms = plugin.privateRooms().rooms();
+                if (rooms.isEmpty()) {
+                    msg(sender, "<gray>当前没有私人房间。</gray>");
+                    return;
+                }
+                StringBuilder builder = new StringBuilder("<gray>—— 私人房间 ——</gray>");
+                for (var room : rooms) {
+                    builder.append("<newline><white>").append(room.id()).append("</white>")
+                            .append(" <gray>房主=").append(room.ownerName()).append("</gray>")
+                            .append(" <gray>人数=").append(room.members().size()).append("</gray>")
+                            .append(" <dark_gray>").append(room.sourceMapId()).append("</dark_gray>");
+                }
+                msg(sender, builder.toString());
+            }
+            case "info" -> {
+                Player player = asPlayer(sender);
+                if (player == null) {
+                    return;
+                }
+                var room = plugin.privateRooms().roomOf(player.getUniqueId());
+                if (room == null) {
+                    msg(player, "<gray>你不在私人房间里。</gray>");
+                    return;
+                }
+                msg(player, "<gray>房间 <white>%id%</white> · 房主 <white>%owner%</white> · "
+                                + "来源地图 <white>%map%</white> · 邀请码 <gold>%code%</gold> · "
+                                + "人数 <white>%players%</white></gray>",
+                        "id", room.id(), "owner", room.ownerName(),
+                        "map", room.sourceMapId(),
+                        "code", room.joinCode(),
+                        "players", String.valueOf(room.members().size()));
+            }
+            case "settings" -> {
+                Player player = asPlayer(sender);
+                if (player == null) {
+                    return;
+                }
+                var room = plugin.privateRooms().roomOf(player.getUniqueId());
+                if (room == null) {
+                    msg(player, "<red>你不在私人房间里。</red>");
+                    return;
+                }
+                if (args.length == 1) {
+                    msg(player, "<gray>房间设置：友军伤害 %ff% · 立即重生 %respawn% · 摔落伤害 %fall% · 免费商店 %shop% · 邀请码加入 %codejoin% · PvP伤害 %damage%x</gray>"
+                                    + "<newline><gray>/private settings <键> <on|off>；damage 使用 0.5 / 1 / 2</gray>",
+                            "ff", room.friendlyFire() ? "开启" : "关闭",
+                            "respawn", room.immediateRespawn() ? "开启" : "关闭",
+                            "fall", room.fallDamage() ? "开启" : "关闭",
+                            "shop", room.freeShop() ? "开启" : "关闭",
+                            "codejoin", room.codeJoin() ? "开启" : "关闭",
+                            "damage", String.valueOf(room.pvpDamageMultiplier()));
+                    return;
+                }
+                if (!room.owner().equals(player.getUniqueId())
+                        && !player.hasPermission("litebrawl.private-room.admin")) {
+                    msg(player, "<red>只有房主或管理员可以修改房间设置。</red>");
+                    return;
+                }
+                String key = args[1].toLowerCase(Locale.ROOT);
+                if (key.equals("damage")) {
+                    Double multiplier = parseDamageMultiplier(args[2]);
+                    if (multiplier == null) {
+                        msg(player, "<red>伤害倍率只能是 0.5、1 或 2。</red>");
+                        return;
+                    }
+                    room.setPvpDamageMultiplier(multiplier);
+                    msg(player, "<green>已把房间 PvP 伤害倍率设置为 %value%x</green>",
+                            "value", String.valueOf(room.pvpDamageMultiplier()));
+                    return;
+                }
+                Boolean value = toggleValue(args[2]);
+                if (value == null) {
+                    msg(player, "<red>设置值只能是 on 或 off。</red>");
+                    return;
+                }
+                String label = switch (key) {
+                    case "friendly-fire" -> {
+                        room.setFriendlyFire(value);
+                        yield "友军伤害";
+                    }
+                    case "immediate-respawn" -> {
+                        room.setImmediateRespawn(value);
+                        yield "立即重生";
+                    }
+                    case "fall-damage" -> {
+                        room.setFallDamage(value);
+                        yield "摔落伤害";
+                    }
+                    case "free-shop" -> {
+                        room.setFreeShop(value);
+                        yield "免费商店";
+                    }
+                    case "code-join" -> {
+                        room.setCodeJoin(value);
+                        yield "邀请码加入";
+                    }
+                    default -> null;
+                };
+                if (label == null) {
+                    msg(player, "<red>未知房间设置，可用：friendly-fire / immediate-respawn / fall-damage / free-shop / code-join / damage</red>");
+                    return;
+                }
+                msg(player, "<green>已把 %label% 设置为 %state%</green>",
+                        "label", label, "state", value ? "开启" : "关闭");
+            }
+            case "unlock" -> {
+                if (!sender.hasPermission("litebrawl.private-room.admin")) {
+                    msg(sender, "<red>你没有管理员权限。</red>");
+                    return;
+                }
+                if (args.length != 2) {
+                    msg(sender, "<red>用法: /private unlock <在线玩家></red>");
+                    return;
+                }
+                Player target = Bukkit.getPlayerExact(args[1]);
+                if (target == null) {
+                    msg(sender, "<red>找不到在线玩家: %player%</red>", "player", args[1]);
+                    return;
+                }
+                if (!plugin.profiles().isAvailable(target.getUniqueId())) {
+                    msg(sender, "<red>该玩家数据尚未加载。</red>");
+                    return;
+                }
+                Profile profile = plugin.profiles().get(target);
+                if (profile.privateRoomUnlocked()) {
+                    msg(sender, "<yellow>%player% 已经永久解锁私人房间。</yellow>",
+                            "player", target.getName());
+                    return;
+                }
+                profile.setPrivateRoomUnlocked(true);
+                plugin.profiles().saveAsync(profile);
+                msg(sender, "<green>已为 %player% 补登记私人房间永久解锁。</green>",
+                        "player", target.getName());
+            }
+            default -> msg(sender, "<red>未知子命令。</red>");
+        }
+    }
+
+    private void replay(CommandSender sender, String[] args) {
+        if (args.length < 2) {
+            msg(sender, "<gray>/lb replay start [名称] <dark_gray>|</dark_gray> stop <dark_gray>|</dark_gray> "
+                    + "list <dark_gray>|</dark_gray> play <id> <dark_gray>|</dark_gray> stop-play <dark_gray>|</dark_gray> delete <id></gray>");
+            return;
+        }
+        switch (args[1].toLowerCase(Locale.ROOT)) {
+            case "start" -> {
+                String id = args.length > 2 ? args[2] : "manual";
+                var result = plugin.replays().startManual(id);
+                msg(sender, result.success() ? "<green>%message%</green>" : "<red>%message%</red>",
+                        "message", result.message());
+            }
+            case "stop" -> {
+                msg(sender, "<gray>正在保存回放…</gray>");
+                plugin.replays().stopManual(result -> replyReplayTask(sender, result));
+            }
+            case "list" -> {
+                var list = plugin.replays().list();
+                if (list.isEmpty()) {
+                    msg(sender, "<gray>还没有保存的回放。</gray>");
+                    return;
+                }
+                StringBuilder builder = new StringBuilder("<gray>—— 回放列表 ——</gray>");
+                for (var item : list) {
+                    builder.append("<newline><white>").append(item.id()).append("</white>")
+                            .append(" <dark_gray>").append(item.size() / 1024L).append(" KB</dark_gray>");
+                }
+                msg(sender, builder.toString());
+            }
+            case "play" -> {
+                if (args.length < 3) {
+                    msg(sender, "<red>用法: /lb replay play <id></red>");
+                    return;
+                }
+                Player viewer = sender instanceof Player player ? player : null;
+                plugin.replays().play(viewer, args[2],
+                        result -> replyReplayTask(sender, result));
+            }
+            case "stop-play" -> msg(sender, plugin.replays().stopPlayback()
+                    ? "<green>回放已停止。</green>" : "<gray>当前没有正在播放的回放。</gray>");
+            case "delete" -> {
+                if (args.length < 3) {
+                    msg(sender, "<red>用法: /lb replay delete <id></red>");
+                    return;
+                }
+                var result = plugin.replays().delete(args[2]);
+                msg(sender, result.success() ? "<green>%message%</green>" : "<red>%message%</red>",
+                        "message", result.message());
+            }
+            default -> msg(sender, "<red>未知回放子命令。</red>");
+        }
+    }
+
+    private void progress(CommandSender sender, String[] args) {
+        Player player = asPlayer(sender);
+        if (player == null || !requireAuthenticated(player)) {
+            return;
+        }
+        plugin.progressionGui().open(player,
+                com.litebrawl.progress.ProgressionGui.Page.byName(
+                        args.length == 0 ? null : args[0]));
+    }
+
+    private void duel(CommandSender sender, String[] args) {
+        Player player = asPlayer(sender);
+        if (player == null || !requireAuthenticated(player)) {
+            return;
+        }
+        if (args.length == 0) {
+            msg(player, "<gray>/duel <玩家></gray> <dark_gray>·</dark_gray> "
+                    + "<gray>/duel accept</gray> <dark_gray>·</dark_gray> "
+                    + "<gray>/duel deny</gray> <dark_gray>·</dark_gray> "
+                    + "<gray>/duel rematch</gray> <dark_gray>·</dark_gray> "
+                    + "<gray>/duel info</gray>");
+            return;
+        }
+        String action = args[0].toLowerCase(Locale.ROOT);
+        String error;
+        switch (action) {
+            case "accept" -> error = plugin.duels().accept(player);
+            case "deny" -> error = plugin.duels().deny(player);
+            case "rematch" -> error = plugin.duels().rematch(player);
+            case "info" -> {
+                msg(player, plugin.duels().status(player));
+                return;
+            }
+            default -> {
+                Player target = Bukkit.getPlayerExact(args[0]);
+                if (target == null) {
+                    msg(player, "<red>找不到在线玩家：%player%</red>",
+                            "player", args[0]);
+                    return;
+                }
+                error = plugin.duels().request(player, target);
+            }
+        }
+        if (error != null) {
+            msg(player, "<red>%error%</red>", "error", error);
+        }
+    }
+
+    private void replyReplayTask(CommandSender sender,
+                                 com.litebrawl.replay.ReplayService.Result result) {
+        Runnable reply = () -> msg(sender, result.success()
+                        ? "<green>%message%</green>" : "<red>%message%</red>",
+                "message", result.message());
+        if (sender instanceof Player player) {
+            com.litebrawl.compat.PlatformScheduler.runEntity(plugin, player, reply);
+        } else {
+            reply.run();
+        }
+    }
+
+    private Player asPlayer(CommandSender sender) {
+        if (sender instanceof Player player) {
             return player;
         }
         msg(sender, "<red>该命令只能由玩家执行。</red>");
         return null;
+    }
+
+    private boolean requireAuthenticated(Player player) {
+        if (AuthMeCompat.isAuthenticated(player)) {
+            return true;
+        }
+        Msg.info(player, plugin.settings().prefix(),
+                "<red>请先完成 AuthMe 登录，再使用游戏功能。</red>");
+        return false;
     }
 
     // ---------------- tab ----------------
@@ -1387,7 +1878,11 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
         }
         if (name.equals("map")) {
             if (args.length == 1) {
-                return filter(List.of("setspawn", "scan", "info", "bar"), args[0]);
+                return filter(List.of("wizard", "setspawn", "scan", "corner1", "corner2",
+                        "region-reset", "snapshot", "reset", "info", "bar", "next"), args[0]);
+            }
+            if (args.length == 2 && args[0].equalsIgnoreCase("region-reset")) {
+                return filter(List.of("on", "off"), args[1]);
             }
             if (args.length == 2 && args[0].equalsIgnoreCase("bar")) {
                 return filter(List.of("set", "remove", "list"), args[1]);
@@ -1426,6 +1921,14 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
                     && (args[1].equalsIgnoreCase("spawn") || args[1].equalsIgnoreCase("archer"))) {
                 return filter(List.of("1", "2", "4"), args[2]);
             }
+            if (args.length == 2 && args[0].equalsIgnoreCase("replay")) {
+                return filter(List.of("start", "stop", "list", "play", "stop-play", "delete"), args[1]);
+            }
+            if (args.length == 3 && args[0].equalsIgnoreCase("replay")
+                    && (args[1].equalsIgnoreCase("play") || args[1].equalsIgnoreCase("delete"))) {
+                return filter(plugin.replays().list().stream()
+                        .map(com.litebrawl.replay.ReplayService.Summary::id).toList(), args[2]);
+            }
         }
         if (name.equals("leaderboard")) {
             if (args.length == 1) {
@@ -1438,7 +1941,67 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
         if (name.equals("weaponname") && args.length == 1) {
             return filter(List.of("sword", "bow"), args[0]);
         }
+        if (name.equals("private")) {
+            if (args.length == 1) {
+                List<String> options = new ArrayList<>(
+                        List.of("gui", "create", "join", "leave", "ready", "start",
+                                "close", "list", "info", "settings"));
+                if (sender.hasPermission("litebrawl.private-room.admin")) {
+                    options.add("unlock");
+                }
+                return filter(options, args[0]);
+            }
+            if (args.length == 2 && args[0].equalsIgnoreCase("close")) {
+                return filter(plugin.privateRooms().rooms().stream()
+                        .map(com.litebrawl.room.PrivateRoomService.Room::id).toList(), args[1]);
+            }
+            if (args.length == 2 && args[0].equalsIgnoreCase("unlock")) {
+                return filter(Bukkit.getOnlinePlayers().stream()
+                        .map(Player::getName).toList(), args[1]);
+            }
+            if (args.length == 2 && args[0].equalsIgnoreCase("settings")) {
+                return filter(List.of("friendly-fire", "immediate-respawn", "fall-damage",
+                        "free-shop", "code-join", "damage"), args[1]);
+            }
+            if (args.length == 3 && args[0].equalsIgnoreCase("settings")) {
+                return filter(args[1].equalsIgnoreCase("damage")
+                        ? List.of("0.5", "1", "2") : List.of("on", "off"), args[2]);
+            }
+        }
+        if (name.equals("progress") && args.length == 1) {
+            return filter(List.of("daily", "weekly", "achievements", "season",
+                    "leaderboard", "history"), args[0]);
+        }
+        if (name.equals("duel") && args.length == 1) {
+            List<String> options = new ArrayList<>(
+                    List.of("accept", "deny", "rematch", "info"));
+            options.addAll(Bukkit.getOnlinePlayers().stream().map(Player::getName).toList());
+            return filter(options, args[0]);
+        }
         return List.of();
+    }
+
+    private static Double parseDamageMultiplier(String raw) {
+        if (raw == null) {
+            return null;
+        }
+        return switch (raw.trim().toLowerCase(Locale.ROOT)) {
+            case "0.5", ".5" -> 0.5D;
+            case "1", "1.0" -> 1.0D;
+            case "2", "2.0" -> 2.0D;
+            default -> null;
+        };
+    }
+
+    private static Boolean toggleValue(String raw) {
+        if (raw == null) {
+            return null;
+        }
+        return switch (raw.toLowerCase(Locale.ROOT)) {
+            case "on", "true", "1" -> Boolean.TRUE;
+            case "off", "false", "0" -> Boolean.FALSE;
+            default -> null;
+        };
     }
 
     private List<String> mapIds() {

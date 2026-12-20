@@ -1,6 +1,7 @@
 package com.litebrawl.scoreboard;
 
 import com.litebrawl.LiteBrawlPlugin;
+import com.litebrawl.compat.PlatformScheduler;
 import com.litebrawl.data.Profile;
 import com.litebrawl.data.ProfileService;
 import com.litebrawl.util.Msg;
@@ -16,6 +17,7 @@ import org.bukkit.scoreboard.Scoreboard;
 import org.bukkit.scoreboard.Team;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -24,6 +26,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 侧边栏记分板。
@@ -43,10 +46,10 @@ public final class ScoreboardService {
             LegacyComponentSerializer.builder().character('\u00A7').hexColors().build();
 
     private final LiteBrawlPlugin plugin;
-    private final Map<UUID, Session> sessions = new HashMap<>();
-    private final Set<UUID> hidden = new HashSet<>();
+    private final Map<UUID, Session> sessions = new ConcurrentHashMap<>();
+    private final Set<UUID> hidden = ConcurrentHashMap.newKeySet();
 
-    private BukkitTask task;
+    private PlatformScheduler.Handle task;
 
     public ScoreboardService(LiteBrawlPlugin plugin) {
         this.plugin = plugin;
@@ -61,6 +64,7 @@ public final class ScoreboardService {
         private final List<Component> rendered = new ArrayList<>();
         private final List<String> renderedText = new ArrayList<>();
         private int lineCount = -1;
+        private PlaceholderNeeds needs;
 
         private Session(Scoreboard scoreboard, Objective objective) {
             this.scoreboard = scoreboard;
@@ -71,9 +75,44 @@ public final class ScoreboardService {
     private record GlobalSnapshot(long alive, String map, String countdown) {
     }
 
-    private record PlayerSnapshot(Profile profile, ProfileService.LevelProgress progress, boolean playing,
+    private record PlayerSnapshot(Profile profile, ProfileService.LevelProgress progress,
                                   String status, String health, int arrows, int arrowsMax,
-                                  long bounty, int streak, int protection, String team) {
+                                  long bounty, int streak, int protection, String team, int combat) {
+    }
+
+    private record PlaceholderNeeds(boolean status, boolean health, boolean arrows,
+                                    boolean arrowsMax, boolean bounty, boolean streak,
+                                    boolean protection, boolean team, boolean combat) {
+
+        private static PlaceholderNeeds from(List<String> primary, List<String> footer) {
+            boolean status = false;
+            boolean health = false;
+            boolean arrows = false;
+            boolean arrowsMax = false;
+            boolean bounty = false;
+            boolean streak = false;
+            boolean protection = false;
+            boolean team = false;
+            boolean combat = false;
+            for (List<String> lines : List.of(primary, footer)) {
+                for (String line : lines) {
+                    if (line == null || line.indexOf('%') < 0) {
+                        continue;
+                    }
+                    status |= line.contains("%status%");
+                    health |= line.contains("%health%");
+                    arrows |= line.contains("%arrows%");
+                    arrowsMax |= line.contains("%arrows_max%");
+                    bounty |= line.contains("%bounty%");
+                    streak |= line.contains("%streak%");
+                    protection |= line.contains("%protection%");
+                    team |= line.contains("%team%");
+                    combat |= line.contains("%combat%");
+                }
+            }
+            return new PlaceholderNeeds(status, health, arrows, arrowsMax,
+                    bounty, streak, protection, team, combat);
+        }
     }
 
     // ---------------- 生命周期 ----------------
@@ -83,7 +122,7 @@ public final class ScoreboardService {
             return;
         }
         long period = Math.max(1, plugin.settings().sidebarUpdateSeconds()) * 20L;
-        task = Bukkit.getScheduler().runTaskTimer(plugin, this::tick, 20L, period);
+        task = PlatformScheduler.runTimer(plugin, 20L, period, this::tick);
     }
 
     public void stop() {
@@ -105,21 +144,23 @@ public final class ScoreboardService {
     public void restart() {
         stop();
         start();
-        for (Player player : Bukkit.getOnlinePlayers()) {
+        Collection<? extends Player> online = Bukkit.getOnlinePlayers();
+        GlobalSnapshot global = globalSnapshot(online);
+        for (Player player : online) {
             if (isEnabled(player)) {
-                update(player);
+                update(player, global);
             }
         }
     }
 
     private void tick() {
-        List<Player> online = List.copyOf(Bukkit.getOnlinePlayers());
+        Collection<? extends Player> online = Bukkit.getOnlinePlayers();
         GlobalSnapshot global = globalSnapshot(online);
-        for (Player player : Bukkit.getOnlinePlayers()) {
+        PlatformScheduler.forEachPlayer(plugin, online, player -> {
             if (isEnabled(player)) {
                 update(player, global);
             }
-        }
+        });
     }
 
     // ---------------- 开关 ----------------
@@ -146,7 +187,7 @@ public final class ScoreboardService {
     // ---------------- 渲染 ----------------
 
     public void update(Player player) {
-        update(player, globalSnapshot(List.copyOf(Bukkit.getOnlinePlayers())));
+        update(player, globalSnapshot(Bukkit.getOnlinePlayers()));
     }
 
     private void update(Player player, GlobalSnapshot global) {
@@ -197,29 +238,39 @@ public final class ScoreboardService {
         return new Session(scoreboard, objective);
     }
 
-    private GlobalSnapshot globalSnapshot(List<Player> online) {
-        long alive = online.stream().filter(plugin.game()::isPlaying).count();
+    private GlobalSnapshot globalSnapshot(Collection<? extends Player> online) {
+        long alive = 0L;
+        for (Player player : online) {
+            if (plugin.game().isPlaying(player)) {
+                alive++;
+            }
+        }
         return new GlobalSnapshot(alive,
                 plugin.maps().active().map(m -> m.displayName()).orElse("-"),
                 rotationCountdown());
     }
 
-    private PlayerSnapshot playerSnapshot(Player player, GlobalSnapshot global) {
+    private PlayerSnapshot playerSnapshot(Player player, PlaceholderNeeds needs) {
         Profile profile = plugin.profiles().get(player);
         boolean playing = plugin.game().isPlaying(player);
         ProfileService.LevelProgress progress =
                 plugin.profiles().levelProgress(profile.getExperience());
         return new PlayerSnapshot(profile,
                 progress,
-                playing,
-                playing ? plugin.settings().sidebarStatusPlaying() : plugin.settings().sidebarStatusIdle(),
-                String.format(Locale.ROOT, "%.1f", player.getHealth()),
-                plugin.quivers().count(player),
-                plugin.quivers().maxFor(player),
-                plugin.bounty().bounty(player.getUniqueId()),
-                plugin.bounty().streak(player.getUniqueId()),
-                plugin.protection().remainingSeconds(player),
-                plugin.teams().teamNameOf(player.getUniqueId()));
+                needs.status()
+                        ? (playing ? plugin.settings().sidebarStatusPlaying()
+                        : plugin.settings().sidebarStatusIdle())
+                        : "",
+                needs.health()
+                        ? String.format(Locale.ROOT, "%.1f", player.getHealth()) : "",
+                needs.arrows() ? plugin.quivers().count(player) : 0,
+                needs.arrowsMax()
+                        ? plugin.quivers().maxFor(player) : 0,
+                needs.bounty() ? plugin.bounty().bounty(player.getUniqueId()) : 0L,
+                needs.streak() ? plugin.bounty().streak(player.getUniqueId()) : 0,
+                needs.protection() ? plugin.protection().remainingSeconds(player) : 0,
+                needs.team() ? plugin.teams().teamNameOf(player.getUniqueId()) : "",
+                needs.combat() ? plugin.combatTag().remainingSeconds(player) : 0);
     }
 
     private void apply(Player player, Session session, GlobalSnapshot global) {
@@ -230,15 +281,19 @@ public final class ScoreboardService {
         // 行数变化（改配置后）需要重建，否则会残留旧行
         if (lineCount != session.lineCount) {
             rebuildLines(session, lineCount);
+            session.needs = PlaceholderNeeds.from(primary, footer);
         }
 
-        PlayerSnapshot personal = playerSnapshot(player, global);
+        PlaceholderNeeds needs = session.needs == null
+                ? PlaceholderNeeds.from(primary, footer) : session.needs;
+        PlayerSnapshot personal = playerSnapshot(player, needs);
+        String[] placeholders = placeholders(player, personal, global);
 
         for (int i = 0; i < lineCount; i++) {
             String template = i < primary.size()
                     ? primary.get(i)
                     : footer.get(i - primary.size());
-            String resolved = renderText(player, template, personal, global);
+            String resolved = renderText(template, placeholders);
             if (i < session.renderedText.size()
                     && Objects.equals(session.renderedText.get(i), resolved)) {
                 continue;
@@ -298,8 +353,7 @@ public final class ScoreboardService {
         return "lbl" + index;
     }
 
-    private String renderText(Player player, String template,
-                              PlayerSnapshot personal, GlobalSnapshot global) {
+    private String renderText(String template, String[] placeholders) {
         if (template == null || template.isBlank()) {
             return " ";
         }
@@ -308,11 +362,15 @@ public final class ScoreboardService {
         if (template.indexOf('%') < 0) {
             return template;
         }
+        return Msg.replace(template, placeholders);
+    }
+
+    private String[] placeholders(Player player, PlayerSnapshot personal, GlobalSnapshot global) {
         Profile profile = personal.profile();
         long experience = profile.getExperience();
         ProfileService.LevelProgress progress = personal.progress();
 
-        return Msg.replace(template,
+        return new String[]{
                 "player", player.getName(),
                 "status", personal.status(),
                 "level", String.valueOf(progress.level()),
@@ -337,7 +395,8 @@ public final class ScoreboardService {
                 "team", personal.team(),
                 "map", global.map(),
                 "countdown", global.countdown(),
-                "combat", String.valueOf(plugin.combatTag().remainingSeconds(player)));
+                "combat", String.valueOf(personal.combat())
+        };
     }
 
     static String upgradeTemplate(String template) {

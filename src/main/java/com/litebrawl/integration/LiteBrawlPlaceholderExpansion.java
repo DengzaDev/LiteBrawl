@@ -1,7 +1,9 @@
 package com.litebrawl.integration;
 
 import com.litebrawl.LiteBrawlPlugin;
+import com.litebrawl.compat.PlatformScheduler;
 import com.litebrawl.data.Profile;
+import com.litebrawl.progress.ProgressionService;
 import me.clip.placeholderapi.expansion.PlaceholderExpansion;
 import org.bukkit.Bukkit;
 import org.bukkit.OfflinePlayer;
@@ -41,7 +43,7 @@ public final class LiteBrawlPlaceholderExpansion extends PlaceholderExpansion {
         }
         if (!Bukkit.isPrimaryThread()) {
             try {
-                return Bukkit.getScheduler().callSyncMethod(
+                return PlatformScheduler.callSync(
                         plugin, () -> onMain(requested, params)).get(2, TimeUnit.SECONDS);
             } catch (Exception ex) {
                 return "";
@@ -93,6 +95,45 @@ public final class LiteBrawlPlaceholderExpansion extends PlaceholderExpansion {
                     : profile.setting("weapon-name-bow", "");
             case "online" -> String.valueOf(plugin.getServer().getOnlinePlayers().size());
             case "max_players" -> String.valueOf(plugin.getServer().getMaxPlayers());
+            case "private_room" -> {
+                var room = player == null || plugin.privateRooms() == null
+                        ? null : plugin.privateRooms().roomOf(player.getUniqueId());
+                yield room == null ? "" : room.id();
+            }
+            case "private_room_owner" -> {
+                var room = player == null || plugin.privateRooms() == null
+                        ? null : plugin.privateRooms().roomOf(player.getUniqueId());
+                yield room == null ? "" : room.ownerName();
+            }
+            case "replay_recording" -> String.valueOf(plugin.replays() != null
+                    && plugin.replays().isRecording());
+            case "replay_playing" -> String.valueOf(plugin.replays() != null
+                    && plugin.replays().isPlaying());
+            case "energy" -> player == null ? ""
+                    : String.valueOf(plugin.progression().energy(player));
+            case "elo", "season_elo" -> player == null ? ""
+                    : String.valueOf(plugin.progression().elo(player));
+            case "rank", "rank_name" -> player == null ? ""
+                    : plugin.progression().rankName(player);
+            case "rank_badge", "badge" -> player == null ? ""
+                    : plugin.progression().rankBadge(player);
+            case "season" -> player == null ? ""
+                    : plugin.progression().season(player).season();
+            case "season_wins" -> player == null ? ""
+                    : String.valueOf(plugin.progression().season(player).wins());
+            case "season_losses" -> player == null ? ""
+                    : String.valueOf(plugin.progression().season(player).losses());
+            case "season_games" -> player == null ? ""
+                    : String.valueOf(plugin.progression().season(player).games());
+            case "duel_last_opponent" -> player == null ? ""
+                    : plugin.progression().history(player).stream()
+                    .findFirst().map(ProgressionService.DuelHistoryEntry::opponent).orElse("");
+            case "duel_last_result" -> player == null ? ""
+                    : plugin.progression().history(player).stream().findFirst()
+                    .map(entry -> entry.win() ? "WIN" : "LOSS").orElse("");
+            case "duel_last_delta" -> player == null ? ""
+                    : plugin.progression().history(player).stream().findFirst()
+                    .map(entry -> String.valueOf(entry.eloDelta())).orElse("");
             default -> null;
         };
     }

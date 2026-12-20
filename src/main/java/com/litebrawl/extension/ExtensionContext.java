@@ -1,6 +1,7 @@
 package com.litebrawl.extension;
 
 import com.litebrawl.LiteBrawlPlugin;
+import com.litebrawl.compat.PlatformScheduler;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.TabCompleter;
 import org.bukkit.configuration.file.FileConfiguration;
@@ -96,14 +97,14 @@ public final class ExtensionContext {
     }
 
     public void runSync(Runnable task) {
-        plugin.getServer().getScheduler().runTask(plugin, task);
+        PlatformScheduler.run(plugin, task);
     }
 
     public void runSyncLater(long delayTicks, Runnable task) {
-        plugin.getServer().getScheduler().runTaskLater(plugin, task, Math.max(0L, delayTicks));
+        PlatformScheduler.runLater(plugin, Math.max(0L, delayTicks), task);
     }
 
     public void runAsync(Runnable task) {
-        plugin.getServer().getScheduler().runTaskAsynchronously(plugin, task);
+        PlatformScheduler.runAsync(plugin, task);
     }
 }

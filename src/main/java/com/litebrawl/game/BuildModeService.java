@@ -1,6 +1,8 @@
 package com.litebrawl.game;
 
 import com.litebrawl.LiteBrawlPlugin;
+import org.bukkit.Bukkit;
+import org.bukkit.GameMode;
 import org.bukkit.entity.Player;
 
 import java.util.Set;
@@ -30,14 +32,27 @@ public final class BuildModeService {
     public boolean toggle(Player player) {
         UUID uuid = player.getUniqueId();
         if (enabled.remove(uuid)) {
+            player.setGameMode(GameMode.ADVENTURE);
+            player.setAllowFlight(false);
+            player.setFlying(false);
             return false;
         }
         enabled.add(uuid);
+        player.setGameMode(GameMode.CREATIVE);
         return true;
     }
 
     public void disable(UUID uuid) {
-        enabled.remove(uuid);
+        if (uuid == null || !enabled.remove(uuid)) {
+            return;
+        }
+        Player player = Bukkit.getPlayer(uuid);
+        if (player != null && player.isOnline()
+                && player.getGameMode() == GameMode.CREATIVE) {
+            player.setGameMode(GameMode.ADVENTURE);
+            player.setAllowFlight(false);
+            player.setFlying(false);
+        }
     }
 
     public int count() {

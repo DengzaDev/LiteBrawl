@@ -24,6 +24,10 @@ public final class LobbyService {
     }
 
     public void send(Player player) {
+        if (plugin.privateRooms() != null && plugin.privateRooms().isInRoom(player)) {
+            plugin.game().enterPrivateLobby(player);
+            return;
+        }
         String server = plugin.settings().lobbyServer();
         if (server == null || server.isBlank()) {
             plugin.game().prepareLobby(player);

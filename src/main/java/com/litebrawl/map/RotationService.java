@@ -1,10 +1,8 @@
 package com.litebrawl.map;
 
 import com.litebrawl.LiteBrawlPlugin;
+import com.litebrawl.compat.PlatformScheduler;
 import com.litebrawl.api.event.LiteBrawlMapSwitchEvent;
-import com.litebrawl.util.Msg;
-import org.bukkit.Bukkit;
-import org.bukkit.entity.Player;
 import org.bukkit.scheduler.BukkitTask;
 
 import java.util.ArrayList;
@@ -20,7 +18,7 @@ public final class RotationService {
 
     private final LiteBrawlPlugin plugin;
     private int remainingSeconds;
-    private BukkitTask task;
+    private PlatformScheduler.Handle task;
 
     public RotationService(LiteBrawlPlugin plugin) {
         this.plugin = plugin;
@@ -35,7 +33,7 @@ public final class RotationService {
             return;
         }
         remainingSeconds = plugin.settings().rotationSeconds();
-        task = Bukkit.getScheduler().runTaskTimer(plugin, this::tick, 20L, 20L);
+        task = PlatformScheduler.runTimer(plugin, 20L, 20L, this::tick);
         plugin.getLogger().info("地图轮换已启用：每 " + remainingSeconds + " 秒切换一次");
     }
 
@@ -122,10 +120,6 @@ public final class RotationService {
     }
 
     private void broadcast(String miniText) {
-        var component = Msg.mini(plugin.settings().prefix() + miniText);
-        Bukkit.getConsoleSender().sendMessage(component);
-        for (Player player : Bukkit.getOnlinePlayers()) {
-            player.sendMessage(component);
-        }
+        plugin.roomMessages().broadcastPublic(miniText);
     }
 }

@@ -74,6 +74,7 @@ class ProfileSerializationTest {
         assertFalse(profile.ownsCosmetic("kill_blood"));
         assertNull(profile.equippedCosmetic("TITLE"));
         assertEquals(0, profile.quiverBonus());
+        assertFalse(profile.privateRoomUnlocked());
         assertEquals("", profile.pendingItems());
     }
 
@@ -86,6 +87,7 @@ class ProfileSerializationTest {
         boolean paid = profile.spendCoinsAtomically(20, () -> {
             profile.setPendingItems("encoded-item");
             profile.setQuiverBonus(2);
+            profile.setPrivateRoomUnlocked(true);
         });
 
         assertTrue(paid);
@@ -93,11 +95,14 @@ class ProfileSerializationTest {
         assertEquals(30L, snapshot.coins);
         assertEquals("encoded-item", snapshot.pendingItems);
         assertEquals(2, snapshot.quiverBonus);
+        assertTrue(snapshot.privateRoomUnlocked);
 
         Profile loaded = new Profile(profile.getUuid(), "测试玩家");
-        loaded.loadPurchaseState(snapshot.quiverBonus, snapshot.pendingItems);
+        loaded.loadPurchaseState(snapshot.quiverBonus, snapshot.pendingItems,
+                snapshot.privateRoomUnlocked);
         assertEquals("encoded-item", loaded.pendingItems());
         assertEquals(2, loaded.quiverBonus());
+        assertTrue(loaded.privateRoomUnlocked());
     }
 
     @Test
@@ -109,11 +114,13 @@ class ProfileSerializationTest {
         boolean paid = profile.spendCoinsAtomically(10, () -> {
             profile.setPendingItems("must-not-exist");
             profile.setQuiverBonus(1);
+            profile.setPrivateRoomUnlocked(true);
         });
 
         assertFalse(paid);
         assertEquals(5L, profile.getCoins());
         assertEquals("", profile.pendingItems());
         assertEquals(0, profile.quiverBonus());
+        assertFalse(profile.privateRoomUnlocked());
     }
 }

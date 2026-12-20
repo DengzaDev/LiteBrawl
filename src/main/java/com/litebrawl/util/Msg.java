@@ -52,11 +52,44 @@ public final class Msg {
         if (text.indexOf('%') < 0 || placeholders == null || placeholders.length < 2) {
             return text;
         }
-        String out = text;
-        for (int i = 0; i + 1 < placeholders.length; i += 2) {
-            String value = placeholders[i + 1];
-            out = out.replace("%" + placeholders[i] + "%", value == null ? "" : value);
+        int pairLimit = placeholders.length & ~1;
+        StringBuilder out = null;
+        int cursor = 0;
+        int open = text.indexOf('%', cursor);
+        while (open >= 0) {
+            int close = text.indexOf('%', open + 1);
+            if (close < 0) {
+                break;
+            }
+            int matched = -1;
+            int keyLength = close - open - 1;
+            for (int i = 0; i < pairLimit; i += 2) {
+                String key = placeholders[i];
+                if (key != null && key.length() == keyLength
+                        && text.regionMatches(open + 1, key, 0, keyLength)) {
+                    matched = i;
+                    break;
+                }
+            }
+            if (matched < 0) {
+                open = text.indexOf('%', open + 1);
+                continue;
+            }
+            if (out == null) {
+                out = new StringBuilder(text.length() + 16);
+            }
+            out.append(text, cursor, open);
+            String value = placeholders[matched + 1];
+            if (value != null) {
+                out.append(value);
+            }
+            cursor = close + 1;
+            open = text.indexOf('%', cursor);
         }
-        return out;
+        if (out == null) {
+            return text;
+        }
+        out.append(text, cursor, text.length());
+        return out.toString();
     }
 }

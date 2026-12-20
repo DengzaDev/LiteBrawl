@@ -42,7 +42,7 @@ public final class TeamService implements Listener {
     private static final int HEAD_START = 9;
     private static final int HEAD_END = 17;
     private static final int SLOT_KICK = 20;
-    private static final int SLOT_DISBAND = 23;
+    private static final int SLOT_DISBAND = 24;
     private static final int SLOT_LEAVE = 22;
 
     private final LiteBrawlPlugin plugin;

@@ -1,11 +1,11 @@
 package com.litebrawl.map;
 
 import com.litebrawl.LiteBrawlPlugin;
-import org.bukkit.Bukkit;
+import com.litebrawl.compat.PlatformScheduler;
+import org.bukkit.Location;
 import org.bukkit.ChunkSnapshot;
 import org.bukkit.Material;
 import org.bukkit.World;
-import org.bukkit.scheduler.BukkitRunnable;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -90,59 +90,105 @@ public final class EmeraldScanner {
 
         running = true;
         final List<int[]> found = new ArrayList<>();
-        final int[] index = {0};
-        final int[] done = {0};
         final int total = chunks.size();
 
         plugin.getLogger().info("开始扫描地图 " + map.id() + "：" + total + " 个 chunk，半径 " + radius);
+        new ScanJob(map, callback, world, chunks, found, total, yMin, yMax, target).next();
+    }
 
-        new BukkitRunnable() {
-            @Override
-            public void run() {
-                int processed = 0;
-                while (processed < CHUNKS_PER_TICK && index[0] < total) {
-                    int[] coord = chunks.get(index[0]++);
-                    processed++;
-                    done[0]++;
-                    try {
-                        if (!world.isChunkGenerated(coord[0], coord[1])) {
-                            continue;
-                        }
-                        ChunkSnapshot snapshot = world.getChunkAt(coord[0], coord[1])
-                                .getChunkSnapshot(false, false, false);
-                        for (int x = 0; x < 16; x++) {
-                            for (int z = 0; z < 16; z++) {
-                                for (int y = yMin; y <= yMax; y++) {
-                                    if (snapshot.getBlockType(x, y, z) != target) {
-                                        continue;
-                                    }
-                                    if (!snapshot.getBlockType(x, y + 1, z).isAir()) {
-                                        break;
-                                    }
-                                    if (y + 2 <= yMax && !snapshot.getBlockType(x, y + 2, z).isAir()) {
-                                        break;
-                                    }
-                                    found.add(new int[]{(coord[0] << 4) + x, y, (coord[1] << 4) + z});
+    private final class ScanJob {
+        private final LiteMap map;
+        private final Callback callback;
+        private final World world;
+        private final List<int[]> chunks;
+        private final List<int[]> found;
+        private final int total;
+        private final int yMin;
+        private final int yMax;
+        private final Material target;
+        private int index;
+        private int done;
+
+        private ScanJob(LiteMap map, Callback callback, World world, List<int[]> chunks,
+                        List<int[]> found, int total, int yMin, int yMax, Material target) {
+            this.map = map;
+            this.callback = callback;
+            this.world = world;
+            this.chunks = chunks;
+            this.found = found;
+            this.total = total;
+            this.yMin = yMin;
+            this.yMax = yMax;
+            this.target = target;
+        }
+
+        private void next() {
+            if (!running) {
+                return;
+            }
+            if (index >= total) {
+                finish();
+                return;
+            }
+            int[] coord = chunks.get(index++);
+            Location location = new Location(world, coord[0] << 4, yMin, coord[1] << 4);
+            if (PlatformScheduler.isFolia()) {
+                PlatformScheduler.runAtLocation(plugin, location, () -> scan(coord));
+            } else {
+                scan(coord);
+            }
+        }
+
+        private void scan(int[] coord) {
+            List<int[]> hits = new ArrayList<>();
+            try {
+                if (world.isChunkGenerated(coord[0], coord[1])) {
+                    ChunkSnapshot snapshot = world.getChunkAt(coord[0], coord[1])
+                            .getChunkSnapshot(false, false, false);
+                    for (int x = 0; x < 16; x++) {
+                        for (int z = 0; z < 16; z++) {
+                            for (int y = yMin; y <= yMax; y++) {
+                                if (snapshot.getBlockType(x, y, z) != target) {
+                                    continue;
+                                }
+                                if (!snapshot.getBlockType(x, y + 1, z).isAir()) {
                                     break;
                                 }
+                                if (y + 2 <= yMax && !snapshot.getBlockType(x, y + 2, z).isAir()) {
+                                    break;
+                                }
+                                hits.add(new int[]{(coord[0] << 4) + x, y, (coord[1] << 4) + z});
+                                break;
                             }
                         }
-                    } catch (RuntimeException ex) {
-                        plugin.getLogger().warning("扫描 chunk " + coord[0] + "," + coord[1] + " 失败: " + ex.getMessage());
                     }
                 }
-
-                if (done[0] % 150 < CHUNKS_PER_TICK) {
-                    plugin.getLogger().info("扫描进度 " + done[0] + "/" + total + "，已找到 " + found.size() + " 个出生点");
-                }
-
-                if (index[0] >= total) {
-                    cancel();
-                    running = false;
-                    plugin.getLogger().info("扫描完成：" + found.size() + " 个 " + target.name() + " 出生点");
-                    callback.done(found);
-                }
+            } catch (RuntimeException ex) {
+                plugin.getLogger().warning("扫描 chunk " + coord[0] + "," + coord[1]
+                        + " 失败: " + ex.getMessage());
             }
-        }.runTaskTimer(plugin, 1L, 1L);
+            int completed;
+            int foundCount;
+            synchronized (found) {
+                found.addAll(hits);
+                completed = ++done;
+                foundCount = found.size();
+            }
+            if (completed % 150 == 0) {
+                plugin.getLogger().info("扫描进度 " + completed + "/" + total
+                        + "，已找到 " + foundCount + " 个出生点");
+            }
+            PlatformScheduler.runLater(plugin, 1L, this::next);
+        }
+
+        private void finish() {
+            running = false;
+            List<int[]> result;
+            synchronized (found) {
+                result = List.copyOf(found);
+            }
+            plugin.getLogger().info("扫描完成：" + result.size() + " 个 " + target.name() + " 出生点");
+            PlatformScheduler.run(plugin, () -> callback.done(result));
+        }
     }
 }

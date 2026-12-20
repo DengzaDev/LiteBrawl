@@ -1,0 +1,36 @@
+# 扩展配置版本；旧版本会自动迁移入口槽位
+config-version: 5
+
+# 是否在主插件的“个人设置”界面增加完整背包编辑入口
+editor:
+  show-in-personal-gui: true
+  # 35：紧邻排行榜按钮，避开 33 号私人房间入口；0-53
+  button-slot: 35
+
+# 死亡结算完成后下一 tick 自动跳过死亡界面
+immediate-respawn:
+  enabled: true
+
+# 重生并回到大厅后自动购买 shop.yml 中的商品
+auto-buy:
+  # 管理员总开关；关闭后所有玩家方案都不会执行
+  enabled: true
+  # 玩家尚未在个人界面保存开关时，默认是否启用
+  players-enabled-by-default: true
+  # 默认购买时机：after-death = 每次死亡后；always = 每次开始进入战场前
+  # 玩家可在购买方案界面或 /lbrespawnbuy mode 中自行覆盖
+  timing: after-death
+  # 是否在主插件“个人设置”界面增加玩家购买方案入口
+  show-in-personal-gui: true
+  # 36：避开 33 号私人房间与其他主插件按钮；0-53
+  button-slot: 36
+  # true：余额不足整组总价时一件都不买
+  # false：按列表顺序购买，遇到余额不足或购买失败即停止
+  require-full-balance: false
+  # 0 = 重生事件中立即结算购买；大于 0 时延迟对应 tick
+  # 建议保持 0，避免玩家快速点击开始时商品落到下一局
+  delay-ticks: 0
+  # 玩家未自定义方案时使用的默认商品；玩家可在 /lbbuy 中自行覆盖
+  items:
+    - golden_apple
+    - healing

@@ -27,6 +27,7 @@ public final class Profile {
     private int deaths;
     private int assists;
     private int quiverBonus;
+    private boolean privateRoomUnlocked;
     private String pendingItems = "";
     private volatile boolean dirty;
     /** 每次修改自增，用于判断异步保存期间是否又被改过。 */
@@ -56,6 +57,7 @@ public final class Profile {
         public final int deaths;
         public final int assists;
         public final int quiverBonus;
+        public final boolean privateRoomUnlocked;
         public final String pendingItems;
         public final String cosmetics;
         public final String settings;
@@ -71,6 +73,7 @@ public final class Profile {
             this.deaths = profile.deaths;
             this.assists = profile.assists;
             this.quiverBonus = profile.quiverBonus;
+            this.privateRoomUnlocked = profile.privateRoomUnlocked;
             this.pendingItems = profile.pendingItems;
             this.cosmetics = profile.serializeCosmeticsLocked();
             this.settings = profile.serializeSettingsLocked();
@@ -219,6 +222,18 @@ public final class Profile {
         touch();
     }
 
+    public synchronized boolean privateRoomUnlocked() {
+        return privateRoomUnlocked;
+    }
+
+    public synchronized void setPrivateRoomUnlocked(boolean unlocked) {
+        if (this.privateRoomUnlocked == unlocked) {
+            return;
+        }
+        this.privateRoomUnlocked = unlocked;
+        touch();
+    }
+
     /** 商店待发放物品的序列化串；编码格式由 ShopService 负责。 */
     public synchronized String pendingItems() {
         return pendingItems;
@@ -247,8 +262,15 @@ public final class Profile {
 
     /** 从数据库加载购买状态时不制造脏数据。 */
     public synchronized void loadPurchaseState(int quiverBonus, String pendingItems) {
+        loadPurchaseState(quiverBonus, pendingItems, false);
+    }
+
+    /** 从数据库加载购买状态时不制造脏数据。 */
+    public synchronized void loadPurchaseState(int quiverBonus, String pendingItems,
+                                               boolean privateRoomUnlocked) {
         this.quiverBonus = Math.max(0, quiverBonus);
         this.pendingItems = pendingItems == null ? "" : pendingItems;
+        this.privateRoomUnlocked = privateRoomUnlocked;
     }
 
     public boolean isDirty() {

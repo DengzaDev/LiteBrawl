@@ -1,6 +1,7 @@
 package com.litebrawl.game;
 
 import com.litebrawl.LiteBrawlPlugin;
+import com.litebrawl.compat.PlatformScheduler;
 import org.bukkit.Bukkit;
 import org.bukkit.Chunk;
 import org.bukkit.World;
@@ -14,6 +15,7 @@ import org.bukkit.event.world.ChunkLoadEvent;
 import org.bukkit.scheduler.BukkitTask;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 /**
@@ -30,7 +32,7 @@ public final class MobCleanupService implements Listener {
     private static final int CHUNKS_PER_TICK = 6;
 
     private final LiteBrawlPlugin plugin;
-    private BukkitTask task;
+    private PlatformScheduler.Handle task;
     private BukkitTask sweepTask;
     private boolean sweeping;
 
@@ -42,9 +44,14 @@ public final class MobCleanupService implements Listener {
         if (!shouldClean()) {
             return;
         }
+        if (PlatformScheduler.isFolia()) {
+            plugin.getLogger().warning("Folia 模式下生物兜底扫描只使用 ChunkLoadEvent，"
+                    + "不启动全服区块定时扫描。");
+            return;
+        }
         scheduleSweep();
         long ticks = plugin.settings().mobCleanupSeconds() * 20L;
-        task = Bukkit.getScheduler().runTaskTimer(plugin, this::scheduleSweep, ticks, ticks);
+        task = PlatformScheduler.runTimer(plugin, ticks, ticks, this::scheduleSweep);
     }
 
     public void stop() {
@@ -77,7 +84,7 @@ public final class MobCleanupService implements Listener {
             if (!plugin.maps().isManagedWorld(world)) {
                 continue;
             }
-            chunks.addAll(List.of(world.getLoadedChunks()));
+            Collections.addAll(chunks, world.getLoadedChunks());
         }
         if (chunks.isEmpty()) {
             return;

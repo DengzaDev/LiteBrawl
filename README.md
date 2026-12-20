@@ -103,7 +103,7 @@ cd LiteBrawl
 mvn -B package
 ```
 
-产物：`target/LiteBrawl-1.1.5-Release.jar`。
+产物：`target/LiteBrawl-1.1.6-Release.jar`。
 SQLite 与 MySQL 驱动已经 shade 进包里，服务器上不需要额外装依赖。
 
 ### 部署
@@ -689,6 +689,8 @@ main: com.example.litebrawl.ExampleExtension
 权限节点为 `litebrawl.extension`。完整示例见 `tools/extension-example/`。
 扩展 JAR 上限为 64 MB / 解压 256 MB / 4000 个 class；加载前会记录 SHA-256。
 扩展代码权限等同普通 Bukkit 插件，只安装可信来源的 JAR。
+
+完整开发文档：[docs/EXTENSION_DEVELOPMENT.md](docs/EXTENSION_DEVELOPMENT.md)。
 
 ### PlaceholderAPI
 

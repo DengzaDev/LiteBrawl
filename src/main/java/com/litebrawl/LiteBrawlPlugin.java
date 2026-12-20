@@ -15,6 +15,8 @@ import com.litebrawl.combat.AntiFarmService;
 import com.litebrawl.combat.CombatTagService;
 import com.litebrawl.command.RootCommand;
 import com.litebrawl.compat.NoCheatPlusCompat;
+import com.litebrawl.compat.GrimCompat;
+import com.litebrawl.compat.PlatformScheduler;
 import com.litebrawl.config.ConfigMerger;
 import com.litebrawl.config.FeatureService;
 import com.litebrawl.data.ProfileService;
@@ -23,8 +25,10 @@ import com.litebrawl.data.Storage;
 import com.litebrawl.extension.ExtensionManager;
 import com.litebrawl.game.BountyService;
 import com.litebrawl.game.GameService;
+import com.litebrawl.game.InvisibilityArmorService;
 import com.litebrawl.game.KitService;
 import com.litebrawl.game.LethalBlockService;
+import com.litebrawl.game.WorldBorderPearlService;
 import com.litebrawl.game.ArrowService;
 import com.litebrawl.game.LobbyService;
 import com.litebrawl.game.MobCleanupService;
@@ -37,6 +41,8 @@ import com.litebrawl.listener.PlayerListener;
 import com.litebrawl.listener.ProtectionListener;
 import com.litebrawl.listener.ShopListener;
 import com.litebrawl.map.MapService;
+import com.litebrawl.map.MapWizardGui;
+import com.litebrawl.map.RegionSnapshotService;
 import com.litebrawl.map.RotationService;
 import com.litebrawl.npc.NpcService;
 import com.litebrawl.proxy.ProxyService;
@@ -44,6 +50,13 @@ import com.litebrawl.vote.VoteService;
 import com.litebrawl.web.WebConfigServer;
 import com.litebrawl.shop.ShopService;
 import com.litebrawl.rules.BottleService;
+import com.litebrawl.room.PrivateRoomService;
+import com.litebrawl.room.PrivateRoomGui;
+import com.litebrawl.room.RoomMessageService;
+import com.litebrawl.replay.ReplayService;
+import com.litebrawl.progress.ProgressionGui;
+import com.litebrawl.progress.ProgressionService;
+import com.litebrawl.duel.DuelService;
 import com.litebrawl.scoreboard.ScoreboardService;
 import com.litebrawl.settings.PersonalGui;
 import com.litebrawl.settings.PlayerSettingsService;
@@ -59,29 +72,32 @@ import java.util.Map;
 
 public final class LiteBrawlPlugin extends JavaPlugin {
 
-    private static final String[] COMMANDS = {
-            "litebrawl", "maps", "map", "shop", "start", "stats", "leaderboard", "sidebar", "board", "play", "vote", "link",
-            "team", "cosmetic", "spawn", "weaponname"
-    };
-
     private Settings settings;
     private FeatureService features;
     private ExtensionManager extensions;
     private Storage storage;
 
     private ProfileService profiles;
+    private ProgressionService progression;
     private MapService maps;
+    private RegionSnapshotService regions;
+    private MapWizardGui mapWizard;
     private KitService kits;
     private WeaponNameService weaponNames;
     private QuiverService quivers;
     private CombatService combat;
     private GameService game;
+    private WorldBorderPearlService worldBorderPearls;
     private com.litebrawl.game.BuildModeService buildMode;
     private com.litebrawl.filter.ChatFilterService chatFilter;
     private LethalBlockService lethalBlocks;
     private BountyService bounty;
     private RotationService rotation;
     private TeamService teams;
+    private PrivateRoomService privateRooms;
+    private DuelService duels;
+    private RoomMessageService roomMessages;
+    private ReplayService replays;
     private ProtectionService protection;
     private MessageService messages;
     private CosmeticService cosmetics;
@@ -105,6 +121,8 @@ public final class LiteBrawlPlugin extends JavaPlugin {
     private PlayerSettingsService playerSettings;
     private SettingsGui settingsGui;
     private PersonalGui personalGui;
+    private PrivateRoomGui privateRoomGui;
+    private ProgressionGui progressionGui;
     private ShopService shop;
     private com.litebrawl.shop.CosmeticShopService cosmeticShop;
     private BoardService boards;
@@ -135,18 +153,26 @@ public final class LiteBrawlPlugin extends JavaPlugin {
         }
 
         this.profiles = new ProfileService(this);
+        this.progression = new ProgressionService(this);
         this.maps = new MapService(this);
+        this.regions = new RegionSnapshotService(this);
+        this.mapWizard = new MapWizardGui(this);
         this.kits = new KitService(this);
         this.weaponNames = new WeaponNameService(this);
         this.quivers = new QuiverService(this);
         this.combat = new CombatService(this);
         this.game = new GameService(this);
+        this.worldBorderPearls = new WorldBorderPearlService(this);
         this.buildMode = new com.litebrawl.game.BuildModeService(this);
         this.chatFilter = new com.litebrawl.filter.ChatFilterService(this);
         this.lethalBlocks = new LethalBlockService(this);
         this.bounty = new BountyService(this);
         this.rotation = new RotationService(this);
         this.teams = new TeamService(this);
+        this.privateRooms = new PrivateRoomService(this);
+        this.duels = new DuelService(this);
+        this.roomMessages = new RoomMessageService(this);
+        this.replays = new ReplayService(this);
         this.protection = new ProtectionService(this);
         this.messages = new MessageService(this);
         this.cosmetics = new CosmeticService(this);
@@ -169,6 +195,8 @@ public final class LiteBrawlPlugin extends JavaPlugin {
         this.playerSettings = new PlayerSettingsService(this);
         this.settingsGui = new SettingsGui(this);
         this.personalGui = new PersonalGui(this);
+        this.privateRoomGui = new PrivateRoomGui(this);
+        this.progressionGui = new ProgressionGui(this);
         this.shop = new ShopService(this);
         this.cosmeticShop = new com.litebrawl.shop.CosmeticShopService(this);
         this.boards = new BoardService(this);
@@ -205,6 +233,8 @@ public final class LiteBrawlPlugin extends JavaPlugin {
         bottles.start();
         mobCleanup.start();
         bots.start();
+        privateRooms.start();
+        replays.start();
         hotfixes.autoLoad();
         applyWorldRules();
         reloadChatFilter();
@@ -236,9 +266,9 @@ public final class LiteBrawlPlugin extends JavaPlugin {
                 getLogger().info("已清理 " + removed + " 条过期的周期榜数据（保留最近 " + keepDays + " 天）");
             }
         };
-        getServer().getScheduler().runTaskAsynchronously(this, purge);
+        PlatformScheduler.runAsync(this, purge);
         long ticks = 6L * 60 * 60 * 20;
-        getServer().getScheduler().runTaskTimerAsynchronously(this, purge, ticks, ticks);
+        PlatformScheduler.runAsyncTimer(this, ticks, ticks, purge);
     }
 
     /** 网页配置服务：首次启动自动生成 token，并在本机尝试打开浏览器。 */
@@ -413,6 +443,12 @@ public final class LiteBrawlPlugin extends JavaPlugin {
         if (bots != null) {
             bots.stop();
         }
+        if (privateRooms != null) {
+            privateRooms.stop();
+        }
+        if (replays != null) {
+            replays.stop();
+        }
         if (combatTag != null) {
             combatTag.clearAll();
         }
@@ -498,7 +534,7 @@ public final class LiteBrawlPlugin extends JavaPlugin {
         // 端口 / HTTPS 证书改了要重建监听。延迟半秒再重启：
         // 否则会把正在处理的 /api/reload 请求连接直接掐断，前端看到"响应中断"。
         if (web != null) {
-            getServer().getScheduler().runTaskLater(this, () -> web.restart(), 10L);
+            PlatformScheduler.runLater(this, 10L, () -> web.restart());
         }
     }
 
@@ -514,38 +550,61 @@ public final class LiteBrawlPlugin extends JavaPlugin {
 
     public void afterMapSwitch(String previousMapId, String currentMapId) {
         applyWorldRules();
+        bots.onMapSwitch();
         // 目标图没有同类 NPC 时，把上一张图的布局按出生点相对位置带过去
         npcs.onMapSwitch(previousMapId, currentMapId);
         // 跨世界切图会同时发送出生点周围大量区块包。每 4 人一批、隔 2 tick 传送，
         // 避免几十名玩家在同一 tick 触发网络突发，降低客户端 Connection reset。
         java.util.List<org.bukkit.entity.Player> online =
                 new java.util.ArrayList<>(getServer().getOnlinePlayers());
+        online.removeIf(player -> privateRooms != null && privateRooms.isInRoom(player));
+        int batchSize = GrimCompat.teleportBatchSize();
         long lastDelay = 0L;
         for (int i = 0; i < online.size(); i++) {
             org.bukkit.entity.Player player = online.get(i);
-            long delay = mapSwitchTeleportDelay(i);
+            long delay = mapSwitchTeleportDelay(i, batchSize);
             lastDelay = Math.max(lastDelay, delay);
-            if (delay == 0L) {
-                game.prepareLobby(player);
-            } else {
-                getServer().getScheduler().runTaskLater(this, () -> {
-                    if (player.isOnline()) {
-                        game.prepareLobby(player);
-                    }
-                }, delay);
-            }
+            PlatformScheduler.runEntityLater(this, player, Math.max(1L, delay), () -> {
+                if (player.isOnline()) {
+                    game.prepareLobby(player);
+                }
+            });
         }
+        long resetDelay = 20L;
         if (online.isEmpty()) {
             game.startQueued();
         } else {
-            long queuedDelay = lastDelay + 2L;
-            getServer().getScheduler().runTaskLater(this, game::startQueued, queuedDelay);
+            long queuedDelay = Math.max(1L, lastDelay) + 2L;
+            PlatformScheduler.runLater(this, queuedDelay, game::startQueued);
+            resetDelay = queuedDelay + 12L;
         }
+        scheduleRegionReset(previousMapId, resetDelay);
     }
 
-    /** 切图跨世界传送的分批延迟：每 4 人一批，批次间隔 2 tick。 */
+    /** 切图跨世界传送的分批延迟：默认每 4 人一批，批次间隔 2 tick。 */
     static long mapSwitchTeleportDelay(int playerIndex) {
-        return (Math.max(0, playerIndex) / 4L) * 2L;
+        return mapSwitchTeleportDelay(playerIndex, 4);
+    }
+
+    static long mapSwitchTeleportDelay(int playerIndex, int batchSize) {
+        return (Math.max(0, playerIndex) / (long) Math.max(1, batchSize)) * 2L;
+    }
+
+    private void scheduleRegionReset(String mapId, long delayTicks) {
+        if (mapId == null || mapId.isBlank()) {
+            return;
+        }
+        var map = maps.byId(mapId).orElse(null);
+        if (map == null || !map.regionResetEnabled() || !regions.hasSnapshot(map.id())) {
+            return;
+        }
+        PlatformScheduler.runLater(this, Math.max(20L, delayTicks), () ->
+                regions.resetMapAsync(map, result -> {
+                    if (!result.success()) {
+                        getLogger().warning("旧地图 " + map.id()
+                                + " 自动区域重置失败: " + result.message());
+                    }
+                }));
     }
 
     /**
@@ -555,6 +614,7 @@ public final class LiteBrawlPlugin extends JavaPlugin {
      * 两个都默认关闭，让地图保持静态（时间不走、天气不变），保证每局环境一致。</p>
      */
     public void applyWorldRules() {
+        getServer().setDefaultGameMode(org.bukkit.GameMode.ADVENTURE);
         boolean dayNight = settings.dayNightCycle();
         boolean weather = settings.weatherCycle();
         java.util.Set<org.bukkit.World> managed = java.util.Collections.newSetFromMap(
@@ -566,8 +626,10 @@ public final class LiteBrawlPlugin extends JavaPlugin {
             }
         }
         for (org.bukkit.World world : managed) {
+            world.setDifficulty(org.bukkit.Difficulty.EASY);
             world.setGameRule(org.bukkit.GameRule.DO_DAYLIGHT_CYCLE, dayNight);
             world.setGameRule(org.bukkit.GameRule.DO_WEATHER_CYCLE, weather);
+            worldBorderPearls.apply(world);
         }
     }
 
@@ -594,8 +656,11 @@ public final class LiteBrawlPlugin extends JavaPlugin {
         manager.registerEvents(new ProtectionListener(this), this);
         manager.registerEvents(new PlayerListener(this), this);
         manager.registerEvents(new CombatListener(this), this);
+        manager.registerEvents(new InvisibilityArmorService(this), this);
+        manager.registerEvents(worldBorderPearls, this);
         manager.registerEvents(new ChatListener(this), this);
         manager.registerEvents(new ShopListener(this), this);
+        manager.registerEvents(mapWizard, this);
         manager.registerEvents(cosmeticShop, this);
         manager.registerEvents(teams, this);
         manager.registerEvents(cosmeticGui, this);
@@ -609,11 +674,13 @@ public final class LiteBrawlPlugin extends JavaPlugin {
         manager.registerEvents(bottles, this);
         manager.registerEvents(settingsGui, this);
         manager.registerEvents(personalGui, this);
+        manager.registerEvents(privateRoomGui, this);
+        manager.registerEvents(progressionGui, this);
     }
 
     private void registerCommands() {
         RootCommand root = new RootCommand(this);
-        for (String name : COMMANDS) {
+        for (String name : getDescription().getCommands().keySet()) {
             PluginCommand command = getCommand(name);
             if (command == null) {
                 getLogger().warning("plugin.yml 中缺少命令注册: " + name);
@@ -704,8 +771,20 @@ public final class LiteBrawlPlugin extends JavaPlugin {
         return profiles;
     }
 
+    public ProgressionService progression() {
+        return progression;
+    }
+
     public MapService maps() {
         return maps;
+    }
+
+    public RegionSnapshotService regions() {
+        return regions;
+    }
+
+    public MapWizardGui mapWizard() {
+        return mapWizard;
     }
 
     public KitService kits() {
@@ -726,6 +805,10 @@ public final class LiteBrawlPlugin extends JavaPlugin {
 
     public GameService game() {
         return game;
+    }
+
+    public WorldBorderPearlService worldBorderPearls() {
+        return worldBorderPearls;
     }
 
     public com.litebrawl.game.BuildModeService buildMode() {
@@ -791,6 +874,22 @@ public final class LiteBrawlPlugin extends JavaPlugin {
 
     public TeamService teams() {
         return teams;
+    }
+
+    public PrivateRoomService privateRooms() {
+        return privateRooms;
+    }
+
+    public DuelService duels() {
+        return duels;
+    }
+
+    public RoomMessageService roomMessages() {
+        return roomMessages;
+    }
+
+    public ReplayService replays() {
+        return replays;
     }
 
     public ProtectionService protection() {
@@ -875,5 +974,13 @@ public final class LiteBrawlPlugin extends JavaPlugin {
 
     public PersonalGui personalGui() {
         return personalGui;
+    }
+
+    public PrivateRoomGui privateRoomGui() {
+        return privateRoomGui;
+    }
+
+    public ProgressionGui progressionGui() {
+        return progressionGui;
     }
 }

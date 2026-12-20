@@ -1,6 +1,7 @@
 package com.litebrawl.listener;
 
 import com.litebrawl.LiteBrawlPlugin;
+import com.litebrawl.compat.LuckPermsCompat;
 import com.litebrawl.data.Profile;
 import com.litebrawl.util.Msg;
 import io.papermc.paper.event.player.AsyncChatEvent;
@@ -25,8 +26,10 @@ public final class ChatListener implements Listener {
     /** 用控制字符做占位，正常聊天里不可能出现 */
     private static final String MESSAGE_MARKER = "\u0001MSG\u0001";
     private static final String DISPLAY_MARKER = "\u0001DISP\u0001";
+    private static final String LUCKPERMS_MARKER = "\u0001LUCK\u0001";
     private static final String MESSAGE_TOKEN = "%message%";
     private static final String DISPLAY_TOKEN = "%display%";
+    private static final String LUCKPERMS_TOKEN = "%luckperms%";
 
     private final LiteBrawlPlugin plugin;
 
@@ -63,6 +66,8 @@ public final class ChatListener implements Listener {
             }
         }
 
+        plugin.roomMessages().filterChatViewers(event);
+
         Profile profile = plugin.profiles().getIfLoaded(player.getUniqueId());
         int level = profile == null ? 1 : plugin.profiles().levelOf(profile.getExperience());
 
@@ -70,21 +75,27 @@ public final class ChatListener implements Listener {
         String levelText = Msg.replace(plugin.settings().levelFormat(), "level", String.valueOf(level));
         String effect = plugin.cosmetics().chatPrefix(player);
         String teamTag = plugin.teams().teamNameOf(player.getUniqueId());
+        String luckPermsGroup = LuckPermsCompat.primaryGroup(player);
+        Component luckPermsPrefix = LuckPermsCompat.prefix(player);
         Component display = plugin.display().displayName(player);
 
         // 先换成占位标记，保证整行标签成对
         String template = format
                 .replace(MESSAGE_TOKEN, MESSAGE_MARKER)
-                .replace(DISPLAY_TOKEN, DISPLAY_MARKER);
+                .replace(DISPLAY_TOKEN, DISPLAY_MARKER)
+                .replace(LUCKPERMS_TOKEN, LUCKPERMS_MARKER);
 
         Component rendered = Msg.mini(Msg.replace(template,
                 "level", levelText,
                 "player", player.getName(),
                 "effect", effect,
+                "luckperms_group", luckPermsGroup,
                 "team", teamTag.isEmpty() ? "" : "<yellow>[" + teamTag + "]</yellow> "));
 
         Component line = rendered
                 .replaceText(builder -> builder.matchLiteral(DISPLAY_MARKER).replacement(display))
+                .replaceText(builder -> builder.matchLiteral(LUCKPERMS_MARKER)
+                        .replacement(luckPermsPrefix))
                 .replaceText(builder -> builder.matchLiteral(MESSAGE_MARKER).replacement(event.message()));
 
         event.renderer((source, sourceDisplayName, message, viewer) -> line);

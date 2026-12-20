@@ -50,6 +50,9 @@ public interface Storage extends AutoCloseable {
     /** 按周期取榜（periodKey 见 {@link Period#key()}）。 */
     List<Profile> topPeriod(String periodKey, String column, int limit);
 
+    /** 读取全部玩家档案，供赛季 ELO 等存储在 settings 中的自定义排行榜使用。 */
+    List<Profile> all();
+
     /**
      * 删除过期的历史周期数据，防止周期表无限膨胀。
      *

@@ -1,6 +1,7 @@
 package com.litebrawl.board;
 
 import com.litebrawl.LiteBrawlPlugin;
+import com.litebrawl.compat.PlatformScheduler;
 import com.litebrawl.data.Period;
 import com.litebrawl.data.Profile;
 import com.litebrawl.util.Msg;
@@ -50,7 +51,7 @@ public final class BoardService implements Listener {
     private long generation;
     private volatile boolean stopping;
 
-    private BukkitTask task;
+    private PlatformScheduler.Handle task;
 
     private record BoardRow(String name, String value) {
     }
@@ -167,7 +168,7 @@ public final class BoardService implements Listener {
         stopping = false;
         refreshAll();
         long ticks = plugin.settings().boardUpdateSeconds() * 20L;
-        task = Bukkit.getScheduler().runTaskTimer(plugin, this::refreshAll, ticks, ticks);
+        task = PlatformScheduler.runTimer(plugin, ticks, ticks, this::refreshAll);
     }
 
     public void shutdown() {
@@ -260,7 +261,7 @@ public final class BoardService implements Listener {
         if (!pendingRefresh.add(family)) {
             return;
         }
-        plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> {
+        PlatformScheduler.runAsync(plugin, () -> {
             List<BoardRow> rows;
             try {
                 rows = loadRows(type);
@@ -272,24 +273,31 @@ public final class BoardService implements Listener {
             if (!plugin.isEnabled()) {
                 return;
             }
-            plugin.getServer().getScheduler().runTask(plugin, () -> {
-                pendingRefresh.remove(family);
-                if (stopping) {
-                    return;
-                }
-                if (requestGeneration != generation) {
-                    refresh(family);
-                    return;
-                }
+            PlatformScheduler.run(plugin, () -> {
                 Panel current = panels.get(family);
-                if (current == null || current.type != type) {
-                    if (current != null) {
-                        refresh(family);
-                    }
+                if (current == null || current.location.getWorld() == null) {
+                    pendingRefresh.remove(family);
                     return;
                 }
-                cache.put(type, loaded);
-                render(family, type);
+                PlatformScheduler.runAtLocation(plugin, current.location, () -> {
+                    pendingRefresh.remove(family);
+                    if (stopping) {
+                        return;
+                    }
+                    if (requestGeneration != generation) {
+                        refresh(family);
+                        return;
+                    }
+                    Panel latest = panels.get(family);
+                    if (latest == null || latest.type != type) {
+                        if (latest != null) {
+                            refresh(family);
+                        }
+                        return;
+                    }
+                    cache.put(type, loaded);
+                    render(family, type);
+                });
             });
         });
     }

@@ -1,6 +1,7 @@
 package com.litebrawl.game;
 
 import com.litebrawl.LiteBrawlPlugin;
+import com.litebrawl.compat.PlatformScheduler;
 import org.bukkit.Bukkit;
 import org.bukkit.GameMode;
 import org.bukkit.Location;
@@ -24,14 +25,14 @@ public final class LethalBlockService {
     private static final int CHECK_TICKS = 5;
 
     private final LiteBrawlPlugin plugin;
-    private BukkitTask task;
+    private PlatformScheduler.Handle task;
 
     public LethalBlockService(LiteBrawlPlugin plugin) {
         this.plugin = plugin;
     }
 
     public void start() {
-        task = Bukkit.getScheduler().runTaskTimer(plugin, this::tick, 20L, CHECK_TICKS);
+        task = PlatformScheduler.runTimer(plugin, 20L, CHECK_TICKS, this::tick);
     }
 
     public void stop() {
@@ -45,18 +46,24 @@ public final class LethalBlockService {
         if (plugin.settings().lethalBlocks().isEmpty()) {
             return;
         }
-        for (Player player : Bukkit.getOnlinePlayers()) {
+        var playing = Bukkit.getOnlinePlayers().stream()
+                .filter(plugin.game()::isPlaying).toList();
+        PlatformScheduler.forEachPlayer(plugin, playing, this::checkPlayer);
+        checkBots();
+    }
+
+    private void checkPlayer(Player player) {
             if (!plugin.game().isPlaying(player) || player.isDead()
                     || player.getGameMode() == GameMode.SPECTATOR) {
-                continue;
+                return;
             }
             if (player.hasPermission("litebrawl.bypass.lethal")) {
-                continue;
+                return;
             }
             Location location = player.getLocation();
             World world = location.getWorld();
             if (world == null || !plugin.maps().isManagedWorld(world)) {
-                continue;
+                return;
             }
             Material below = world.getBlockAt(location.getBlockX(), location.getBlockY() - 1,
                     location.getBlockZ()).getType();
@@ -65,8 +72,6 @@ public final class LethalBlockService {
             if (plugin.settings().isLethal(below) || plugin.settings().isLethal(feet)) {
                 kill(player);
             }
-        }
-        checkBots();
     }
 
     /** 假人踩到即死方块也要死（僵尸走位同样吃这条规则）。 */
@@ -75,13 +80,22 @@ public final class LethalBlockService {
             return;
         }
         for (Entity entity : plugin.bots().entities()) {
+            if (PlatformScheduler.isFolia()) {
+                PlatformScheduler.runEntity(plugin, entity, () -> checkBot(entity));
+            } else {
+                checkBot(entity);
+            }
+        }
+    }
+
+    private void checkBot(Entity entity) {
             if (!(entity instanceof LivingEntity living) || !living.isValid()) {
-                continue;
+                return;
             }
             Location location = living.getLocation();
             World world = location.getWorld();
             if (world == null || !plugin.maps().isManagedWorld(world)) {
-                continue;
+                return;
             }
             Material below = world.getBlockAt(location.getBlockX(), location.getBlockY() - 1,
                     location.getBlockZ()).getType();
@@ -90,7 +104,6 @@ public final class LethalBlockService {
             if (plugin.settings().isLethal(below) || plugin.settings().isLethal(feet)) {
                 living.setHealth(0.0D);
             }
-        }
     }
 
     private void kill(Player player) {

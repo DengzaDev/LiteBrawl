@@ -50,8 +50,12 @@ public final class KitService {
                 swordItem(player, settings));
         inventory.setItem(plugin.playerSettings().slot(player, "bow", 1),
                 bowItem(player, settings));
+        int initialArrows = initialArrows(settings.kitArrows(),
+                plugin.profiles().get(player).quiverBonus()
+                        + (plugin.privateRooms() == null
+                        ? 0 : plugin.privateRooms().freeQuiverBonusFor(player)));
         inventory.setItem(plugin.playerSettings().slot(player, "arrows", 2),
-                new ItemStack(Material.ARROW, settings.kitArrows()));
+                new ItemStack(Material.ARROW, initialArrows));
         if (settings.kitFood() != null) {
             inventory.setItem(plugin.playerSettings().slot(player, "food", 3),
                     new ItemStack(settings.kitFood(), settings.kitFoodAmount()));
@@ -69,6 +73,10 @@ public final class KitService {
         if (settings.kitHelmet() != null) {
             inventory.setHelmet(gear(settings.kitHelmet()));
         }
+    }
+
+    static int initialArrows(int base, int bonus) {
+        return Math.max(1, base + Math.max(0, bonus));
     }
 
     /** 大厅：开始 / 组队 / 商店 / 外观 / 返回大厅。 */

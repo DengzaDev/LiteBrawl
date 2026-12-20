@@ -1,0 +1,6 @@
+id: archer-no-armor
+api: 2
+description: 骷髅弓箭手保持无护甲，只持弓
+enabled: true
+requires: "1.0"
+module: com.litebrawl.hotfix.runtime.ArcherNoArmorHotfix

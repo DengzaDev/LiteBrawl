@@ -9,6 +9,7 @@ import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.Location;
 import org.bukkit.Particle;
 import org.bukkit.Sound;
+import org.bukkit.SoundCategory;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Player;
@@ -21,6 +22,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 外观系统：击杀播报 / 死亡播报 / 击杀特效 / 聊天特效。
@@ -154,7 +156,11 @@ public final class CosmeticService {
     }
 
     public Cosmetic get(String id) {
-        return id == null ? null : byId.get(id.toLowerCase(Locale.ROOT));
+        if (id == null) {
+            return null;
+        }
+        Cosmetic direct = byId.get(id);
+        return direct != null ? direct : byId.get(id.toLowerCase(Locale.ROOT));
     }
 
     public List<Cosmetic> all() {
@@ -218,6 +224,14 @@ public final class CosmeticService {
                 0.0D, 0.04D, 0.04D, 0.04D, 0.0D);
     }
 
+    /** 已解析外观的快速路径：箭矢飞行期间不再反复查询玩家档案。 */
+    public void playProjectileTrail(Cosmetic cosmetic, Location where) {
+        if (cosmetic == null || where == null || where.getWorld() == null) {
+            return;
+        }
+        spawnParticle(cosmetic, where, 0.0D, 0.04D, 0.04D, 0.04D, 0.0D);
+    }
+
     /** 在玩家身边预览已拥有的外观，不改变当前装备状态。 */
     public void preview(Player player, Cosmetic cosmetic) {
         if (player == null || cosmetic == null) {
@@ -225,15 +239,46 @@ public final class CosmeticService {
         }
         Location where = player.getLocation().add(0.0D, 1.0D, 0.0D);
         if (cosmetic.particle() != null) {
-            where.getWorld().spawnParticle(cosmetic.particle(), where, cosmetic.count(),
+            // 预览只发给当前玩家，避免打开界面反复右键时向周围所有人广播粒子包。
+            player.spawnParticle(cosmetic.particle(), where,
+                    Math.min(cosmetic.count(), 80),
                     0.6D, 0.6D, 0.6D, 0.03D);
         }
-        if (cosmetic.sound() != null) {
-            where.getWorld().playSound(where, cosmetic.sound(), 0.7F, 1.2F);
+        Sound previewSound = cosmetic.sound();
+        if (previewSound == null && cosmetic.type() == CosmeticType.KILL_EFFECT) {
+            previewSound = Sound.ENTITY_PLAYER_LEVELUP;
         }
+        if (previewSound != null) {
+            player.playSound(where, previewSound, SoundCategory.PLAYERS, 0.7F, 1.2F);
+        }
+        previewText(player, cosmetic);
         Msg.info(player, plugin.settings().prefix(),
                 "<gray>外观预览：</gray><white>%name%</white>",
                 "name", Msg.plain(Msg.mini(cosmetic.name())));
+    }
+
+    private void previewText(Player player, Cosmetic cosmetic) {
+        String payload = cosmetic.payload();
+        if (payload.isBlank()) {
+            return;
+        }
+        switch (cosmetic.type()) {
+            case KILL_MESSAGE, DEATH_MESSAGE -> Msg.send(player,
+                    "<dark_gray>[预览] </dark_gray>" + Msg.replace(payload,
+                            "killer", player.getName(),
+                            "victim", player.getName(),
+                            "distance", "6",
+                            "weapon", "近战"));
+            case CHAT_EFFECT -> Msg.send(player,
+                    "<dark_gray>[预览] </dark_gray>" + payload + player.getName());
+            case NAME_STYLE -> player.sendActionBar(Msg.mini(
+                    "<gray>名字样式预览：</gray>"
+                            + payload.replace("%name%", player.getName())));
+            case TITLE -> player.sendActionBar(Msg.mini(
+                    "<gray>称号预览：</gray><white>" + payload + "</white>"));
+            default -> {
+            }
+        }
     }
 
     private void playEffect(Player player, CosmeticType type, Location where,
@@ -243,14 +288,25 @@ public final class CosmeticService {
         if (cosmetic == null || where == null || where.getWorld() == null) {
             return;
         }
-        if (cosmetic.particle() != null) {
-            where.getWorld().spawnParticle(cosmetic.particle(), where.clone().add(0, yOffset, 0),
-                    cosmetic.count(), x, y, z, speed);
-        }
+        spawnParticle(cosmetic, where, yOffset, x, y, z, speed);
         Sound sound = cosmetic.sound() == null ? defaultSound : cosmetic.sound();
         if (sound != null && type != CosmeticType.PROJECTILE_TRAIL) {
             where.getWorld().playSound(where, sound, 0.6F, 1.2F);
         }
+    }
+
+    private void spawnParticle(Cosmetic cosmetic, Location where, double yOffset,
+                               double x, double y, double z, double speed) {
+        if (cosmetic.particle() == null) {
+            return;
+        }
+        var world = where.getWorld();
+        if (world == null) {
+            return;
+        }
+        world.spawnParticle(cosmetic.particle(),
+                where.getX(), where.getY() + yOffset, where.getZ(),
+                cosmetic.count(), x, y, z, speed);
     }
 
     // ---------------- 购买与装备 ----------------
@@ -258,6 +314,11 @@ public final class CosmeticService {
     public boolean owns(Player player, Cosmetic cosmetic) {
         Profile profile = plugin.profiles().get(player);
         return profile.ownsCosmetic(cosmetic.id());
+    }
+
+    /** 一次性读取已拥有外观 id，供分类界面批量渲染，避免逐格查询玩家档案。 */
+    public Set<String> ownedIds(Player player) {
+        return plugin.profiles().get(player).ownedCosmetics();
     }
 
     public void unlockAndEquip(Player player, Cosmetic cosmetic) {

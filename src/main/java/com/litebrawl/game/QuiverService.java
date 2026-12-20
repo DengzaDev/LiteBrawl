@@ -1,6 +1,7 @@
 package com.litebrawl.game;
 
 import com.litebrawl.LiteBrawlPlugin;
+import com.litebrawl.compat.PlatformScheduler;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
 import org.bukkit.entity.Player;
@@ -23,7 +24,7 @@ public final class QuiverService {
     private final LiteBrawlPlugin plugin;
     /** uuid -> 下一次补充的时间戳 */
     private final Map<UUID, Long> pending = new ConcurrentHashMap<>();
-    private BukkitTask task;
+    private PlatformScheduler.Handle task;
 
     private record InventoryScan(int arrows, boolean canAccept) {
     }
@@ -33,7 +34,7 @@ public final class QuiverService {
     }
 
     public void start() {
-        task = Bukkit.getScheduler().runTaskTimer(plugin, this::tick, 20L, 20L);
+        task = PlatformScheduler.runTimer(plugin, 20L, 20L, this::tick);
     }
 
     public void stop() {
@@ -47,7 +48,9 @@ public final class QuiverService {
     /** 该玩家当前的箭袋上限。 */
     public int maxFor(Player player) {
         return plugin.settings().kitArrows()
-                + plugin.profiles().get(player).quiverBonus();
+                + plugin.profiles().get(player).quiverBonus()
+                + (plugin.privateRooms() == null
+                ? 0 : plugin.privateRooms().freeQuiverBonusFor(player));
     }
 
     public void resetBonus(UUID uuid) {
@@ -76,37 +79,45 @@ public final class QuiverService {
 
     private void tick() {
         long now = System.currentTimeMillis();
-        Iterator<Map.Entry<UUID, Long>> iterator = pending.entrySet().iterator();
-        while (iterator.hasNext()) {
-            Map.Entry<UUID, Long> entry = iterator.next();
+        for (Map.Entry<UUID, Long> entry : pending.entrySet()) {
             if (entry.getValue() > now) {
                 continue;
             }
             Player player = Bukkit.getPlayer(entry.getKey());
             if (player == null || !player.isOnline()) {
-                iterator.remove();
+                pending.remove(entry.getKey(), entry.getValue());
                 continue;
             }
-            int max = maxFor(player);
-            InventoryScan scan = scan(player);
-            int have = scan.arrows();
-            if (have >= max) {
-                iterator.remove();
-                continue;
-            }
-            if (!scan.canAccept()) {
-                entry.setValue(now + plugin.settings().arrowRegenMillis());
-                continue;
-            }
-            if (!player.getInventory().addItem(new ItemStack(Material.ARROW, 1)).isEmpty()) {
-                entry.setValue(now + plugin.settings().arrowRegenMillis());
-                continue;
-            }
-            if (have + 1 >= max) {
-                iterator.remove();
-            } else {
-                entry.setValue(now + plugin.settings().arrowRegenMillis());
-            }
+            PlatformScheduler.runEntity(plugin, player, () -> refill(player));
+        }
+    }
+
+    private void refill(Player player) {
+        UUID id = player.getUniqueId();
+        long now = System.currentTimeMillis();
+        Long due = pending.get(id);
+        if (due == null || due > now) {
+            return;
+        }
+        int max = maxFor(player);
+        InventoryScan scan = scan(player);
+        int have = scan.arrows();
+        if (have >= max) {
+            pending.remove(id, due);
+            return;
+        }
+        if (!scan.canAccept()) {
+            pending.replace(id, due, now + plugin.settings().arrowRegenMillis());
+            return;
+        }
+        if (!player.getInventory().addItem(new ItemStack(Material.ARROW, 1)).isEmpty()) {
+            pending.replace(id, due, now + plugin.settings().arrowRegenMillis());
+            return;
+        }
+        if (have + 1 >= max) {
+            pending.remove(id, due);
+        } else {
+            pending.replace(id, due, now + plugin.settings().arrowRegenMillis());
         }
     }
 

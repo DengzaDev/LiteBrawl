@@ -1,6 +1,8 @@
 package com.litebrawl.listener;
 
 import com.litebrawl.LiteBrawlPlugin;
+import com.litebrawl.compat.AuthMeCompat;
+import com.litebrawl.compat.PlatformScheduler;
 import com.litebrawl.util.Msg;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
@@ -11,15 +13,21 @@ import org.bukkit.event.Listener;
 import org.bukkit.event.entity.PlayerDeathEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.event.player.PlayerMoveEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerRespawnEvent;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.ItemStack;
 
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+
 /** 玩家生命周期：进服、死亡、重生、右键开始。 */
 public final class PlayerListener implements Listener {
 
     private final LiteBrawlPlugin plugin;
+    private final Set<UUID> waitingAuth = ConcurrentHashMap.newKeySet();
 
     public PlayerListener(LiteBrawlPlugin plugin) {
         this.plugin = plugin;
@@ -29,19 +37,44 @@ public final class PlayerListener implements Listener {
     public void onJoin(PlayerJoinEvent event) {
         Player player = event.getPlayer();
         plugin.profiles().loadAsync(player);
-        Bukkit.getScheduler().runTaskLater(plugin, () -> {
-            if (player.isOnline()) {
-                if (plugin.profiles().isLoadFailed(player.getUniqueId())) {
-                    Msg.info(player, plugin.settings().prefix(),
-                            "<red>玩家数据加载失败，资产已进入只读保护状态。</red> "
-                                    + "<gray>请稍后重试或联系管理员，当前不会保存空档案。</gray>");
-                }
-                plugin.game().prepareLobby(player);
-                plugin.sidebar().update(player);
-                plugin.display().refresh(player);
-                plugin.bots().refreshVisibility(player);
+        PlatformScheduler.runEntityLater(plugin, player, 5L, () -> {
+            if (!player.isOnline()) {
+                return;
             }
-        }, 5L);
+            if (!AuthMeCompat.isAuthenticated(player)) {
+                waitingAuth.add(player.getUniqueId());
+                return;
+            }
+            finishJoin(player);
+        });
+    }
+
+    private void finishJoin(Player player) {
+        if (!player.isOnline()) {
+            return;
+        }
+        if (plugin.profiles().isLoadFailed(player.getUniqueId())) {
+            Msg.info(player, plugin.settings().prefix(),
+                    "<red>玩家数据加载失败，资产已进入只读保护状态。</red> "
+                            + "<gray>请稍后重试或联系管理员，当前不会保存空档案。</gray>");
+        }
+        plugin.game().prepareLobby(player);
+        plugin.sidebar().update(player);
+        plugin.display().refresh(player);
+        plugin.bots().refreshVisibility(player);
+    }
+
+    @EventHandler(priority = EventPriority.LOWEST)
+    public void onAuthMove(PlayerMoveEvent event) {
+        if (waitingAuth.isEmpty()) {
+            return;
+        }
+        Player player = event.getPlayer();
+        if (waitingAuth.contains(player.getUniqueId())
+                && AuthMeCompat.isAuthenticated(player)
+                && waitingAuth.remove(player.getUniqueId())) {
+            finishJoin(player);
+        }
     }
 
     @EventHandler
@@ -51,6 +84,11 @@ public final class PlayerListener implements Listener {
             plugin.getLogger().info("玩家 " + player.getName() + " 在战场断开连接: reason="
                     + event.getReason() + ", world=" + player.getWorld().getName());
         }
+        plugin.game().handleDisconnectKill(player);
+        if (plugin.privateRooms() != null) {
+            plugin.privateRooms().onQuit(player);
+        }
+        waitingAuth.remove(player.getUniqueId());
         plugin.game().quit(player);
         plugin.teams().quit(player);
         plugin.sidebar().remove(player);
@@ -66,7 +104,9 @@ public final class PlayerListener implements Listener {
 
     @EventHandler
     public void onRespawn(PlayerRespawnEvent event) {
-        Location spawn = plugin.maps().activeSpawn();
+        Location privateSpawn = plugin.privateRooms() == null
+                ? null : plugin.privateRooms().respawnLocation(event.getPlayer());
+        Location spawn = privateSpawn != null ? privateSpawn : plugin.maps().activeSpawn();
         if (spawn != null) {
             event.setRespawnLocation(spawn);
         }
@@ -75,6 +115,16 @@ public final class PlayerListener implements Listener {
 
     @EventHandler
     public void onInteract(PlayerInteractEvent event) {
+        Player joined = event.getPlayer();
+        if (!AuthMeCompat.isAuthenticated(joined)) {
+            event.setCancelled(true);
+            return;
+        }
+        if (waitingAuth.remove(joined.getUniqueId())) {
+            event.setCancelled(true);
+            finishJoin(joined);
+            return;
+        }
         if (event.getHand() != EquipmentSlot.HAND) {
             return;
         }

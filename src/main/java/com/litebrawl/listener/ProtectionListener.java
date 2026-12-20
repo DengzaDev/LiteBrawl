@@ -141,7 +141,10 @@ public final class ProtectionListener implements Listener {
             player.setFireTicks(0);
             return;
         }
-        if (!plugin.settings().fallDamage() && cause == EntityDamageEvent.DamageCause.FALL) {
+        boolean fallDamage = plugin.privateRooms() == null
+                ? plugin.settings().fallDamage()
+                : plugin.privateRooms().fallDamageFor(player);
+        if (!fallDamage && cause == EntityDamageEvent.DamageCause.FALL) {
             event.setCancelled(true);
         }
     }

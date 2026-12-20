@@ -1,6 +1,7 @@
 package com.litebrawl.rules;
 
 import com.litebrawl.LiteBrawlPlugin;
+import com.litebrawl.compat.PlatformScheduler;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
 import org.bukkit.entity.Player;
@@ -21,7 +22,7 @@ import org.bukkit.scheduler.BukkitTask;
 public final class BottleService implements Listener {
 
     private final LiteBrawlPlugin plugin;
-    private BukkitTask task;
+    private PlatformScheduler.Handle task;
 
     public BottleService(LiteBrawlPlugin plugin) {
         this.plugin = plugin;
@@ -32,7 +33,7 @@ public final class BottleService implements Listener {
             return;
         }
         // 兜底：每 2 秒清一次（比如通过指令/其他方式拿到瓶子）
-        task = Bukkit.getScheduler().runTaskTimer(plugin, this::sweepAll, 40L, 40L);
+        task = PlatformScheduler.runTimer(plugin, 40L, 40L, this::sweepAll);
     }
 
     public void stop() {
@@ -51,11 +52,9 @@ public final class BottleService implements Listener {
         if (!plugin.settings().confiscateBottles()) {
             return;
         }
-        for (Player player : Bukkit.getOnlinePlayers()) {
-            if (plugin.game().isPlaying(player)) {
-                sweep(player);
-            }
-        }
+        var playing = Bukkit.getOnlinePlayers().stream()
+                .filter(plugin.game()::isPlaying).toList();
+        PlatformScheduler.forEachPlayer(plugin, playing, this::sweep);
     }
 
     /** 清掉玩家背包里的空瓶子，返回清掉的数量。 */
@@ -96,7 +95,7 @@ public final class BottleService implements Listener {
         if (!plugin.game().isPlaying(player)) {
             return;
         }
-        Bukkit.getScheduler().runTask(plugin, () -> {
+        PlatformScheduler.runEntity(plugin, player, () -> {
             if (player.isOnline()) {
                 sweep(player);
             }

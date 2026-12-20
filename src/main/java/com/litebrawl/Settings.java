@@ -55,6 +55,22 @@ public final class Settings {
     private int scanRadius = 160;
     private int scanYMin = -64;
     private int scanYMax = 320;
+    private int mapRegionMaxBlocks = 200_000;
+    private int mapRegionBlocksPerTick = 4_096;
+    private boolean privateRoomEnabled = true;
+    private long privateRoomCost = 999_999L;
+    private int privateRoomMaxDurationMinutes = 60;
+    private int privateRoomEmptyCloseSeconds = 60;
+    private int privateRoomMaxCopyMegabytes = 512;
+    private String privateRoomWorldPrefix = "lbr_private_";
+    private boolean privateRoomFreeShop = true;
+    private boolean privateRoomIsolateMessages = true;
+    private boolean replayEnabled = true;
+    private boolean replayAutoRecord = false;
+    private int replaySampleTicks = 2;
+    private int replayMaxSeconds = 120;
+    private int replayMaxFileMegabytes = 32;
+    private int replayKeep = 20;
 
     private boolean keepInventory = true;
     private boolean allowBuild = false;
@@ -67,7 +83,7 @@ public final class Settings {
     private boolean removeExistingMobs = true;
     private boolean confiscateBottles = true;
     private boolean lethalAffectsBots = true;
-    private int mobCleanupSeconds = 10;
+    private int mobCleanupSeconds = 30;
     private boolean allowItemDrop = false;
     private boolean fallDamage = true;
     private boolean immediateRespawn = true;
@@ -168,9 +184,13 @@ public final class Settings {
     private boolean combatNoAttackCooldown = true;
     private int combatTagSeconds = 15;
     private boolean combatTagNotify = true;
+    private boolean combatDisconnectKillCredit = true;
+    private boolean combatPearlsCrossWorldBorder = false;
+    private double combatPearlBorderMargin = 128.0D;
     private int arrowGroundSeconds = 3;
     private double combatAttackSpeed = 1024.0D;
     private double knockbackMultiplier = 1.0D;
+    private double knockbackVerticalMultiplier = 1.0D;
     private boolean legacyAttackSound = true;
     private double legacyAttackSoundVolume = 0.65D;
     private double legacyAttackSoundPitch = 1.0D;
@@ -311,6 +331,34 @@ public final class Settings {
         scanRadius = Math.max(16, c.getInt("spawn.scan-radius", 160));
         scanYMin = c.getInt("spawn.scan-y-min", -64);
         scanYMax = c.getInt("spawn.scan-y-max", 320);
+        mapRegionMaxBlocks = Math.max(1_000,
+                Math.min(2_000_000, c.getInt("map-tools.max-region-blocks", 200_000)));
+        mapRegionBlocksPerTick = Math.max(64,
+                Math.min(65_536, c.getInt("map-tools.blocks-per-tick", 4_096)));
+        privateRoomEnabled = c.getBoolean("private-room.enabled", true);
+        privateRoomCost = Math.max(0L, c.getLong("private-room.cost", 999_999L));
+        privateRoomMaxDurationMinutes = Math.max(5,
+                Math.min(720, c.getInt("private-room.max-duration-minutes", 60)));
+        privateRoomEmptyCloseSeconds = Math.max(10,
+                Math.min(3600, c.getInt("private-room.empty-close-seconds", 60)));
+        privateRoomMaxCopyMegabytes = Math.max(32,
+                Math.min(4096, c.getInt("private-room.max-copy-megabytes", 512)));
+        privateRoomWorldPrefix = c.getString("private-room.world-prefix", "lbr_private_")
+                .toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9_\\-]", "_");
+        if (privateRoomWorldPrefix.isBlank()) {
+            privateRoomWorldPrefix = "lbr_private_";
+        } else if (privateRoomWorldPrefix.length() > 24) {
+            privateRoomWorldPrefix = privateRoomWorldPrefix.substring(0, 24);
+        }
+        privateRoomFreeShop = c.getBoolean("private-room.free-shop", true);
+        privateRoomIsolateMessages = c.getBoolean("private-room.isolate-messages", true);
+        replayEnabled = c.getBoolean("replay.enabled", true);
+        replayAutoRecord = c.getBoolean("replay.auto-record", false);
+        replaySampleTicks = Math.max(1, Math.min(10, c.getInt("replay.sample-ticks", 2)));
+        replayMaxSeconds = Math.max(10, Math.min(600, c.getInt("replay.max-seconds", 120)));
+        replayMaxFileMegabytes = Math.max(2, Math.min(256,
+                c.getInt("replay.max-file-megabytes", 32)));
+        replayKeep = Math.max(1, Math.min(200, c.getInt("replay.keep", 20)));
 
         keepInventory = c.getBoolean("rules.keep-inventory", true);
         allowBuild = c.getBoolean("rules.allow-build", false);
@@ -323,7 +371,7 @@ public final class Settings {
         removeExistingMobs = c.getBoolean("rules.remove-existing-mobs", true);
         confiscateBottles = c.getBoolean("rules.confiscate-glass-bottles", true);
         lethalAffectsBots = c.getBoolean("spawn.lethal-affects-bots", true);
-        mobCleanupSeconds = Math.max(5, Math.min(300, c.getInt("rules.mob-cleanup-seconds", 10)));
+        mobCleanupSeconds = Math.max(15, Math.min(300, c.getInt("rules.mob-cleanup-seconds", 30)));
         allowItemDrop = c.getBoolean("rules.allow-item-drop", false);
         fallDamage = c.getBoolean("rules.fall-damage", true);
         immediateRespawn = c.getBoolean("respawn.immediate.enabled", true);
@@ -429,10 +477,17 @@ public final class Settings {
         combatNoAttackCooldown = c.getBoolean("combat.no-attack-cooldown", true);
         combatTagSeconds = Math.max(0, Math.min(120, c.getInt("combat.tag-seconds", 15)));
         combatTagNotify = c.getBoolean("combat.tag-notify", true);
+        combatDisconnectKillCredit = c.getBoolean("combat.disconnect-kill-credit", true);
+        combatPearlsCrossWorldBorder = c.getBoolean(
+                "combat.pearls-cross-world-border", false);
+        combatPearlBorderMargin = Math.max(16.0D, Math.min(512.0D,
+                c.getDouble("combat.pearl-border-margin", 128.0D)));
         arrowGroundSeconds = Math.max(1, Math.min(60, c.getInt("combat.arrow-ground-seconds", 3)));
         combatAttackSpeed = Math.max(4.0D, c.getDouble("combat.attack-speed", 1024.0D));
         knockbackMultiplier = Math.max(0.0D, Math.min(4.0D,
                 c.getDouble("combat.knockback-multiplier", 1.0D)));
+        knockbackVerticalMultiplier = Math.max(0.0D, Math.min(3.0D,
+                c.getDouble("combat.knockback-vertical-multiplier", 1.0D)));
         legacyAttackSound = c.getBoolean("combat.legacy-attack-sound", true);
         legacyAttackSoundVolume = Math.max(0.0D, Math.min(2.0D,
                 c.getDouble("combat.legacy-attack-sound-volume", 0.65D)));
@@ -849,6 +904,70 @@ public final class Settings {
         return scanYMax;
     }
 
+    public int mapRegionMaxBlocks() {
+        return mapRegionMaxBlocks;
+    }
+
+    public int mapRegionBlocksPerTick() {
+        return mapRegionBlocksPerTick;
+    }
+
+    public boolean privateRoomEnabled() {
+        return privateRoomEnabled;
+    }
+
+    public long privateRoomCost() {
+        return privateRoomCost;
+    }
+
+    public int privateRoomMaxDurationMinutes() {
+        return privateRoomMaxDurationMinutes;
+    }
+
+    public int privateRoomEmptyCloseSeconds() {
+        return privateRoomEmptyCloseSeconds;
+    }
+
+    public int privateRoomMaxCopyMegabytes() {
+        return privateRoomMaxCopyMegabytes;
+    }
+
+    public String privateRoomWorldPrefix() {
+        return privateRoomWorldPrefix;
+    }
+
+    public boolean privateRoomFreeShop() {
+        return privateRoomFreeShop;
+    }
+
+    public boolean privateRoomIsolateMessages() {
+        return privateRoomIsolateMessages;
+    }
+
+    public boolean replayEnabled() {
+        return replayEnabled;
+    }
+
+    public boolean replayAutoRecord() {
+        return replayAutoRecord;
+    }
+
+    public int replaySampleTicks() {
+        return replaySampleTicks;
+    }
+
+    public int replayMaxSeconds() {
+        return replayMaxSeconds;
+    }
+
+    public int replayMaxFileMegabytes() {
+        return replayMaxFileMegabytes;
+    }
+
+    public int replayKeep() {
+        return replayKeep;
+    }
+
     public boolean keepInventory() {
         return keepInventory;
     }
@@ -1241,6 +1360,18 @@ public final class Settings {
         return combatTagNotify;
     }
 
+    public boolean combatDisconnectKillCredit() {
+        return combatDisconnectKillCredit;
+    }
+
+    public boolean combatPearlsCrossWorldBorder() {
+        return combatPearlsCrossWorldBorder;
+    }
+
+    public double combatPearlBorderMargin() {
+        return combatPearlBorderMargin;
+    }
+
     public int arrowGroundSeconds() {
         return arrowGroundSeconds;
     }
@@ -1466,6 +1597,10 @@ public final class Settings {
 
     public double knockbackMultiplier() {
         return knockbackMultiplier;
+    }
+
+    public double knockbackVerticalMultiplier() {
+        return knockbackVerticalMultiplier;
     }
 
     public boolean legacyAttackSound() {

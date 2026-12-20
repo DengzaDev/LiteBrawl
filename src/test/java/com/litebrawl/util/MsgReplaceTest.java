@@ -51,4 +51,23 @@ class MsgReplaceTest {
     void valueWithPercentIsSafe() {
         assertEquals("100% 完成", Msg.replace("%v% 完成", "v", "100%"));
     }
+
+    @Test
+    @DisplayName("替换值里的其他占位符不会被再次展开")
+    void replacementValuesAreNotReparsed() {
+        assertEquals("%b% X", Msg.replace("%a% %b%", "a", "%b%", "b", "X"));
+    }
+
+    @Test
+    @DisplayName("普通百分号不会挡住后续占位符替换")
+    void literalPercentDoesNotBreakLaterTokens() {
+        assertEquals("100% 完成 100%",
+                Msg.replace("100% 完成 %v%", "v", "100%"));
+    }
+
+    @Test
+    @DisplayName("相邻占位符可以连续替换")
+    void adjacentTokensAreReplaced() {
+        assertEquals("12", Msg.replace("%a%%b%", "a", "1", "b", "2"));
+    }
 }

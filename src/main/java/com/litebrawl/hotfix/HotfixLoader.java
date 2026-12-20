@@ -1,6 +1,7 @@
 package com.litebrawl.hotfix;
 
 import com.litebrawl.LiteBrawlPlugin;
+import com.litebrawl.compat.PlatformScheduler;
 import com.litebrawl.util.Msg;
 import org.bukkit.Bukkit;
 import org.bukkit.configuration.ConfigurationSection;
@@ -277,12 +278,12 @@ public final class HotfixLoader {
             int autoDisable = manifest.getInt("auto-disable-after", 0);
             if (autoDisable > 0) {
                 final String autoId = id;
-                Bukkit.getScheduler().runTaskLater(plugin, () -> {
+                PlatformScheduler.runLater(plugin, autoDisable * 20L, () -> {
                     if (loaded.containsKey(autoId)) {
                         plugin.getLogger().info("热更新 " + autoId + " 到时自动关闭");
                         unload(autoId);
                     }
-                }, autoDisable * 20L);
+                });
             }
 
             plugin.getLogger().info("热更新已应用: " + id
@@ -687,10 +688,7 @@ public final class HotfixLoader {
         }
         if (trimmed.startsWith("broadcast:")) {
             var component = Msg.mini(trimmed.substring("broadcast:".length()).trim());
-            Bukkit.getConsoleSender().sendMessage(component);
-            for (var player : Bukkit.getOnlinePlayers()) {
-                player.sendMessage(component);
-            }
+            plugin.roomMessages().broadcastAll(component);
             return;
         }
         if (trimmed.startsWith("title:")) {
@@ -783,7 +781,7 @@ public final class HotfixLoader {
                 return;
             }
             String inner = rest.substring(split + 1).trim();
-            Bukkit.getScheduler().runTaskLater(plugin, () -> runAction(inner), seconds * 20L);
+            PlatformScheduler.runLater(plugin, seconds * 20L, () -> runAction(inner));
             return;
         }
         plugin.getLogger().warning("未知的热更新动作: " + trimmed);

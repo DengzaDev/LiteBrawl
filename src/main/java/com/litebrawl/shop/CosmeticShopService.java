@@ -2,6 +2,7 @@ package com.litebrawl.shop;
 
 import com.litebrawl.LiteBrawlPlugin;
 import com.litebrawl.config.ConfigMerger;
+import com.litebrawl.compat.AuthMeCompat;
 import com.litebrawl.util.Msg;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
@@ -166,6 +167,11 @@ public final class CosmeticShopService implements Listener {
     }
 
     public void open(Player player, int requestedPage) {
+        if (!AuthMeCompat.isAuthenticated(player)) {
+            Msg.info(player, plugin.settings().prefix(),
+                    "<red>请先完成 AuthMe 登录，再打开外观商店。</red>");
+            return;
+        }
         if (lobbyOnly() && plugin.game().isPlaying(player)) {
             Msg.info(player, plugin.settings().prefix(),
                     "<red>战斗中不能打开特效商店，回大厅再买。</red>");
@@ -179,7 +185,7 @@ public final class CosmeticShopService implements Listener {
 
         for (Map.Entry<Integer, ShopItem> entry
                 : byPage.getOrDefault(page, Map.of()).entrySet()) {
-            inventory.setItem(entry.getKey(), plugin.shop().render(entry.getValue()));
+            inventory.setItem(entry.getKey(), renderItem(entry.getValue()));
             holder.items.put(entry.getKey(), entry.getValue());
         }
         renderFooter(inventory, player, page);
@@ -201,6 +207,38 @@ public final class CosmeticShopService implements Listener {
         if (page + 1 < totalPages) {
             inventory.setItem(base + 8, actionItem(Material.ARROW, "<yellow>下一页</yellow>", "next"));
         }
+    }
+
+    /**
+     * 外观商品即使没有配置 Lore，也必须在商店里明确显示价格。
+     * 已配置 {@code %price%} 或“价格”字样的商品沿用原 Lore，避免重复。
+     */
+    private ItemStack renderItem(ShopItem item) {
+        ItemStack stack = plugin.shop().render(item);
+        if (hasConfiguredPrice(item.lore())) {
+            return stack;
+        }
+        ItemMeta meta = stack.getItemMeta();
+        if (meta == null) {
+            return stack;
+        }
+        List<net.kyori.adventure.text.Component> lore = meta.lore() == null
+                ? new ArrayList<>() : new ArrayList<>(meta.lore());
+        lore.add(Msg.mini(priceLine(item.price())));
+        meta.lore(lore);
+        stack.setItemMeta(meta);
+        return stack;
+    }
+
+    static boolean hasConfiguredPrice(List<String> lore) {
+        return lore != null && lore.stream().anyMatch(line ->
+                line != null && (line.contains("%price%") || line.contains("价格")));
+    }
+
+    static String priceLine(long price) {
+        return price <= 0L
+                ? "<gray>价格：<green>免费</green></gray>"
+                : "<gray>价格：<gold>" + price + "</gold> <gray>硬币</gray>";
     }
 
     private ItemStack actionItem(Material material, String name, String action) {
