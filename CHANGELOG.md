@@ -4,6 +4,46 @@
 
 ---
 
+## 1.1.7-Release
+
+发布日期：2026-12-26
+
+基于 1.1.6 的功能补齐与运营能力增强。**配置结构向后兼容**，覆盖 jar 即可升级。
+
+### 新增
+
+- **单局结算面板**：换图时全服播上一局 TOP3（击杀降序 → 死亡升序 → 名字升序），
+  并私聊每人本局战绩；新增 `match-summary` 配置段（标题、行格式、名次数量、最少参与人数均可配）。
+  统计只存内存，不污染总榜。
+- **网页封禁 / 禁言管理**：
+  - `/api/moderation`：`GET ?action=log` 读最近 50 条审计；
+    `POST ?action=ban|unban|mute|unmute|kick&player=...&reason=...` 执行管理
+  - 封禁/解封走 Bukkit 原版封禁列表，与服务器原有 `banned-players.json` 互通
+  - 禁言由 `ChatListener` 拦截；所有操作写入 `plugins/LiteBrawl/moderation.log`
+  - 沿用现有 Host 白名单 + token + POST/Origin 校验
+- **可疑行为日志**：反刷分系数低于 1 时自动记录 `FARM` 标记供管理员复核，**不自动处罚**
+- **赛季归档**：跨月时把上月 ELO / 胜负 / 段位存进独立归档键，最多保留 12 个赛季，
+  避免设置列无限变长；赛季奖励仍按上月最终段位发放一次
+
+### 扩展 API
+
+新增 2 个公开事件（共 7 个）：
+
+- `LiteBrawlRespawnEvent`：玩家重生后
+- `LiteBrawlQuestCompleteEvent`：任务领取时，携带 questId / coins / experience
+
+### 接收并整理 1.1.6 期间未提交改动
+
+约战 ELO 匹配队列（随等待时间放宽匹配窗口）、约战观战 GUI、每日签到累计天数、
+成长任务与成就、私人房间扩展、满背包复活示例扩展（`tools/extensions/full-inventory-respawn`）。
+
+### 文档与测试
+
+- `AGENTS.md` 更新到 1.1.6+ 实际结构（35 个包、公开扩展契约、CI 命令与数据安全约定）
+- 单元测试 117 → **120 个**，新增单局结算排序测试与公开事件载荷测试
+
+---
+
 ## 1.1.6-Release
 
 发布日期：2026-12-20
