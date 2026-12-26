@@ -721,6 +721,7 @@ const SECTIONS = [
   ]},
   { id: 'files', title: '配置文件', fileManager: true },
   { id: 'db', title: '数据库', db: true },
+  { id: 'moderation', title: '玩家管理', moderation: true },
   { id: 'me', title: '玩家面板', player: true },
   { id: 'raw', title: '原始 config', raw: true },
 ];
@@ -859,6 +860,7 @@ function show(id) {
   if (section.raw) return renderRaw();
   if (section.fileManager) return renderFiles();
   if (section.db) return renderDb();
+  if (section.moderation) return renderModeration();
   if (section.player) return renderPlayerPanel();
 
   const box = document.createElement('div');
@@ -1119,6 +1121,86 @@ async function renderDb() {
   colSel.onchange = load;
   limitSel.onchange = load;
   load();
+}
+
+/* ---------------- 玩家管理（封禁 / 禁言 / 踢人 / 审计） ---------------- */
+async function renderModeration() {
+  const box = document.createElement('div');
+  box.className = 'section active';
+  const h = document.createElement('h3');
+  h.textContent = '玩家管理';
+  box.appendChild(h);
+  const d = document.createElement('div');
+  d.className = 'desc';
+  d.textContent = '封禁与解封走服务端原版封禁列表，禁言会阻止游戏内聊天。所有操作都会记入 moderation.log。';
+  box.appendChild(d);
+
+  // 操作区
+  const form = document.createElement('div');
+  form.className = 'wizard-box';
+  form.style.marginBottom = '16px';
+  form.innerHTML = `
+    <div class="field" style="grid-template-columns:180px 1fr">
+      <label>玩家名<code>目标玩家 ID</code></label>
+      <input type="text" id="mod-player" placeholder="例如 Steve">
+    </div>
+    <div class="field" style="grid-template-columns:180px 1fr">
+      <label>原因<code>可选，记入日志与封禁提示</code></label>
+      <input type="text" id="mod-reason" placeholder="例如 恶意刷屏">
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <button class="ghost" data-mod="mute">禁言</button>
+      <button class="ghost" data-mod="unmute">解除禁言</button>
+      <button class="ghost" data-mod="kick">踢出</button>
+      <button class="ghost" data-mod="ban" style="border-color:var(--err);color:var(--err)">封禁</button>
+      <button class="ghost" data-mod="unban">解封</button>
+    </div>`;
+  box.appendChild(form);
+
+  const logBox = document.createElement('div');
+  box.appendChild(logBox);
+  content.appendChild(box);
+
+  const labels = { ban: '封禁', unban: '解封', mute: '禁言', unmute: '解除禁言', kick: '踢出' };
+  async function loadLog() {
+    logBox.innerHTML = '加载审计日志…';
+    try {
+      const data = JSON.parse(await api('/api/moderation?action=log'));
+      const entries = data.entries || [];
+      if (!entries.length) { logBox.innerHTML = '<div class="desc">暂无管理记录</div>'; return; }
+      const rows = entries.map(line => `<tr><td>${escapeHtml(line)}</td></tr>`).join('');
+      logBox.innerHTML = `<table><thead><tr><th>时间 / 操作 / 玩家 / 原因</th></tr></thead>
+        <tbody>${rows}</tbody></table>`;
+    } catch (e) {
+      logBox.innerHTML = '<div class="desc">读取失败：' + escapeHtml(e.message) + '</div>';
+    }
+  }
+
+  form.querySelectorAll('[data-mod]').forEach(btn => {
+    btn.onclick = async () => {
+      const op = btn.dataset.mod;
+      const player = form.querySelector('#mod-player').value.trim();
+      const reason = form.querySelector('#mod-reason').value.trim();
+      if (!player) { toastMsg('请先填玩家名', true); return; }
+      if (op === 'ban' || op === 'kick') {
+        if (!window.confirm('确认' + labels[op] + '玩家 ' + player + '？')) return;
+      }
+      btn.disabled = true;
+      try {
+        const text = await api('/api/moderation?action=' + encodeURIComponent(op)
+          + '&player=' + encodeURIComponent(player)
+          + '&reason=' + encodeURIComponent(reason), { method: 'POST' });
+        toastMsg(text);
+        form.querySelector('#mod-reason').value = '';
+        await loadLog();
+      } catch (e) {
+        toastMsg('操作失败：' + e.message, true);
+      } finally {
+        btn.disabled = false;
+      }
+    };
+  });
+  await loadLog();
 }
 
 /* ---------------- 玩家面板 ---------------- */

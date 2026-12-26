@@ -1200,6 +1200,12 @@ public final class WebConfigServer {
             return false;
         }
         String provided = exchange.getRequestHeaders().getFirst("X-Token");
+        if (provided == null || provided.isBlank()) {
+            // 首页地址会带 ?token=...，前端读出来后转成 X-Token 头；
+            // 这里允许一次性从查询参数读，否则按控制台打印的地址打开会全部 401
+            Map<String, String> query = parseQuery(exchange.getRequestURI().getRawQuery());
+            provided = query.get("token");
+        }
         // 定长比较，避免按字符提前返回带来的计时差异
         return constantTimeEquals(token, provided);
     }
