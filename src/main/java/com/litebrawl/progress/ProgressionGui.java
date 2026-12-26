@@ -83,8 +83,11 @@ public final class ProgressionGui implements Listener {
     private void render(Player player, Holder holder, Inventory inventory) {
         decorate(inventory);
         switch (holder.page) {
-            case DAILY -> renderQuests(player, holder, inventory,
-                    ProgressionService.Scope.DAILY);
+            case DAILY -> {
+                renderQuests(player, holder, inventory,
+                        ProgressionService.Scope.DAILY);
+                renderDailyReward(player, inventory);
+            }
             case WEEKLY -> renderQuests(player, holder, inventory,
                     ProgressionService.Scope.WEEKLY);
             case ACHIEVEMENTS -> renderAchievements(player, inventory);
@@ -129,6 +132,23 @@ public final class ProgressionGui implements Listener {
             }
             slot += 9;
         }
+    }
+
+    private void renderDailyReward(Player player, Inventory inventory) {
+        boolean available = plugin.progression().dailyAvailable(player);
+        int streak = plugin.progression().nextDailyStreak(player);
+        long coins = ProgressionService.dailyCoins(streak);
+        long exp = ProgressionService.dailyExp(streak);
+        inventory.setItem(8, item(
+                available ? Material.CHEST : Material.ORANGE_DYE,
+                available ? "<green>每日签到 · 可领取</green>"
+                        : "<gray>每日签到 · 今日已领取</gray>",
+                "<gray>连续签到：<yellow>" + streak + "</yellow> / 7 天</gray>",
+                "<gray>今日奖励：<gold>" + coins + " 硬币</gold>"
+                        + " · <aqua>" + exp + " 经验</aqua>"
+                        + " · <green>10 精力</green></gray>",
+                available ? "<yellow>点击领取</yellow>"
+                        : "<dark_gray>明天再来可继续累计连续天数</dark_gray>"));
     }
 
     private void renderAchievements(Player player, Inventory inventory) {
@@ -323,6 +343,15 @@ public final class ProgressionGui implements Listener {
         int slot = event.getRawSlot();
         if (slot == 53) {
             player.closeInventory();
+            return;
+        }
+        if (slot == 8 && holder.page == Page.DAILY) {
+            var result = plugin.progression().claimDaily(player);
+            if (!result.success()) {
+                Msg.info(player, plugin.settings().prefix(),
+                        "<gray>今日签到奖励已经领取过了。</gray>");
+            }
+            open(player, Page.DAILY);
             return;
         }
         if (slot >= 45 && slot <= 49) {

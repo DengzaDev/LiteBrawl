@@ -55,6 +55,7 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
             case "duel" -> duel(sender,
                     label.equalsIgnoreCase("rematch") && args.length == 0
                             ? new String[]{"rematch"} : args);
+            case "daily" -> daily(sender);
             default -> {
             }
         }
@@ -641,6 +642,11 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
         if (plugin.combatTag().inCombat(player)) {
             msg(sender, "<red>战斗中无法返回出生点</red> <dark_gray>·</dark_gray> <gray>%seconds% 秒后可以</gray>",
                     "seconds", String.valueOf(plugin.combatTag().remainingSeconds(player)));
+            return;
+        }
+        if (plugin.privateRooms() != null
+                && plugin.privateRooms().stopWatchingDuel(player)) {
+            msg(player, "<gray>已退出观战并返回大厅。</gray>");
             return;
         }
         if (plugin.privateRooms() != null && plugin.privateRooms().isInRoom(player)) {
@@ -1796,6 +1802,17 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
                         args.length == 0 ? null : args[0]));
     }
 
+    private void daily(CommandSender sender) {
+        Player player = asPlayer(sender);
+        if (player == null || !requireAuthenticated(player)) {
+            return;
+        }
+        var result = plugin.progression().claimDaily(player);
+        if (!result.success()) {
+            msg(player, "<gray>今日签到奖励已经领取过了。</gray>");
+        }
+    }
+
     private void duel(CommandSender sender, String[] args) {
         Player player = asPlayer(sender);
         if (player == null || !requireAuthenticated(player)) {
@@ -1806,7 +1823,7 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
                     + "<gray>/duel accept</gray> <dark_gray>·</dark_gray> "
                     + "<gray>/duel deny</gray> <dark_gray>·</dark_gray> "
                     + "<gray>/duel rematch</gray> <dark_gray>·</dark_gray> "
-                    + "<gray>/duel info</gray>");
+                    + "<gray>/duel queue|leavequeue|cancel|spectate|info</gray>");
             return;
         }
         String action = args[0].toLowerCase(Locale.ROOT);
@@ -1815,6 +1832,14 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
             case "accept" -> error = plugin.duels().accept(player);
             case "deny" -> error = plugin.duels().deny(player);
             case "rematch" -> error = plugin.duels().rematch(player);
+            case "cancel" -> error = plugin.duels().cancel(player);
+            case "queue" -> error = plugin.duels().joinQueue(player);
+            case "leavequeue", "leave-queue" -> error =
+                    plugin.duels().leaveQueue(player) ? null : "你不在快速匹配队列中";
+            case "spectate" -> {
+                plugin.duelSpectateGui().open(player);
+                return;
+            }
             case "info" -> {
                 msg(player, plugin.duels().status(player));
                 return;
@@ -1974,7 +1999,8 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
         }
         if (name.equals("duel") && args.length == 1) {
             List<String> options = new ArrayList<>(
-                    List.of("accept", "deny", "rematch", "info"));
+                    List.of("accept", "deny", "cancel", "rematch", "queue",
+                            "leavequeue", "spectate", "info"));
             options.addAll(Bukkit.getOnlinePlayers().stream().map(Player::getName).toList());
             return filter(options, args[0]);
         }

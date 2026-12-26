@@ -1,41 +1,50 @@
-# Repository Guidelines
+# AGENTS.md
 
-## Project Structure & Module Organization
+LiteBrawl — small-scale brawl minigame plugin for Paper 1.21.1 / Java 21. Single-module Maven project (current `1.1.6-Release`). Authoritative docs: `README.md` (Chinese) and `docs/`.
 
-LiteBrawl is a single-module Maven plugin targeting Paper 1.21.1 and Java 21.
+## Setup commands
 
-- `src/main/java/com/litebrawl/`: Feature-grouped Java sources (`game/`, `combat/`, `data/`, `map/`, `web/`). `LiteBrawlPlugin` handles lifecycle wiring; `Settings` is the typed view of configuration.
-- `src/main/resources/`: `plugin.yml`, `config.yml`, `messages.yml`, `web/index.html`, and runtime resources.
-- `src/test/java/com/litebrawl/`: JUnit tests mirroring main package names.
-- `tools/`: optional offline checks such as `WebCheck.cjs`, `YamlSmoke.java`, and `StorageCheck.java`. `assets/` holds static material; `docs/` contains supporting notes.
+- Build + test: `mvn -B package` (compiles, runs tests, shades `target/LiteBrawl-<version>-Release.jar` + release hotfix)
+- Unit tests: `mvn -B test` (no server needed)
+- CI mirror: `mvn -B -ntp verify` (what `.github/workflows/build.yml` runs on push/PR)
+- Web console check: `node tools/WebCheck.cjs` (inline JS syntax + YAML highlighter in `web/index.html`)
+- Offline smoke scripts live in `tools/` (`YamlSmoke.java`, `StorageCheck.java`, `ChatFormatCheck.java`, `DbSeed.java`, …) — run with JDK 21 and Maven deps on the classpath.
+- No formatter/linter is configured — match surrounding code.
 
-## Build, Test, and Local Development
+## Project layout
 
-```bash
-mvn -B test       # Run unit tests without a server
-mvn -B package    # Compile, test, and shade target/LiteBrawl-<version>-Release.jar
-mvn -B verify     # Mirror the CI build
-node tools/WebCheck.cjs
-```
+- `src/main/java/com/litebrawl/` — feature-grouped packages: `game/`, `combat/`, `data/` (SQLite/MySQL, `Profile`), `map/`, `npc/`, `bot/`, `shop/`, `cosmetic/`, `team/`, `duel/`, `room/`, `progress/`, `replay/`, `boost/`, `board/` `display/` `scoreboard/` `ui/`, `chat/`, `filter/`, `hotfix/`, `extension/` + `api/` (public events for extensions), `compat/` (LuckPerms/AuthMe/Grim/NoCheatPlus + platform scheduler), `web/` (built-in HTTP(S) console), `backup/`, `integration/`, `listener/`, `rules/`, `settings/`, `vote/`, `proxy/`, `config/`, `util/`.
+- `LiteBrawlPlugin.java` wires lifecycle / reload; `Settings.java` is the typed configuration reader.
+- `src/main/resources/` — `plugin.yml`, `config.yml`, `messages.yml`, `shop.yml`, `cosmetics.yml`, `cosmetics-shop.yml`, `features.yml`, `banned-words.txt`, `web/index.html`.
+- `src/test/java/com/litebrawl/` — 39 JUnit 5 tests mirroring main packages (pure-logic only).
+- `docs/` — design/extension notes (`EXTENSION_DEVELOPMENT.md`, `hotfix-restore.md`, `i18n-merge-1.1.0.md`, …); `tools/` — offline checks (not packaged); `assets/` — icon/preview images.
 
-For integration tests, install the built jar into a local Paper 1.21.1 server under `plugins/`. After rebuilding the same filename, clear `plugins/.paper-remapped/` so Paper does not reuse a stale remap cache. `/litebrawl reload` reloads most settings; changing `storage.type` requires a restart.
+## Code style
 
-## Coding Style & Naming Conventions
+- 4-space indent, UTF-8, standard Java brace style; `PascalCase` classes, `camelCase` methods/fields, `UPPER_SNAKE_CASE` constants.
+- Player-visible text: Chinese MiniMessage (`<gold>`), never legacy `§` color codes.
+- New config keys: Chinese comment in `config.yml`, read only through `Settings.java`; missing keys must fall back to code defaults (backward compatibility).
+- New behavior goes in the existing feature package; keep wiring in `LiteBrawlPlugin` / `Settings`.
+- `SqlStorage.COLUMNS` and bound-parameter order must stay identical; never do DB I/O on the main thread (async scheduler).
+- `com.litebrawl.api.event.*` and `com.litebrawl.extension.*` are public extension contracts — avoid breaking changes (see `docs/EXTENSION_DEVELOPMENT.md`).
 
-Use four-space indentation, UTF-8, and standard Java brace style. Prefer `PascalCase` classes, `camelCase` methods/variables, and `UPPER_SNAKE_CASE` constants. Add new behavior under the existing feature package. No formatter/linter is configured; match surrounding code and keep changes focused.
+## Testing instructions
 
-Use Chinese, player-visible MiniMessage text such as `<gold>`; do not use legacy `§` color codes. Add Chinese comments to new configuration keys and read them through `Settings`, never directly in feature code.
+- JUnit Jupiter 5 (surefire). Test classes `<Feature>Test`; `@DisplayName` encouraged; no coverage gate.
+- Cover runtime-independent logic: serialization, validation, path handling, config parsing/merging, period keys, platform scheduler abstractions.
+- Bukkit/Paper runtime behavior (GUI, events, entities, commands) cannot be unit-tested here — note manual verification steps and test on a Paper 1.21.1 server when possible.
+- Before submitting: `mvn -B test` and `mvn -B package` must pass; CI runs `mvn -B -ntp verify`.
 
-## Testing Guidelines
+## PR & commit conventions
 
-Tests use JUnit Jupiter 5. Name classes `<Feature>Test` and use descriptive test-method names; `@DisplayName` is encouraged. There is no coverage threshold. Cover runtime-independent logic: serialization, validation, and path handling. Document manual verification on Paper for Bukkit GUI, event, or entity changes. Run `mvn -B test`, and ensure `mvn -B package` passes before submitting.
+- Commit subjects: concise Chinese, usually prefixed `修复` / `新增` / `发布` or a scope like `docs/` (e.g. `修复 /maps select 不传送玩家`).
+- PRs follow `.github/PULL_REQUEST_TEMPLATE.md`; explain what & why, list concrete verification, note effects on config / player data / commands / permissions / `/api/*`.
+- Include screenshots for UI changes; manual-test details for server-runtime changes.
 
-## Commit & Pull Request Guidelines
+## Local dev & data safety
 
-No strict commit format is enforced. Recent history favors concise Chinese subjects stating the change and intent, often prefixed with `修复`, `新增`, or a scope such as `docs/`.
-
-PRs should explain what and why, identify the change type, and list concrete verification steps. Note effects on configuration, player data, commands/permissions, or `/api/*`. Include screenshots for UI changes and manual-test details for server-runtime changes.
-
-## Configuration & Data Safety
-
-Preserve backward compatibility: missing new configuration keys must fall back to code defaults. Keep `SqlStorage.COLUMNS` and bound-parameter ordering synchronized, and avoid database I/O on the main thread. Never commit `target/`, `test-server/`, databases, certificates, or files containing `web.token` or real credentials.
+- Integration testing uses a local Paper 1.21.1 server (`test-server/`, gitignored). After replacing a jar with the same filename, delete `plugins/.paper-remapped/<jar>` or Paper reuses stale remapped classes.
+- `/litebrawl reload` reloads most settings; changing `storage.type` requires restart; `/api/reload` restarts the web listener (e.g. after cert changes).
+- Never commit `target/`, `test-server/`, `*.zip` (e.g. `test-server.zip`), `*.db`, `*.jar`, `hs_err_pid*.log`, `replay_pid*.log`, `.worktrees/`, `.tmp-*`, certificates/`web.p12`, or files containing `web.token` / real credentials.
+- Web console: token in `web.token`; HTTPS via `web.ssl.*`; Host must match `web.allowed-hosts` when accessed by domain.
+- Requires JDK 21 (`JAVA_HOME`). If `mvn` hangs verifying remote repo metadata, use `mvn -o` (offline) once deps are cached.

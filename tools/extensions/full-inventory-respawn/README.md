@@ -9,8 +9,11 @@
 - 主插件“个人设置”界面会增加“编辑完整背包”入口，也可直接使用 `/lbfullbag`。
 - 可选立即重生：死亡结算后下一 tick 跳过死亡界面。
 - 玩家可在“个人设置”或 `/lbrespawnbuy` 中自行启用、勾选重生后购买的商品。
+- 玩家可选择“死后购买”或“每次开局总是购买”，自动购买商品也能在完整背包中摆位。
 - 管理员可设置总开关、玩家默认开关和未自定义玩家的默认商品列表。
 - 自动购买复用主插件商店购买流程，正常扣币、触发购买事件并进入待发队列。
+- `/lbroom` 提供房间状态、回合战绩、倒计时开赛、全员治疗、发装、标题广播和房主传送。
+- 自动替换新版个人设置界面的空白玻璃板，主插件功能按钮和扩展入口可以同时显示。
 
 ## 构建
 
@@ -27,7 +30,7 @@ mvn -B -f tools/extensions/full-inventory-respawn/pom.xml clean package
 产物：
 
 ```text
-tools/extensions/full-inventory-respawn/target/LiteBrawl-FullInventoryRespawn-1.2.0.jar
+tools/extensions/full-inventory-respawn/target/LiteBrawl-FullInventoryRespawn-1.3.0.jar
 ```
 
 ## 安装
@@ -55,7 +58,7 @@ features:
 然后重启，或执行：
 
 ```text
-/lb extension load LiteBrawl-FullInventoryRespawn-1.2.0.jar
+/lb extension load LiteBrawl-FullInventoryRespawn-1.3.0.jar
 ```
 
 ## 命令
@@ -134,6 +137,25 @@ auto-buy:
 玩家可在 `/lbbuy` 界面点击“购买时机”按钮切换，也可执行
 `/lbrespawnbuy mode after-death|always`。管理员配置中的 `auto-buy.timing` 是未设置
 个人时机时的默认值。
+
+## 私人房间扩展工具
+
+扩展注册 `/lbroom`（别名 `/lbr`），提供主插件基础管理界面之外的会话级工具：
+
+- `/lbroom status`：查看房间、房主、成员、准备、观战、回合和邀请码状态。
+- `/lbroom stats [reset]`：查看本房间会话击杀、死亡、胜场排行；房主可清零。
+- `/lbroom code`：单独查看当前邀请码。
+- `/lbroom ready`：切换准备状态。
+- `/lbroom start`：房主或管理员开始回合。
+- `/lbroom countdown [秒]`：房间内倒计时，到点后自动尝试开始回合。
+- `/lbroom heal`：房主恢复全员生命、饱食度、火焰并移除主要负面效果。
+- `/lbroom kit`：房主为停留在房间大厅的成员重新发放基础装备。
+- `/lbroom title <主标题|副标题>`：向整个房间显示标题。
+- `/lbroom tp <成员> [here]`：房主或管理员传送到成员身边，或把成员传送到自己身边；
+  战斗状态下会阻止普通房主传送。
+
+新版本主插件个人设置会预先铺满空白玻璃板，扩展现在会识别并替换这些空白玻璃板，
+不会覆盖私人房间、排行榜、外观等真实功能按钮。
 
 ## MySQL 适配
 

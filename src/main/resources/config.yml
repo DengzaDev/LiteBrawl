@@ -187,6 +187,19 @@ rotation:
   announce: "<gray>%seconds% 秒后轮换地图…</gray>"
   switched: "<green>地图已切换：</green><white>%map%</white> <dark_gray>(%world%)</dark_gray>"
 
+# ---------------- 单局结算 ----------------
+# 换图时给全服弹上一局的 TOP3 与个人战绩
+match-summary:
+  enabled: true
+  top-n: 3
+  # 结算标题与每行的格式（%rank% %player% %kills% %deaths%）
+  title: "<gold><bold>本局结算</bold></gold> <dark_gray>· </dark_gray><white>%map%</white>"
+  line: "<gray>%rank%.</gray> <white>%player%</white> <dark_gray>击杀</dark_gray> <yellow>%kills%</yellow> <dark_gray>死亡</dark_gray> <red>%deaths%</red>"
+  # 给每个玩家私聊自己本局数据；参与人数少于 minimum-players 时不播报
+  private-line: true
+  private-line-format: "<gray>本局战绩：</gray><yellow>%kills%</yellow> <dark_gray>击杀 · </dark_gray><red>%deaths%</red> <dark_gray>死亡</dark_gray>"
+  minimum-players: 2
+
 # ---------------- 等级 ----------------
 # 升至下一级所需经验 = base-exp * growth^(等级-1)
 level:

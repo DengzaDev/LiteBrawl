@@ -10,6 +10,9 @@ import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 
 import java.util.Map;
+import java.util.ArrayDeque;
+import java.util.Deque;
+import java.util.Iterator;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -22,6 +25,8 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class DuelService {
 
     private static final long REQUEST_TTL_MS = 60_000L;
+    private static final int QUEUE_BASE_ELO_WINDOW = 180;
+    private static final int QUEUE_MAX_ELO_WINDOW = 650;
 
     private record Request(UUID challenger, boolean rematch, long expiresAt) {
         private boolean expired(long now) {
@@ -29,10 +34,14 @@ public final class DuelService {
         }
     }
 
+    private record QueueTicket(UUID player, int elo, long joinedAt) {
+    }
+
     private final LiteBrawlPlugin plugin;
     private final Map<UUID, Request> requestsByTarget = new ConcurrentHashMap<>();
     private final Map<UUID, UUID> lastOpponent = new ConcurrentHashMap<>();
     private final java.util.Set<UUID> creating = ConcurrentHashMap.newKeySet();
+    private final Deque<QueueTicket> queue = new ArrayDeque<>();
 
     public DuelService(LiteBrawlPlugin plugin) {
         this.plugin = plugin;
@@ -115,6 +124,138 @@ public final class DuelService {
         return null;
     }
 
+    /** 加入快速匹配；按 ELO 差与等待时间逐步扩大搜索窗口。 */
+    public String joinQueue(Player player) {
+        if (player == null) {
+            return "该命令只能由玩家执行";
+        }
+        if (!AuthMeCompat.isAuthenticated(player)) {
+            return "请先完成 AuthMe 登录";
+        }
+        if (plugin.privateRooms().isInRoom(player) || plugin.game().isPlaying(player)) {
+            return "请先回到公共大厅再加入匹配队列";
+        }
+        if (plugin.combatTag().inCombat(player)) {
+            return "战斗状态下不能匹配约战";
+        }
+        if (plugin.progression().energy(player) < ProgressionService.DUEL_ENERGY_COST) {
+            return "至少需要 " + ProgressionService.DUEL_ENERGY_COST + " 点精力";
+        }
+        Player matched = null;
+        QueueTicket matchedTicket = null;
+        long now = System.currentTimeMillis();
+        synchronized (queue) {
+            if (queue.stream().anyMatch(ticket -> ticket.player().equals(player.getUniqueId()))) {
+                return "你已经在快速匹配队列中";
+            }
+            Iterator<QueueTicket> iterator = queue.iterator();
+            int bestDifference = Integer.MAX_VALUE;
+            while (iterator.hasNext()) {
+                QueueTicket ticket = iterator.next();
+                Player candidate = Bukkit.getPlayer(ticket.player());
+                if (candidate == null || !candidate.isOnline()
+                        || !AuthMeCompat.isAuthenticated(candidate)
+                        || plugin.game().isPlaying(candidate)
+                        || plugin.privateRooms().isInRoom(candidate)
+                        || plugin.progression().energy(candidate)
+                        < ProgressionService.DUEL_ENERGY_COST) {
+                    iterator.remove();
+                    continue;
+                }
+                int elo = plugin.progression().elo(candidate);
+                long waitedSeconds = Math.max(0L, (now - ticket.joinedAt()) / 1000L);
+                int window = queueEloWindow(waitedSeconds);
+                int difference = Math.abs(elo - plugin.progression().elo(player));
+                if (difference <= window && difference < bestDifference) {
+                    bestDifference = difference;
+                    matched = candidate;
+                    matchedTicket = ticket;
+                }
+            }
+            if (matched != null) {
+                queue.remove(matchedTicket);
+            } else {
+                queue.addLast(new QueueTicket(player.getUniqueId(),
+                        plugin.progression().elo(player), now));
+            }
+        }
+        if (matched == null) {
+            notifyPlayer(player,
+                    "<green>已加入快速匹配</green> <dark_gray>·</dark_gray> <gray>当前队列 <white>%count%</white> 人</gray>",
+                    "count", String.valueOf(queueSize()));
+            return null;
+        }
+        if (!reserve(player, matched)) {
+            synchronized (queue) {
+                queue.addFirst(new QueueTicket(player.getUniqueId(),
+                        plugin.progression().elo(player), now));
+                queue.addFirst(matchedTicket);
+            }
+            return "匹配对象正在准备另一场约战，你已保留在队列中";
+        }
+        notifyPlayers(player, matched,
+                "<gold>快速匹配成功！</gold> <gray>正在创建隔离约战战场…</gray>");
+        return beginReservedDuel(player, matched);
+    }
+
+    public boolean leaveQueue(Player player) {
+        if (player == null) {
+            return false;
+        }
+        synchronized (queue) {
+            return queue.removeIf(ticket -> ticket.player().equals(player.getUniqueId()));
+        }
+    }
+
+    public boolean isQueued(Player player) {
+        if (player == null) {
+            return false;
+        }
+        synchronized (queue) {
+            return queue.stream().anyMatch(ticket ->
+                    ticket.player().equals(player.getUniqueId()));
+        }
+    }
+
+    public int queueSize() {
+        int count = 0;
+        synchronized (queue) {
+            for (QueueTicket ticket : queue) {
+                Player player = Bukkit.getPlayer(ticket.player());
+                if (player != null && player.isOnline()) {
+                    count++;
+                }
+            }
+        }
+        return count;
+    }
+
+    /** 取消自己尚未被接受的约战/重赛请求。 */
+    public String cancel(Player challenger) {
+        if (challenger == null) {
+            return "该命令只能由玩家执行";
+        }
+        Player target = null;
+        Iterator<Map.Entry<UUID, Request>> iterator =
+                requestsByTarget.entrySet().iterator();
+        while (iterator.hasNext()) {
+            Map.Entry<UUID, Request> entry = iterator.next();
+            if (challenger.getUniqueId().equals(entry.getValue().challenger())) {
+                target = Bukkit.getPlayer(entry.getKey());
+                iterator.remove();
+                break;
+            }
+        }
+        if (target == null) {
+            return "没有可取消的约战请求";
+        }
+        notifyPlayer(challenger, "<gray>已取消发给 <white>%target%</white> 的约战请求。</gray>",
+                "target", target.getName());
+        notifyPlayer(target, "<gray>%player% 已取消约战请求。</gray>",
+                "player", challenger.getName());
+        return null;
+    }
+
     /** @return null 表示已开始异步创建/开赛，否则为错误 */
     public String accept(Player responder) {
         if (responder == null) {
@@ -138,7 +279,10 @@ public final class DuelService {
         if (!reserve(challenger, responder)) {
             return "其中一方正在准备另一场约战或重赛";
         }
+        return beginReservedDuel(challenger, responder);
+    }
 
+    private String beginReservedDuel(Player challenger, Player responder) {
         PrivateRoomService.Room firstRoom =
                 plugin.privateRooms().roomOf(challenger.getUniqueId());
         PrivateRoomService.Room secondRoom =
@@ -178,7 +322,7 @@ public final class DuelService {
         }
 
         notifyPlayers(challenger, responder,
-                "<gray>约战已接受，正在创建隔离战场…</gray>");
+                "<gray>正在创建隔离约战战场…</gray>");
         plugin.privateRooms().createDuel(challenger, responder, result -> {
             if (!result.success()) {
                 release(challenger, responder);
@@ -246,7 +390,11 @@ public final class DuelService {
                 : "<white>" + playerName(incoming.challenger()) + "</white>")
                 + " <gray>· 等待回复：</gray>"
                 + (outgoing == null ? "<dark_gray>无</dark_gray>"
-                : "<white>" + outgoing.getName() + "</white>");
+                : "<white>" + outgoing.getName() + "</white>")
+                + "<newline><gray>快速匹配：</gray>"
+                + (isQueued(player)
+                ? "<green>队列中</green> <gray>(" + queueSize() + ")</gray>"
+                : "<dark_gray>未加入</dark_gray>");
     }
 
     /** 私人房间约战回合结束时结算 ELO，并记录双方用于下一次重赛。 */
@@ -295,6 +443,9 @@ public final class DuelService {
         UUID id = player.getUniqueId();
         requestsByTarget.remove(id);
         requestsByTarget.entrySet().removeIf(entry -> id.equals(entry.getValue().challenger()));
+        synchronized (queue) {
+            queue.removeIf(ticket -> ticket.player().equals(id));
+        }
         creating.remove(id);
     }
 
@@ -383,6 +534,11 @@ public final class DuelService {
 
     private static String signed(int value) {
         return (value >= 0 ? "+" : "") + value;
+    }
+
+    static int queueEloWindow(long waitedSeconds) {
+        return (int) Math.min(QUEUE_MAX_ELO_WINDOW,
+                QUEUE_BASE_ELO_WINDOW + Math.max(0L, waitedSeconds) * 15L);
     }
 
     private static String playerName(UUID id) {

@@ -87,7 +87,11 @@ commands:
   duel:
     description: 发起约战、接受约战或请求重赛
     aliases: [ rematch ]
-    usage: /duel <玩家|accept|deny|rematch|info>
+    usage: /duel <玩家|accept|deny|cancel|rematch|queue|leavequeue|spectate|info>
+  daily:
+    description: 领取每日签到奖励并累计连续天数
+    aliases: [ checkin ]
+    usage: /daily
 
 permissions:
   litebrawl.admin:

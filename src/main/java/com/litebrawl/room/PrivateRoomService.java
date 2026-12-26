@@ -295,6 +295,7 @@ public final class PrivateRoomService {
     private final LiteBrawlPlugin plugin;
     private final Map<String, Room> rooms = new ConcurrentHashMap<>();
     private final Map<UUID, String> roomByPlayer = new ConcurrentHashMap<>();
+    private final Map<UUID, String> duelWatchers = new ConcurrentHashMap<>();
     private final AtomicBoolean copying = new AtomicBoolean();
     private final AtomicInteger sequence = new AtomicInteger();
     private final Map<UUID, Long> joinNextAttempt = new ConcurrentHashMap<>();
@@ -322,6 +323,7 @@ public final class PrivateRoomService {
         }
         rooms.clear();
         roomByPlayer.clear();
+        duelWatchers.clear();
         joinNextAttempt.clear();
         copying.set(false);
     }
@@ -337,6 +339,81 @@ public final class PrivateRoomService {
 
     public boolean isInRoom(Player player) {
         return roomOf(player == null ? null : player.getUniqueId()) != null;
+    }
+
+    public boolean isWatchingDuel(Player player) {
+        return player != null && duelWatchers.containsKey(player.getUniqueId());
+    }
+
+    public List<Room> activeDuels() {
+        return rooms.values().stream()
+                .filter(room -> room.duelRoom() && room.roundRunning()
+                        && !room.closing())
+                .sorted(java.util.Comparator.comparing(Room::id))
+                .toList();
+    }
+
+    /** 让大厅玩家进入一个正在进行的约战观战。 */
+    public boolean watchDuel(Player viewer, Room room) {
+        if (viewer == null || room == null || room.closing()
+                || !room.duelRoom() || !room.roundRunning()
+                || roomByPlayer.containsKey(viewer.getUniqueId())
+                || duelWatchers.containsKey(viewer.getUniqueId())
+                || plugin.game().isPlaying(viewer)) {
+            return false;
+        }
+        Player target = room.roundAlive.stream()
+                .map(Bukkit::getPlayer)
+                .filter(player -> player != null && player.isOnline())
+                .findFirst().orElse(null);
+        if (target == null) {
+            return false;
+        }
+        duelWatchers.put(viewer.getUniqueId(), room.id());
+        PlatformScheduler.runEntity(plugin, viewer, () -> {
+            if (!viewer.isOnline() || room.closing()) {
+                duelWatchers.remove(viewer.getUniqueId(), room.id());
+                return;
+            }
+            plugin.game().quit(viewer);
+            viewer.setSpectatorTarget(null);
+            viewer.setGameMode(org.bukkit.GameMode.SPECTATOR);
+            GrimCompat.teleport(plugin, viewer, target.getLocation(), null);
+            PlatformScheduler.runEntityLater(plugin, viewer, 2L, () -> {
+                if (viewer.isOnline() && target.isOnline()
+                        && viewer.getGameMode() == org.bukkit.GameMode.SPECTATOR
+                        && isWatchingDuel(viewer)) {
+                    viewer.teleportAsync(target.getLocation()).thenRun(() ->
+                            PlatformScheduler.runEntity(plugin, viewer, () -> {
+                                if (viewer.isOnline() && target.isOnline()
+                                        && viewer.getGameMode()
+                                        == org.bukkit.GameMode.SPECTATOR
+                                        && isWatchingDuel(viewer)) {
+                                    viewer.setSpectatorTarget(target);
+                                }
+                            }));
+                }
+            });
+            Msg.info(viewer, plugin.settings().prefix(),
+                    "<gray>正在观战约战。</gray> <dark_gray>·</dark_gray> "
+                            + "<gray>输入 </gray><white>/spawn</white><gray> 返回大厅</gray>");
+        });
+        return true;
+    }
+
+    public boolean stopWatchingDuel(Player viewer) {
+        if (viewer == null) {
+            return false;
+        }
+        String removed = duelWatchers.remove(viewer.getUniqueId());
+        if (removed == null) {
+            return false;
+        }
+        PlatformScheduler.runEntity(plugin, viewer, () -> {
+            viewer.setSpectatorTarget(null);
+            plugin.game().prepareLobby(viewer);
+        });
+        return true;
     }
 
     public boolean allowsFriendlyFire(Player victim, Player attacker) {
@@ -465,6 +542,7 @@ public final class PrivateRoomService {
     public void onQuit(Player player) {
         if (player != null) {
             joinNextAttempt.remove(player.getUniqueId());
+            duelWatchers.remove(player.getUniqueId());
         }
         onPlayerLeft(player);
     }
@@ -1182,6 +1260,7 @@ public final class PrivateRoomService {
             room.roundResetting = false;
         }
         PlatformScheduler.runLater(plugin, 10L, () -> {
+            releaseDuelWatchers(room.id());
             if (room.closing()) {
                 return;
             }
@@ -1219,6 +1298,7 @@ public final class PrivateRoomService {
         room.roundStarting = false;
         room.roundResetting = false;
         rooms.remove(room.id);
+        releaseDuelWatchers(room.id());
         for (UUID id : room.members) {
             roomByPlayer.remove(id, room.id);
             Player player = Bukkit.getPlayer(id);
@@ -1376,6 +1456,30 @@ public final class PrivateRoomService {
         }
         if (now - room.createdAt >= maxAge) {
             close(room, "超过最大时长");
+        }
+    }
+
+    private void releaseDuelWatchers(String roomId) {
+        if (roomId == null) {
+            return;
+        }
+        List<UUID> watchers = new ArrayList<>();
+        for (Map.Entry<UUID, String> entry : duelWatchers.entrySet()) {
+            if (roomId.equals(entry.getValue())
+                    && duelWatchers.remove(entry.getKey(), roomId)) {
+                watchers.add(entry.getKey());
+            }
+        }
+        for (UUID id : watchers) {
+            Player viewer = Bukkit.getPlayer(id);
+            if (viewer != null && viewer.isOnline()) {
+                PlatformScheduler.runEntity(plugin, viewer, () -> {
+                    viewer.setSpectatorTarget(null);
+                    plugin.game().prepareLobby(viewer);
+                    Msg.info(viewer, plugin.settings().prefix(),
+                            "<gray>约战已结束，已返回大厅。</gray>");
+                });
+            }
         }
     }
 

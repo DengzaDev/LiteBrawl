@@ -18,7 +18,7 @@ class ExtensionResourcesTest {
                 Path.of("src/main/resources/litebrawl-extension.yml")));
 
         assertEquals("full-inventory-respawn", manifest.id());
-        assertEquals("1.2.0", manifest.version());
+        assertEquals("1.3.0", manifest.version());
         assertEquals(1, manifest.api());
         assertEquals(FullInventoryRespawnExtension.class.getName(), manifest.main());
     }
@@ -33,6 +33,8 @@ class ExtensionResourcesTest {
         assertTrue(config.getBoolean("auto-buy.players-enabled-by-default"));
         assertTrue(config.getBoolean("auto-buy.show-in-personal-gui"));
         assertEquals("after-death", config.getString("auto-buy.timing"));
+        assertTrue(config.getBoolean("room-tools.enabled"));
+        assertEquals(10, config.getInt("room-tools.countdown-max-seconds"));
         assertEquals(false, config.getBoolean("auto-buy.require-full-balance"));
         assertEquals(java.util.List.of("golden_apple", "healing"),
                 config.getStringList("auto-buy.items"));

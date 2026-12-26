@@ -183,6 +183,13 @@ public final class GameService {
         GrimCompat.teleport(plugin, player, target, null);
         plugin.cosmetics().playSpawnEffect(player, target);
         plugin.protection().protect(player);
+        if (plugin.matchSummary() != null) {
+            // 本局第一个进场的人开启统计（换图时会由 afterMapSwitch 结算并清空）
+            if (!plugin.matchSummary().isActive()) {
+                plugin.matchSummary().start(plugin.maps().active()
+                        .map(com.litebrawl.map.LiteMap::displayName).orElse(""));
+            }
+        }
 
         Msg.info(player, plugin.settings().prefix(),
                 "<green>已投入战场</green> <dark_gray>·</dark_gray> <gray>祝你活久一点。</gray>");
@@ -342,6 +349,9 @@ public final class GameService {
         plugin.cosmetics().playDeathEffect(victim, victim.getLocation());
 
         Profile victimProfile = plugin.profiles().get(victim);
+        if (plugin.matchSummary() != null) {
+            plugin.matchSummary().recordDeath(victim.getUniqueId());
+        }
         // 假人属于陪练，不参与 PvP 战绩：被假人击杀不增加死亡数，避免拉低 KD。
         if (!plugin.bots().isBotDamage(victim.getLastDamageCause())) {
             victimProfile.addDeaths(1);
@@ -363,6 +373,11 @@ public final class GameService {
             int before = plugin.profiles().levelOf(killerProfile.getExperience());
             // 反刷分：短时间内反复杀同一个人，收益按 decay^n 递减
             double farmFactor = plugin.antiFarm().factor(killer, victim);
+            if (farmFactor < 0.999D && plugin.moderation() != null) {
+                plugin.moderation().flag("FARM", killer.getName(),
+                        "反复击杀 " + victim.getName() + "，本次收益系数 "
+                                + String.format(java.util.Locale.ROOT, "%.2f", farmFactor));
+            }
             long killCoins = Math.round(
                     plugin.boost().applyCoins(killer, plugin.settings().killCoins()) * farmFactor);
             long killExp = Math.round(
@@ -371,6 +386,9 @@ public final class GameService {
             eventExp = killExp;
 
             killerProfile.addKills(1);
+            if (plugin.matchSummary() != null) {
+                plugin.matchSummary().recordKill(killer.getUniqueId());
+            }
             plugin.progression().recordKill(killer, false);
             plugin.profiles().recordKill(killerProfile);
             killerProfile.addCoins(killCoins);
@@ -632,6 +650,7 @@ public final class GameService {
 
     /** 重生：回到地图出生点，然后回大厅状态。 */
     public void onRespawn(Player player) {
+        plugin.callApiEvent(new com.litebrawl.api.event.LiteBrawlRespawnEvent(plugin, player));
         // 重生点已由 PlayerRespawnEvent 设定，这里只补一次落地后的状态整理。
         PlatformScheduler.runEntity(plugin, player, () -> {
             if (plugin.privateRooms() != null

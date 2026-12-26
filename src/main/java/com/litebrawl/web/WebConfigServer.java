@@ -101,6 +101,7 @@ public final class WebConfigServer {
         server.createContext("/api/me/unequip", this::handleUnequip);
         server.createContext("/me", this::handleIndex);
         server.createContext("/api/status", this::handleStatus);
+        server.createContext("/api/moderation", this::handleModeration);
         // setExecutor(null) 会让所有请求排在同一个调度线程上串行处理，
         // 一个慢速连接就能让整个后台无响应；改成固定大小线程池。
         serverExecutor = Executors.newFixedThreadPool(4, r -> {
@@ -717,6 +718,34 @@ public final class WebConfigServer {
     }
 
     // ---------------- 动作 ----------------
+
+    /** 封禁 / 禁言 / 踢人 / 审计日志查询。 */
+    private void handleModeration(HttpExchange exchange) throws IOException {
+        if (!guard(exchange)) {
+            return;
+        }
+        Map<String, String> query = parseQuery(exchange.getRequestURI().getRawQuery());
+        String action = query.getOrDefault("action", "log").toLowerCase(Locale.ROOT);
+        String target = query.getOrDefault("player", "").trim();
+        String reason = query.getOrDefault("reason", "").trim();
+        if (action.equals("log")) {
+            String json = "{\"entries\":" + plugin.moderation().auditLogJson(50) + "}";
+            send(exchange, 200, "application/json; charset=utf-8", json);
+            return;
+        }
+        if (!requirePost(exchange)) {
+            return;
+        }
+        String result = callSync(() -> switch (action) {
+            case "ban" -> plugin.moderation().ban(target, reason);
+            case "unban" -> plugin.moderation().unban(target);
+            case "mute" -> plugin.moderation().mute(target, reason);
+            case "unmute" -> plugin.moderation().unmute(target);
+            case "kick" -> plugin.moderation().kick(target, reason);
+            default -> "未知管理操作: " + action;
+        });
+        send(exchange, 200, "text/plain; charset=utf-8", result == null ? "超时" : result);
+    }
 
     private void handleAction(HttpExchange exchange) throws IOException {
         if (!guard(exchange)) {

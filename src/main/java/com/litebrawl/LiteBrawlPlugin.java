@@ -57,6 +57,7 @@ import com.litebrawl.replay.ReplayService;
 import com.litebrawl.progress.ProgressionGui;
 import com.litebrawl.progress.ProgressionService;
 import com.litebrawl.duel.DuelService;
+import com.litebrawl.duel.DuelSpectateGui;
 import com.litebrawl.scoreboard.ScoreboardService;
 import com.litebrawl.settings.PersonalGui;
 import com.litebrawl.settings.PlayerSettingsService;
@@ -90,12 +91,16 @@ public final class LiteBrawlPlugin extends JavaPlugin {
     private WorldBorderPearlService worldBorderPearls;
     private com.litebrawl.game.BuildModeService buildMode;
     private com.litebrawl.filter.ChatFilterService chatFilter;
+    private com.litebrawl.game.MatchSummaryService matchSummary;
+    private com.litebrawl.progress.SeasonArchiveService seasonArchive;
+    private com.litebrawl.moderation.ModerationService moderation;
     private LethalBlockService lethalBlocks;
     private BountyService bounty;
     private RotationService rotation;
     private TeamService teams;
     private PrivateRoomService privateRooms;
     private DuelService duels;
+    private DuelSpectateGui duelSpectateGui;
     private RoomMessageService roomMessages;
     private ReplayService replays;
     private ProtectionService protection;
@@ -165,12 +170,16 @@ public final class LiteBrawlPlugin extends JavaPlugin {
         this.worldBorderPearls = new WorldBorderPearlService(this);
         this.buildMode = new com.litebrawl.game.BuildModeService(this);
         this.chatFilter = new com.litebrawl.filter.ChatFilterService(this);
+        this.matchSummary = new com.litebrawl.game.MatchSummaryService(this);
+        this.seasonArchive = new com.litebrawl.progress.SeasonArchiveService(this);
+        this.moderation = new com.litebrawl.moderation.ModerationService(this);
         this.lethalBlocks = new LethalBlockService(this);
         this.bounty = new BountyService(this);
         this.rotation = new RotationService(this);
         this.teams = new TeamService(this);
         this.privateRooms = new PrivateRoomService(this);
         this.duels = new DuelService(this);
+        this.duelSpectateGui = new DuelSpectateGui(this);
         this.roomMessages = new RoomMessageService(this);
         this.replays = new ReplayService(this);
         this.protection = new ProtectionService(this);
@@ -549,6 +558,10 @@ public final class LiteBrawlPlugin extends JavaPlugin {
     }
 
     public void afterMapSwitch(String previousMapId, String currentMapId) {
+        // 换图前先结算上一局（在 prepareLobby 清空战场状态之前）
+        if (matchSummary != null) {
+            matchSummary.finish();
+        }
         applyWorldRules();
         bots.onMapSwitch();
         // 目标图没有同类 NPC 时，把上一张图的布局按出生点相对位置带过去
@@ -557,7 +570,9 @@ public final class LiteBrawlPlugin extends JavaPlugin {
         // 避免几十名玩家在同一 tick 触发网络突发，降低客户端 Connection reset。
         java.util.List<org.bukkit.entity.Player> online =
                 new java.util.ArrayList<>(getServer().getOnlinePlayers());
-        online.removeIf(player -> privateRooms != null && privateRooms.isInRoom(player));
+        online.removeIf(player -> privateRooms != null
+                && (privateRooms.isInRoom(player)
+                || privateRooms.isWatchingDuel(player)));
         int batchSize = GrimCompat.teleportBatchSize();
         long lastDelay = 0L;
         for (int i = 0; i < online.size(); i++) {
@@ -676,6 +691,7 @@ public final class LiteBrawlPlugin extends JavaPlugin {
         manager.registerEvents(personalGui, this);
         manager.registerEvents(privateRoomGui, this);
         manager.registerEvents(progressionGui, this);
+        manager.registerEvents(duelSpectateGui, this);
     }
 
     private void registerCommands() {
@@ -819,6 +835,18 @@ public final class LiteBrawlPlugin extends JavaPlugin {
         return chatFilter;
     }
 
+    public com.litebrawl.game.MatchSummaryService matchSummary() {
+        return matchSummary;
+    }
+
+    public com.litebrawl.progress.SeasonArchiveService seasonArchive() {
+        return seasonArchive;
+    }
+
+    public com.litebrawl.moderation.ModerationService moderation() {
+        return moderation;
+    }
+
     /** 重新读取违禁词表（reload 或网页改完词表后调用）。 */
     public void reloadChatFilter() {
         if (chatFilter == null) {
@@ -882,6 +910,10 @@ public final class LiteBrawlPlugin extends JavaPlugin {
 
     public DuelService duels() {
         return duels;
+    }
+
+    public DuelSpectateGui duelSpectateGui() {
+        return duelSpectateGui;
     }
 
     public RoomMessageService roomMessages() {

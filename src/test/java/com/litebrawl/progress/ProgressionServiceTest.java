@@ -68,4 +68,13 @@ class ProgressionServiceTest {
         assertEquals(550L, ProgressionService.seasonRewardCoins("铂金"));
         assertEquals(2000L, ProgressionService.seasonRewardCoins("宗师"));
     }
+
+    @Test
+    void dailyRewardScalesAndClampsAtSevenDays() {
+        assertEquals(60L, ProgressionService.dailyCoins(1));
+        assertEquals(180L, ProgressionService.dailyCoins(7));
+        assertEquals(180L, ProgressionService.dailyCoins(99));
+        assertEquals(30L, ProgressionService.dailyExp(1));
+        assertEquals(90L, ProgressionService.dailyExp(7));
+    }
 }

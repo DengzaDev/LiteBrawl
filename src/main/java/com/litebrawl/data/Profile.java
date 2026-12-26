@@ -365,6 +365,11 @@ public final class Profile {
         setSetting(key, String.valueOf(value));
     }
 
+    /** 返回全部个人设置的只读副本，供归档/展示遍历。 */
+    public synchronized Map<String, String> rawSettings() {
+        return new LinkedHashMap<>(settings);
+    }
+
     public synchronized String serializeSettings() {
         return serializeSettingsLocked();
     }

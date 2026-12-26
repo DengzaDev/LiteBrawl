@@ -23,6 +23,8 @@ class PublicApiEventTest {
 
         assertNotNull(LiteBrawlJoinEvent.getHandlerList());
         assertNotNull(LiteBrawlPurchaseEvent.getHandlerList());
+        assertNotNull(LiteBrawlRespawnEvent.getHandlerList());
+        assertNotNull(LiteBrawlQuestCompleteEvent.getHandlerList());
         assertFalse(join.isCancelled());
         join.setCancelled(true);
         assertTrue(join.isCancelled());
@@ -44,5 +46,18 @@ class PublicApiEventTest {
         assertEquals(8L, event.getExperience());
         assertEquals(20L, event.getBounty());
         assertThrows(UnsupportedOperationException.class, () -> event.getAssistants().clear());
+    }
+
+    @Test
+    @DisplayName("新增的重生与任务完成事件携带正确快照")
+    void newEventsCarryPayload() {
+        LiteBrawlQuestCompleteEvent quest = new LiteBrawlQuestCompleteEvent(
+                null, null, "daily_kills", 120L, 60L);
+        assertEquals("daily_kills", quest.getQuestId());
+        assertEquals(120L, quest.getCoins());
+        assertEquals(60L, quest.getExperience());
+
+        LiteBrawlRespawnEvent respawn = new LiteBrawlRespawnEvent(null, null);
+        assertEquals(null, respawn.getPlayer());
     }
 }

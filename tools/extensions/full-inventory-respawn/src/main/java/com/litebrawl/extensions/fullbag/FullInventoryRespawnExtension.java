@@ -36,6 +36,8 @@ public final class FullInventoryRespawnExtension implements LiteBrawlExtension,
     private AutoBuyService autoBuy;
     private FullBagEditorGui editor;
     private AutoBuyEditorGui autoBuyEditor;
+    private RoomStatsService roomStats;
+    private RoomCommand roomCommand;
 
     @Override
     public void onEnable(ExtensionContext context) {
@@ -49,12 +51,15 @@ public final class FullInventoryRespawnExtension implements LiteBrawlExtension,
         this.autoBuy = new AutoBuyService(this);
         this.editor = new FullBagEditorGui(this);
         this.autoBuyEditor = new AutoBuyEditorGui(this);
+        this.roomStats = new RoomStatsService(this);
+        this.roomCommand = new RoomCommand(this, roomStats);
         autoBuy.reload();
 
         context.registerListener(editor);
         context.registerListener(autoBuyEditor);
         context.registerListener(new PersonalGuiBridge(this));
         context.registerListener(new RespawnListener(this));
+        context.registerListener(roomStats);
         context.registerCommand(
                 "lbfullbag",
                 "编辑完整背包、立即重生与重生后自动购买",
@@ -69,7 +74,26 @@ public final class FullInventoryRespawnExtension implements LiteBrawlExtension,
                 List.of("lbbuy"),
                 this,
                 this);
+        context.registerCommand(
+                "lbroom",
+                "私人房间扩展工具",
+                "/lbroom status|stats|code|ready|start|countdown|heal|kit|title|tp",
+                List.of("lbr"),
+                roomCommand,
+                roomCommand);
+        roomStats.start();
+        roomCommand.start();
         logger().info("完整背包与重生扩展已启用");
+    }
+
+    @Override
+    public void onDisable() {
+        if (roomCommand != null) {
+            roomCommand.stop();
+        }
+        if (roomStats != null) {
+            roomStats.stop();
+        }
     }
 
     /**

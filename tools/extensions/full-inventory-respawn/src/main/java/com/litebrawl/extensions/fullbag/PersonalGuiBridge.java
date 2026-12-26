@@ -80,11 +80,24 @@ public final class PersonalGuiBridge implements Listener {
 
     private boolean putIfEmpty(Inventory inventory, int slot, ItemStack button) {
         ItemStack current = inventory.getItem(slot);
-        if (current != null && !current.getType().isAir()) {
+        if (current != null && !current.getType().isAir() && !isBlankGlass(current)) {
             return false;
         }
         inventory.setItem(slot, button);
         return true;
+    }
+
+    /** 新版个人设置会先铺满空白玻璃板；这些格子可以被扩展入口安全替换。 */
+    private boolean isBlankGlass(ItemStack stack) {
+        if (stack.getType() != Material.GRAY_STAINED_GLASS_PANE) {
+            return false;
+        }
+        if (!stack.hasItemMeta()) {
+            return true;
+        }
+        ItemMeta meta = stack.getItemMeta();
+        return meta == null || meta.displayName() == null
+                || Msg.plain(meta.displayName()).isBlank();
     }
 
     private int clamp(int slot) {

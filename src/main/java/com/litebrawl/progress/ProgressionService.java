@@ -83,6 +83,10 @@ public final class ProgressionService {
                                    boolean win, int eloDelta) {
     }
 
+    public record DailyRewardResult(boolean success, int streak,
+                                    long coins, long exp, int energy) {
+    }
+
     private record QuestState(String period, int progress, boolean claimed) {
     }
 
@@ -215,6 +219,70 @@ public final class ProgressionService {
                 return MAX_ENERGY;
             }
             return state.value();
+        }
+    }
+
+    public boolean dailyAvailable(Player player) {
+        Profile profile = player == null ? null : plugin.profiles().getIfLoaded(player.getUniqueId());
+        return profile != null
+                && !currentDate().equals(profile.setting("progress.daily.date", ""));
+    }
+
+    public int nextDailyStreak(Player player) {
+        Profile profile = player == null ? null : plugin.profiles().getIfLoaded(player.getUniqueId());
+        if (profile == null) {
+            return 1;
+        }
+        String today = currentDate();
+        String lastDate = profile.setting("progress.daily.date", "");
+        int stored = Math.max(1, Math.min(7,
+                parseInt(profile.setting("progress.daily.streak", "0"), 0)));
+        if (today.equals(lastDate)) {
+            return stored;
+        }
+        return previousDate().equals(lastDate) ? Math.min(7, stored + 1) : 1;
+    }
+
+    /** 每日签到：连续 7 天为一轮，中断后从第 1 天重新开始。 */
+    public DailyRewardResult claimDaily(Player player) {
+        Profile profile = writable(player);
+        if (profile == null) {
+            return new DailyRewardResult(false, 1, 0, 0, 0);
+        }
+        synchronized (profile) {
+            String today = currentDate();
+            if (today.equals(profile.setting("progress.daily.date", ""))) {
+                int streak = Math.max(1, Math.min(7,
+                        parseInt(profile.setting("progress.daily.streak", "1"), 1)));
+                return new DailyRewardResult(false, streak, 0, 0, 0);
+            }
+            String lastDate = profile.setting("progress.daily.date", "");
+            int previous = parseInt(profile.setting("progress.daily.streak", "0"), 0);
+            int streak = previousDate().equals(lastDate)
+                    ? Math.min(7, Math.max(1, previous) + 1) : 1;
+            long coins = dailyCoins(streak);
+            long exp = dailyExp(streak);
+            int energy = 10;
+            profile.setSetting("progress.daily.date", today);
+            profile.setSetting("progress.daily.streak", String.valueOf(streak));
+            profile.addCoins(coins);
+            profile.addExperience(exp);
+            addEnergy(profile, energy);
+            plugin.profiles().saveAsync(profile);
+            DailyRewardResult result =
+                    new DailyRewardResult(true, streak, coins, exp, energy);
+            PlatformScheduler.runEntity(plugin, player, () ->
+                    Msg.info(player, plugin.settings().prefix(),
+                            "<gold>每日签到</gold> <dark_gray>·</dark_gray> "
+                                    + "连续第 <yellow>%streak%</yellow> 天"
+                                    + " <green>+%coins% 硬币</green>"
+                                    + " <aqua>+%exp% 经验</aqua>"
+                                    + " <white>+%energy% 精力</white>",
+                            "streak", String.valueOf(streak),
+                            "coins", String.valueOf(coins),
+                            "exp", String.valueOf(exp),
+                            "energy", String.valueOf(energy)));
+            return result;
         }
     }
 
@@ -359,6 +427,8 @@ public final class ProgressionService {
             }
             plugin.profiles().saveAsync(profile);
         }
+        plugin.callApiEvent(new com.litebrawl.api.event.LiteBrawlQuestCompleteEvent(
+                plugin, player, def.id(), def.rewardCoins(), def.rewardExp()));
         Msg.info(player, plugin.settings().prefix(),
                 "<green>任务已领取</green> <dark_gray>·</dark_gray> <white>%name%</white>"
                         + " <gray>(+%coins% 硬币, +%exp% 经验%energy%)</gray>",
@@ -495,6 +565,9 @@ public final class ProgressionService {
                 return;
             }
             RankInfo previousRank = rankInfo(previousElo);
+            if (plugin.seasonArchive() != null) {
+                plugin.seasonArchive().archiveIfNeeded(player, profile, previousSeason);
+            }
             long coins = seasonRewardCoins(previousRank.name());
             long exp = Math.max(25L, coins / 2L);
             profile.setSetting(rewardKey, true);
@@ -680,6 +753,28 @@ public final class ProgressionService {
 
     private String currentDate() {
         return LocalDate.now().toString().replace("-", "");
+    }
+
+    private String previousDate() {
+        return LocalDate.now().minusDays(1).toString().replace("-", "");
+    }
+
+    private static int parseInt(String raw, int fallback) {
+        try {
+            return Integer.parseInt(raw);
+        } catch (NumberFormatException ex) {
+            return fallback;
+        }
+    }
+
+    static long dailyCoins(int streak) {
+        int safe = Math.max(1, Math.min(7, streak));
+        return 40L + safe * 20L;
+    }
+
+    static long dailyExp(int streak) {
+        int safe = Math.max(1, Math.min(7, streak));
+        return 20L + safe * 10L;
     }
 
     private String currentSeason() {

@@ -11,6 +11,12 @@ editor:
 immediate-respawn:
   enabled: true
 
+# 扩展提供的私人房间增强工具
+room-tools:
+  enabled: true
+  # /lbroom countdown 允许的最大秒数（3-30）
+  countdown-max-seconds: 10
+
 # 重生并回到大厅后自动购买 shop.yml 中的商品
 auto-buy:
   # 管理员总开关；关闭后所有玩家方案都不会执行

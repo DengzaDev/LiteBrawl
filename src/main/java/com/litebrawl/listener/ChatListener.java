@@ -43,6 +43,11 @@ public final class ChatListener implements Listener {
             return;
         }
         Player player = event.getPlayer();
+        if (plugin.moderation() != null && plugin.moderation().isMuted(player.getUniqueId())) {
+            event.setCancelled(true);
+            Msg.info(player, plugin.settings().prefix(), "<red>你正处于禁言状态，无法发言</red>");
+            return;
+        }
 
         // 违禁词过滤：命中就按配置替换或整条拦截
         if (plugin.settings().chatFilterEnabled() && !plugin.chatFilter().isEmpty()) {
