@@ -756,6 +756,8 @@ public final class PrivateRoomService {
         room.setImmediateRespawn(plugin.settings().immediateRespawn());
         room.setFallDamage(plugin.settings().fallDamage());
         rooms.put(roomId, room);
+        plugin.callApiEvent(new com.litebrawl.api.event.LiteBrawlRoomCreateEvent(
+                plugin, roomId, leader.getName(), duelRoom));
         if (!duelRoom) {
             plugin.bots().spawnRoomBots(worldName, sourceMap);
         }
@@ -1298,6 +1300,8 @@ public final class PrivateRoomService {
         room.roundStarting = false;
         room.roundResetting = false;
         rooms.remove(room.id);
+        plugin.callApiEvent(new com.litebrawl.api.event.LiteBrawlRoomCloseEvent(
+                plugin, room.id, room.ownerName()));
         releaseDuelWatchers(room.id());
         for (UUID id : room.members) {
             roomByPlayer.remove(id, room.id);

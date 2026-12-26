@@ -399,6 +399,9 @@
         <button class="ghost" data-action="scan">扫描出生方块</button>
         <button class="ghost" data-action="boost_stop">关闭所有加成</button>
         <button class="ghost" data-action="boards">查看全息榜</button>
+        <button class="ghost" data-action="periods">查看周期键</button>
+        <button class="ghost" data-action="rooms">查看活跃房间</button>
+        <button class="ghost" data-action="duel_queue">查看约战排队</button>
       </div>
     </div>
     <div class="card">
@@ -1379,6 +1382,7 @@ async function loadState() {
       <div class="stat"><span>当前地图</span><b>${escapeHtml(s.activeMap || '无')}</b></div>
       <div class="stat"><span>轮换</span><b>${escapeHtml(s.rotation.mode)}${s.rotation.remaining > 0 ? ' · ' + s.rotation.remaining + 's' : ''}</b></div>
       <div class="stat"><span>投票数</span><b>${s.rotation.votes}</b></div>
+      <div class="stat"><span>房间 / 约战排队</span><b>${s.rooms ?? 0} / ${s.duelQueue ?? 0}</b></div>
       <div class="stat"><span>热更新</span><b>${escapeHtml(s.hotfixes || '无')}</b></div>
       ${s.boosts.map(b => `<div class="stat"><span>${escapeHtml(b.type)} x${b.multiplier}</span><b class="ok">${b.remaining}s</b></div>`).join('')}`;
   } catch (e) {

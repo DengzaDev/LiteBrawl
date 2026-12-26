@@ -327,6 +327,8 @@ public final class WebConfigServer {
         sb.append(']');
 
         sb.append(",\"hotfixes\":").append(q(String.join(",", plugin.hotfixes().loadedIds())));
+        sb.append(",\"rooms\":").append(plugin.privateRooms().rooms().size());
+        sb.append(",\"duelQueue\":").append(plugin.duels().queueSize());
         sb.append(",\"rotation\":{")
                 .append("\"mode\":").append(q(plugin.settings().rotationMode())).append(',')
                 .append("\"remaining\":").append(plugin.rotation().remainingSeconds()).append(',')
@@ -810,6 +812,24 @@ public final class WebConfigServer {
                     sb.append(period.name()).append('=').append(period.key()).append("  ");
                 }
                 yield sb.toString();
+            }
+            case "rooms" -> {
+                var all = plugin.privateRooms().rooms();
+                if (all.isEmpty()) {
+                    yield "当前没有活跃房间";
+                }
+                StringBuilder sb = new StringBuilder("活跃房间 " + all.size() + " 个：");
+                for (var room : all) {
+                    sb.append("<newline>").append(room.id())
+                            .append(" 房主=").append(room.ownerName())
+                            .append(" 成员=").append(room.members().size())
+                            .append(" 码=").append(room.joinCode())
+                            .append(room.duelRoom() ? " [约战]" : "");
+                }
+                yield sb.toString();
+            }
+            case "duel_queue" -> {
+                yield "约战排队中：" + plugin.duels().queueSize() + " 人";
             }
             default -> "未知动作: " + name;
         });

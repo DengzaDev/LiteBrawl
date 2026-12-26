@@ -25,6 +25,8 @@ class PublicApiEventTest {
         assertNotNull(LiteBrawlPurchaseEvent.getHandlerList());
         assertNotNull(LiteBrawlRespawnEvent.getHandlerList());
         assertNotNull(LiteBrawlQuestCompleteEvent.getHandlerList());
+        assertNotNull(LiteBrawlRoomCreateEvent.getHandlerList());
+        assertNotNull(LiteBrawlRoomCloseEvent.getHandlerList());
         assertFalse(join.isCancelled());
         join.setCancelled(true);
         assertTrue(join.isCancelled());
@@ -59,5 +61,14 @@ class PublicApiEventTest {
 
         LiteBrawlRespawnEvent respawn = new LiteBrawlRespawnEvent(null, null);
         assertEquals(null, respawn.getPlayer());
+
+        LiteBrawlRoomCreateEvent created = new LiteBrawlRoomCreateEvent(null, "r1", "Steve", true);
+        assertEquals("r1", created.getRoomId());
+        assertEquals("Steve", created.getOwnerName());
+        assertTrue(created.isDuelRoom());
+
+        LiteBrawlRoomCloseEvent closed = new LiteBrawlRoomCloseEvent(null, "r1", "Steve");
+        assertEquals("r1", closed.getRoomId());
+        assertEquals("Steve", closed.getOwnerName());
     }
 }
