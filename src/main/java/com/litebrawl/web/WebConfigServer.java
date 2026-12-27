@@ -329,6 +329,19 @@ public final class WebConfigServer {
         sb.append(",\"hotfixes\":").append(q(String.join(",", plugin.hotfixes().loadedIds())));
         sb.append(",\"rooms\":").append(plugin.privateRooms().rooms().size());
         sb.append(",\"duelQueue\":").append(plugin.duels().queueSize());
+        sb.append(",\"players\":[");
+        first = true;
+        for (Player player : Bukkit.getOnlinePlayers()) {
+            if (!first) {
+                sb.append(',');
+            }
+            first = false;
+            sb.append('{')
+                    .append("\"name\":").append(q(player.getName())).append(',')
+                    .append("\"playing\":").append(plugin.game().isPlaying(player))
+                    .append('}');
+        }
+        sb.append(']');
         sb.append(",\"rotation\":{")
                 .append("\"mode\":").append(q(plugin.settings().rotationMode())).append(',')
                 .append("\"remaining\":").append(plugin.rotation().remainingSeconds()).append(',')
@@ -1137,6 +1150,35 @@ public final class WebConfigServer {
                 .append(",\"kills\":").append(profile.getKills())
                 .append(",\"deaths\":").append(profile.getDeaths())
                 .append(",\"assists\":").append(profile.getAssists());
+        // 成长数据：赛季 ELO / 段位 / 每日签到 / 任务进度
+        var season = plugin.progression().season(online);
+        sb.append(",\"season\":{")
+                .append("\"id\":").append(q(season.season())).append(',')
+                .append("\"elo\":").append(season.elo()).append(',')
+                .append("\"wins\":").append(season.wins()).append(',')
+                .append("\"losses\":").append(season.losses()).append(',')
+                .append("\"rank\":").append(q(plain(season.rank().name())))
+                .append("}");
+        sb.append(",\"dailyAvailable\":").append(plugin.progression().dailyAvailable(online));
+        sb.append(",\"quests\":[");
+        boolean qFirst = true;
+        for (var scope : com.litebrawl.progress.ProgressionService.Scope.values()) {
+            for (var view : plugin.progression().quests(online, scope)) {
+                if (!qFirst) {
+                    sb.append(',');
+                }
+                qFirst = false;
+                sb.append('{')
+                        .append("\"id\":").append(q(view.def().id())).append(',')
+                        .append("\"name\":").append(q(plain(view.def().name()))).append(',')
+                        .append("\"scope\":").append(q(scope.name())).append(',')
+                        .append("\"progress\":").append(view.progress()).append(',')
+                        .append("\"target\":").append(view.def().target()).append(',')
+                        .append("\"claimed\":").append(view.claimed())
+                        .append('}');
+            }
+        }
+        sb.append(']');
         sb.append(",\"owned\":[");
         boolean first = true;
         for (String id : profile.ownedCosmetics()) {

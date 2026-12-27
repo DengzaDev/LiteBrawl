@@ -1138,6 +1138,13 @@ async function renderModeration() {
   d.textContent = '封禁与解封走服务端原版封禁列表，禁言会阻止游戏内聊天。所有操作都会记入 moderation.log。';
   box.appendChild(d);
 
+  // 在线玩家快捷选择
+  const onlineBox = document.createElement('div');
+  onlineBox.className = 'card';
+  onlineBox.style.marginBottom = '16px';
+  onlineBox.innerHTML = '<div class="desc" style="margin-bottom:8px">在线玩家（点击名字带入下方）</div><div id="mod-online" style="display:flex;gap:6px;flex-wrap:wrap"></div>';
+  box.appendChild(onlineBox);
+
   // 操作区
   const form = document.createElement('div');
   form.className = 'wizard-box';
@@ -1203,6 +1210,25 @@ async function renderModeration() {
       }
     };
   });
+  async function loadOnline() {
+    const el = document.getElementById('mod-online');
+    if (!el) return;
+    try {
+      const s = JSON.parse(await api('/api/state'));
+      const list = s.players || [];
+      if (!list.length) { el.innerHTML = '<span class="desc">当前没有在线玩家</span>'; return; }
+      el.innerHTML = '';
+      list.forEach(p => {
+        const chip = document.createElement('button');
+        chip.className = 'ghost small';
+        chip.textContent = escapeHtml(p.name) + (p.playing ? ' · 战场' : ' · 大厅');
+        chip.onclick = () => { form.querySelector('#mod-player').value = p.name; };
+        el.appendChild(chip);
+      });
+    } catch (e) { el.innerHTML = '<span class="desc">读取失败</span>'; }
+  }
+
+  await loadOnline();
   await loadLog();
 }
 
@@ -1272,7 +1298,27 @@ async function renderPlayerPanel() {
       <div class="mini"><div class="k">死亡</div><div class="v">${me.deaths}</div></div>
       <div class="mini"><div class="k">助杀</div><div class="v">${me.assists}</div></div>
       <div class="mini"><div class="k">K/D</div><div class="v">${(me.kills / Math.max(1, me.deaths)).toFixed(2)}</div></div>
+      ${me.season ? `<div class="mini"><div class="k">赛季段位</div><div class="v">${escapeHtml(me.season.rank)}</div></div>
+      <div class="mini"><div class="k">ELO</div><div class="v">${me.season.elo}</div></div>
+      <div class="mini"><div class="k">约战战绩</div><div class="v">${me.season.wins} / ${me.season.losses}</div></div>` : ''}
+      <div class="mini"><div class="k">每日签到</div><div class="v">${me.dailyAvailable ? '可领取' : '已领取'}</div></div>
     </div>`;
+
+    if (me.quests && me.quests.length) {
+      const questRows = me.quests.map(q => `<tr>
+        <td>${escapeHtml(q.name)}</td>
+        <td>${escapeHtml(q.scope)}</td>
+        <td class="num">${Math.min(q.progress, q.target)} / ${q.target}</td>
+        <td class="num">${q.claimed ? '<span style="color:var(--ok)">已领取</span>'
+          : (q.progress >= q.target ? '<span style="color:var(--warn)">可领取</span>' : '进行中')}</td>
+      </tr>`).join('');
+      const questBox = document.createElement('div');
+      questBox.style.marginTop = '10px';
+      questBox.innerHTML = `<div class="table-wrap"><table>
+        <thead><tr><th>任务</th><th>周期</th><th>进度</th><th>状态</th></tr></thead>
+        <tbody>${questRows}</tbody></table></div>`;
+      dataBox.appendChild(questBox);
+    }
 
     const ownedBox = document.createElement('div');
     ownedBox.style.marginTop = '10px';
