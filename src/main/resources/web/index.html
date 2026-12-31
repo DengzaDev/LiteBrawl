@@ -417,18 +417,21 @@
 <div id="toast"></div>
 
 <script>
-const queryToken = new URLSearchParams(location.search).get('token') || '';
-let TOKEN = queryToken;
-try {
-  TOKEN = TOKEN || sessionStorage.getItem('lb_admin_token') || '';
-} catch (e) {
-  TOKEN = TOKEN || '';
-}
-if (queryToken) {
-  try { sessionStorage.setItem('lb_admin_token', queryToken); } catch (e) {}
+const PLAYER_MODE = location.pathname.replace(/\/$/, '') === '/me';
+const fragment = new URLSearchParams(location.hash.slice(1));
+const query = new URLSearchParams(location.search);
+const pageToken = PLAYER_MODE ? '' : fragment.get('token') || query.get('token') || '';
+const linkCode = PLAYER_MODE ? fragment.get('code') || query.get('code') : '';
+if (fragment.has('token') || query.has('token') || fragment.has('code') || query.has('code')) {
   history.replaceState(null, '', location.pathname);
 }
-const PLAYER_MODE = location.pathname.replace(/\/$/, '') === '/me';
+let TOKEN = pageToken;
+if (!PLAYER_MODE) {
+  try {
+    if (pageToken) sessionStorage.setItem('lb_admin_token', pageToken);
+    else TOKEN = sessionStorage.getItem('lb_admin_token') || '';
+  } catch (e) { /* 禁用会话存储时仍可使用当前页面的令牌 */ }
+}
 const content = document.getElementById('content');
 const nav = document.getElementById('nav');
 const titleEl = document.getElementById('title');
@@ -448,6 +451,11 @@ async function api(path, opts) {
   const text = await res.text();
   if (!res.ok) throw new Error(text || ('HTTP ' + res.status));
   return text;
+}
+async function redeemLink(code) {
+  const res = await fetch('/api/link', { method: 'POST', body: new URLSearchParams({ code }) });
+  if (!res.ok) throw new Error(await res.text() || ('HTTP ' + res.status));
+  return res.json();
 }
 async function playerApi(path, opts) {
   const res = await fetch(path, Object.assign({
@@ -960,7 +968,14 @@ async function renderRaw() {
   box.appendChild(bar);
 
   let text = '';
-  try { text = await api('/api/config'); } catch (e) { text = '# 读取失败：' + e.message; }
+  try {
+    text = await api('/api/config');
+  } catch (e) {
+    saveBtn.disabled = true;
+    stat.textContent = '读取失败：' + e.message;
+    content.appendChild(box);
+    return;
+  }
   const editor = createEditor(text, {
     onStat: (lines, chars) => { stat.textContent = lines + ' 行 · ' + chars + ' 字符'; },
     onSave: () => saveBtn.click()
@@ -1018,13 +1033,18 @@ async function renderFiles() {
 
   let currentFile = 'messages.yml';
   let editor = null;
+  let requestId = 0;
 
   async function open(name) {
+    const id = ++requestId;
+    editor = null;
+    saveBtn.disabled = true;
     currentFile = name;
     [...list.children].forEach(c => c.classList.toggle('active', c.dataset.name === name));
     editorHost.innerHTML = '加载中…';
     try {
       const text = await api('/api/file?name=' + encodeURIComponent(name));
+      if (id !== requestId) return;
       editorHost.innerHTML = '';
       editor = createEditor(text, {
         outlineTitle: '顶层键',
@@ -1032,7 +1052,9 @@ async function renderFiles() {
         onSave: () => saveBtn.click()
       });
       editorHost.appendChild(editor.element);
+      saveBtn.disabled = false;
     } catch (e) {
+      if (id !== requestId) return;
       editorHost.innerHTML = '<div class="desc">读取失败：' + escapeHtml(e.message) + '</div>';
       editor = null;
     }
@@ -1255,7 +1277,7 @@ async function renderPlayerPanel() {
     btn.textContent = '绑定';
     btn.onclick = async () => {
       try {
-        const data = JSON.parse(await api('/api/link?code=' + encodeURIComponent(input.value.trim()), { method: 'POST' }));
+        const data = await redeemLink(input.value.trim());
         playerToken = data.token;
         playerName = data.name;
         localStorage.setItem('lb_player_token', playerToken);
@@ -1488,16 +1510,14 @@ if (PLAYER_MODE) {
   document.getElementById('reload').style.display = 'none';
   autosaveBox.parentElement.style.display = 'none';
   titleEl.textContent = '我的面板';
-  const code = new URLSearchParams(location.search).get('code');
-  if (code && !playerToken) {
+  if (linkCode && !playerToken) {
     (async () => {
       try {
-        const data = JSON.parse(await api('/api/link?code=' + encodeURIComponent(code), { method: 'POST' }));
+        const data = await redeemLink(linkCode);
         playerToken = data.token;
         playerName = data.name;
         localStorage.setItem('lb_player_token', playerToken);
         localStorage.setItem('lb_player_name', playerName);
-        history.replaceState(null, '', '/me');
       } catch (e) { /* 交给面板显示 */ }
       renderPlayerPanel();
     })();

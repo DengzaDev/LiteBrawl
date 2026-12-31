@@ -293,8 +293,8 @@ public final class LiteBrawlPlugin extends JavaPlugin {
         }
         web.start();
         // 不把 token 打进日志：贴日志求助、传控制台截图都会外泄。
-        // 要用的人自己从 config.yml / web.token 文件里取。
-        getLogger().info("配置管理页面: " + web.baseUrl() + "/?token=<见 config.yml 的 web.token>");
+        // 要用的人自己从 config.yml 的 web.token 取。
+        getLogger().info("配置管理页面: " + web.baseUrl() + "/#token=<见 config.yml 的 web.token>");
         if (firstRun && settings.webOpenBrowser()) {
             try {
                 // 首次自动打开浏览器时仍然带 token（否则页面打不开），

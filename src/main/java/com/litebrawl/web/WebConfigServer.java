@@ -49,7 +49,7 @@ import java.util.concurrent.TimeUnit;
  *   <li>{@code POST /api/action?name=xxx} 动作：reload / backup / map_next / boost_stop / scan</li>
  * </ul>
  *
- * <p>所有 {@code /api/*} 都要 token；默认只绑定 127.0.0.1。</p>
+ * <p>管理接口通过 {@code X-Token} 鉴权，玩家接口使用独立绑定码和令牌；默认只绑定 127.0.0.1。</p>
  */
 public final class WebConfigServer {
 
@@ -134,36 +134,18 @@ public final class WebConfigServer {
             "cosmetics.yml", "messages.yml", "maps.yml", "boards.yml",
             "boost.yml", "npcs.yml", "快速上手.txt");
 
-    /** 玩家绑定用的临时码：code -> uuid */
-    private final Map<String, UUID> linkCodes = new java.util.concurrent.ConcurrentHashMap<>();
-    private final Map<String, Long> linkExpiry = new java.util.concurrent.ConcurrentHashMap<>();
-    /** 绑定码猜错记录：IP -> {窗口起点毫秒, 已试次数} */
-    private final Map<String, long[]> linkAttempts = new java.util.concurrent.ConcurrentHashMap<>();
-    /** 玩家令牌：token -> uuid */
-    private final Map<String, UUID> playerTokens = new java.util.concurrent.ConcurrentHashMap<>();
-    private final Map<String, Long> playerTokenExpiry = new java.util.concurrent.ConcurrentHashMap<>();
+    private final LinkCodes linkCodes = new LinkCodes();
 
-    /** 绑定码：密码学随机生成，5 分钟有效，每 IP 5 分钟最多试 10 次。 */
-    private static final java.security.SecureRandom LINK_RANDOM = new java.security.SecureRandom();
-    private static final long LINK_TTL_MS = 5 * 60 * 1000L;
-    private static final long LINK_WINDOW_MS = 5 * 60 * 1000L;
-    private static final int LINK_MAX_TRIES = 10;
+    private record PlayerSession(UUID player, long expires) {
+    }
 
-    /**
-     * 清理过期的绑定码与玩家令牌。
-     *
-     * <p>这两个表平时只在「被使用」时才删条目，没人用的过期项会一直留着，
-     * 长服就是缓慢的内存增长，所以由定时任务每分钟扫一遍。</p>
-     */
+    private final Map<String, PlayerSession> playerTokens = new java.util.concurrent.ConcurrentHashMap<>();
+
     public void purgeExpired() {
         long now = System.currentTimeMillis();
-        int before = linkCodes.size() + playerTokens.size();
-        linkExpiry.entrySet().removeIf(entry -> entry.getValue() < now);
-        linkCodes.keySet().removeIf(code -> !linkExpiry.containsKey(code));
-        linkAttempts.entrySet().removeIf(entry -> now - entry.getValue()[0] > LINK_WINDOW_MS);
-        playerTokenExpiry.entrySet().removeIf(entry -> entry.getValue() < now);
-        playerTokens.keySet().removeIf(token -> !playerTokenExpiry.containsKey(token));
-        int removed = before - (linkCodes.size() + playerTokens.size());
+        int before = playerTokens.size();
+        playerTokens.values().removeIf(session -> now >= session.expires);
+        int removed = linkCodes.purge(now) + before - playerTokens.size();
         if (removed > 0) {
             plugin.getLogger().info("清理了 " + removed + " 条过期的网页绑定码/令牌");
         }
@@ -250,7 +232,7 @@ public final class WebConfigServer {
 
     /** 带 token 的地址，只在自动打开浏览器时用（会进浏览器历史）。 */
     public String url() {
-        return baseUrl() + "/?token=" + plugin.settings().webToken();
+        return baseUrl() + "/#token=" + java.net.URLEncoder.encode(plugin.settings().webToken(), StandardCharsets.UTF_8);
     }
 
     // ---------------- 页面 ----------------
@@ -353,16 +335,6 @@ public final class WebConfigServer {
 
     // ---------------- 配置读写 ----------------
 
-    /** 敏感配置项在网页上一律显示成这个；页面把这个值提交回来表示「不要改」。 */
-    private static final String SECRET_MASK = "***";
-
-    /** 不该明文回显的键：数据库密码、网页 token、代理密钥等。 */
-    private static boolean isSecretKey(String key) {
-        String k = key.toLowerCase(Locale.ROOT);
-        // 注意要匹配短名：config.yml 里写的是缩进的 token，而不是 web.token
-        return k.contains("password") || k.endsWith("token") || k.contains("secret");
-    }
-
     private void handleConfigFlat(HttpExchange exchange) throws IOException {
         if (!guard(exchange)) {
             return;
@@ -387,9 +359,9 @@ public final class WebConfigServer {
                     }
                     first = false;
                     sb.append(q(key)).append(':');
-                    if (isSecretKey(key)) {
+                    if (YamlSecrets.isSecretKey(key)) {
                         // 密码 / token 只回显掩码，避免截图、录屏、共享屏幕时泄露
-                        sb.append(q(SECRET_MASK));
+                        sb.append(q(YamlSecrets.MASK));
                     } else if (value instanceof Number || value instanceof Boolean) {
                         sb.append(value);
                     } else if (value instanceof List<?> list) {
@@ -418,6 +390,10 @@ public final class WebConfigServer {
 
     /** 读取请求体（UTF-8）；失败时本方法已经写好响应并返回 null。 */
     private String readBody(HttpExchange exchange) throws IOException {
+        return readBody(exchange, MAX_BODY_BYTES);
+    }
+
+    private String readBody(HttpExchange exchange, int limit) throws IOException {
         String rawLength = exchange.getRequestHeaders().getFirst("Content-Length");
         long declared = -1L;
         if (rawLength != null && !rawLength.isBlank()) {
@@ -427,8 +403,8 @@ public final class WebConfigServer {
                 send(exchange, 400, "text/plain; charset=utf-8", "Content-Length 无效");
                 return null;
             }
-            if (declared < 0 || declared > MAX_BODY_BYTES) {
-                send(exchange, 413, "text/plain; charset=utf-8", "请求体过大（上限 1 MB）");
+            if (declared < 0 || declared > limit) {
+                send(exchange, 413, "text/plain; charset=utf-8", "请求体过大（上限 " + limit + " 字节）");
                 return null;
             }
         }
@@ -440,7 +416,7 @@ public final class WebConfigServer {
         }
         InputStream input = exchange.getRequestBody();
         long expected = declared;
-        Future<byte[]> future = readers.submit(() -> readBodyBytes(input, expected));
+        Future<byte[]> future = readers.submit(() -> readBodyBytes(input, expected, limit));
         try {
             byte[] bytes = future.get(BODY_TIMEOUT_NANOS, TimeUnit.NANOSECONDS);
             if (declared >= 0 && bytes.length != declared) {
@@ -456,7 +432,7 @@ public final class WebConfigServer {
         } catch (java.util.concurrent.ExecutionException ex) {
             Throwable cause = ex.getCause();
             if (cause instanceof BodyTooLargeException) {
-                send(exchange, 413, "text/plain; charset=utf-8", "请求体过大（上限 1 MB）");
+                send(exchange, 413, "text/plain; charset=utf-8", "请求体过大（上限 " + limit + " 字节）");
             } else {
                 plugin.getLogger().warning("读取网页请求体失败: "
                         + (cause == null ? ex.getMessage() : cause.getMessage()));
@@ -472,6 +448,10 @@ public final class WebConfigServer {
     }
 
     static byte[] readBodyBytes(InputStream input, long declared) throws IOException {
+        return readBodyBytes(input, declared, MAX_BODY_BYTES);
+    }
+
+    static byte[] readBodyBytes(InputStream input, long declared, int limit) throws IOException {
         java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream(
                 declared > 0 ? (int) Math.min(declared, 64 * 1024L) : 8192);
         byte[] buffer = new byte[8192];
@@ -483,7 +463,7 @@ public final class WebConfigServer {
                 break;
             }
             out.write(buffer, 0, read);
-            if (out.size() > MAX_BODY_BYTES) {
+            if (out.size() > limit) {
                 throw new BodyTooLargeException();
             }
         }
@@ -515,7 +495,7 @@ public final class WebConfigServer {
             for (var entry : values.entrySet()) {
                 String path = entry.getKey();
                 String raw = entry.getValue();
-                if (SECRET_MASK.equals(raw)) {
+                if (YamlSecrets.MASK.equals(raw)) {
                     // 页面没改这一项，保持数据库密码 / token 原值，不能被掩码覆盖
                     skipped++;
                     continue;
@@ -563,118 +543,48 @@ public final class WebConfigServer {
         send(exchange, 200, "text/plain; charset=utf-8", result == null ? "超时" : result);
     }
 
-    /**
-     * 把 YAML 文本里的敏感值替换成掩码。
-     *
-     * <p>网页编辑器要看到完整结构才能编辑，但数据库密码和 web.token 不该明文回显：
-     * 截图、录屏、共享屏幕都会外泄。行首键名命中敏感词的整行值会被替换成 {@code ***}。</p>
-     */
     static String maskSecrets(String yaml) {
-        StringBuilder out = new StringBuilder();
-        for (String line : yaml.split("\n", -1)) {
-            int colon = line.indexOf(':');
-            if (colon > 0) {
-                String key = line.substring(0, colon).trim();
-                // 只处理最内层的键名（不带缩进层级判断，key 本身已足够）
-                if (isSecretKey(key)) {
-                    String indent = line.substring(0, line.length() - line.stripLeading().length());
-                    String suffix = yamlComment(line.substring(colon + 1));
-                    out.append(indent).append(key).append(": ").append(SECRET_MASK).append(suffix);
-                } else {
-                    out.append(line);
-                }
-            } else {
-                out.append(line);
-            }
-            out.append('\n');
-        }
-        // split(-1) 会让末尾多出一个换行，去掉
-        if (out.length() > 0) {
-            out.setLength(out.length() - 1);
-        }
-        return out.toString();
+        return YamlSecrets.mask(yaml);
     }
 
-    /**
-     * 保存时把仍是掩码的敏感行还原成磁盘上的原值。
-     *
-     * <p>读取走 {@link #maskSecrets(String)}，所以编辑器里的密码显示为 {@code ***}；
-     * 用户没改它就直接保存时，必须把真值写回去，否则密码会被掩码覆盖掉。</p>
-     */
-    static String restoreMaskedSecrets(String body, File existing) {
-        if (body == null || !body.contains(SECRET_MASK)) {
+    static String restoreMaskedSecrets(String body, File existing) throws IOException {
+        if (!body.contains(YamlSecrets.MASK)) {
+            YamlSecrets.validate(body);
             return body;
         }
-        String original;
-        try {
-            original = Files.readString(existing.toPath(), StandardCharsets.UTF_8);
-        } catch (IOException ex) {
-            return body;
-        }
-        Map<String, String> real = new java.util.HashMap<>();
-        for (String line : original.split("\n", -1)) {
-            int colon = line.indexOf(':');
-            if (colon > 0) {
-                String key = line.substring(0, colon).trim();
-                if (isSecretKey(key)) {
-                    String rawValue = line.substring(colon + 1);
-                    int comment = yamlCommentIndex(rawValue);
-                    String value = (comment >= 0 ? rawValue.substring(0, comment) : rawValue).trim();
-                    real.put(key, value);
-                }
-            }
-        }
-        StringBuilder out = new StringBuilder();
-        for (String line : body.split("\n", -1)) {
-            int colon = line.indexOf(':');
-            if (colon > 0) {
-                String key = line.substring(0, colon).trim();
-                String rawValue = line.substring(colon + 1);
-                int comment = yamlCommentIndex(rawValue);
-                String value = (comment >= 0 ? rawValue.substring(0, comment) : rawValue).trim();
-                String suffix = comment >= 0 ? rawValue.substring(comment) : "";
-                if (isSecretKey(key) && SECRET_MASK.equals(value) && real.containsKey(key)) {
-                    String indent = line.substring(0, line.length() - line.stripLeading().length());
-                    out.append(indent).append(key).append(": ").append(real.get(key)).append(suffix);
-                } else {
-                    out.append(line);
-                }
-            } else {
-                out.append(line);
-            }
-            out.append('\n');
-        }
-        if (out.length() > 0) {
-            out.setLength(out.length() - 1);
-        }
-        return out.toString();
+        String original = Files.readString(existing.toPath(), StandardCharsets.UTF_8);
+        return YamlSecrets.restore(body, original);
     }
 
-    private static String yamlComment(String rawValue) {
-        int index = yamlCommentIndex(rawValue);
-        return index < 0 ? "" : rawValue.substring(index);
-    }
-
-    /** 找到引号外的行内注释起点，尽量不把密码里的 # 当成 YAML 注释。 */
-    private static int yamlCommentIndex(String text) {
-        char quote = 0;
-        for (int i = 0; i < text.length(); i++) {
-            char c = text.charAt(i);
-            if ((c == '\'' || c == '"') && (i == 0 || text.charAt(i - 1) != '\\')) {
-                if (quote == 0) {
-                    quote = c;
-                } else if (quote == c) {
-                    quote = 0;
-                }
-            } else if (c == '#' && quote == 0 && (i == 0 || Character.isWhitespace(text.charAt(i - 1)))) {
-                int start = i;
-                while (start > 0 && Character.isWhitespace(text.charAt(start - 1))) {
-                    start--;
-                }
-                return start;
+    private void sendConfigFile(HttpExchange exchange, File file) throws IOException {
+        String text = Files.readString(file.toPath(), StandardCharsets.UTF_8);
+        if (file.getName().endsWith(".yml")) {
+            try {
+                text = maskSecrets(text);
+            } catch (RuntimeException ex) {
+                // YAML 异常可能包含原文和密码，不返回解析器的错误片段。
+                send(exchange, 400, "text/plain; charset=utf-8", "无法安全遮盖敏感字段，请在服务器上检查 YAML 格式、重复键和锚点");
+                return;
             }
         }
-        return -1;
+        send(exchange, 200, "text/plain; charset=utf-8", text);
+    }
+
+    private boolean saveConfigFile(HttpExchange exchange, File file, String body) throws IOException {
+        if (file.getName().endsWith(".yml")) {
+            try {
+                body = restoreMaskedSecrets(body, file);
+                new YamlConfiguration().loadFromString(body);
+            } catch (IOException ex) {
+                send(exchange, 409, "text/plain; charset=utf-8", "无法读取原配置，未保存。请重新打开配置文件");
+                return false;
+            } catch (RuntimeException | org.bukkit.configuration.InvalidConfigurationException ex) {
+                send(exchange, 400, "text/plain; charset=utf-8", "YAML 格式或敏感字段掩码无效，未保存。请核对配置路径和缩进");
+                return false;
+            }
+        }
+        writeAtomically(file, body);
+        return true;
     }
 
     private void handleConfig(HttpExchange exchange) throws IOException {
@@ -686,8 +596,7 @@ public final class WebConfigServer {
             send(exchange, 404, "text/plain; charset=utf-8", "config.yml 不存在");
             return;
         }
-        send(exchange, 200, "text/plain; charset=utf-8",
-                maskSecrets(Files.readString(file.toPath(), StandardCharsets.UTF_8)));
+        sendConfigFile(exchange, file);
     }
 
     private void handleSave(HttpExchange exchange) throws IOException {
@@ -702,15 +611,9 @@ public final class WebConfigServer {
             return;
         }
         File file = new File(plugin.getDataFolder(), "config.yml");
-        body = restoreMaskedSecrets(body, file);
-        try {
-            YamlConfiguration yaml = new YamlConfiguration();
-            yaml.loadFromString(body);
-        } catch (RuntimeException | org.bukkit.configuration.InvalidConfigurationException ex) {
-            send(exchange, 400, "text/plain; charset=utf-8", "YAML 解析失败: " + ex.getMessage());
+        if (!saveConfigFile(exchange, file, body)) {
             return;
         }
-        writeAtomically(file, body);
         PlatformScheduler.run(plugin, () -> {
             try {
                 plugin.reload();
@@ -899,18 +802,9 @@ public final class WebConfigServer {
             if (body == null) {
                 return;
             }
-            // 读取时敏感值是掩码，这里把原值还原，否则保存一次就把真实密码/token 写成 ***
-            body = restoreMaskedSecrets(body, file);
-            if (name.endsWith(".yml")) {
-                try {
-                    YamlConfiguration yaml = new YamlConfiguration();
-                    yaml.loadFromString(body);
-                } catch (RuntimeException | org.bukkit.configuration.InvalidConfigurationException ex) {
-                    send(exchange, 400, "text/plain; charset=utf-8", "YAML 解析失败: " + ex.getMessage());
-                    return;
-                }
+            if (!saveConfigFile(exchange, file, body)) {
+                return;
             }
-            writeAtomically(file, body);
             PlatformScheduler.run(plugin, () -> {
                 plugin.reload();
                 if (name.equals("maps.yml")) {
@@ -933,8 +827,7 @@ public final class WebConfigServer {
             send(exchange, 404, "text/plain; charset=utf-8", "文件不存在: " + name);
             return;
         }
-        send(exchange, 200, "text/plain; charset=utf-8",
-                maskSecrets(Files.readString(file.toPath(), StandardCharsets.UTF_8)));
+        sendConfigFile(exchange, file);
     }
 
     // ---------------- 数据库阅读 ----------------
@@ -989,55 +882,34 @@ public final class WebConfigServer {
 
     /** 给指定 UUID 生成绑定码：管理员可以替离线玩家发码。 */
     public String issueLinkCode(java.util.UUID uuid) {
-        String code;
-        // 用密码学随机（ThreadLocalRandom 可被预测），并重试到不与现有码冲突，
-        // 否则两人同时 /link 撞码时，后者的码会指向前者的 UUID。
-        do {
-            code = String.format(Locale.ROOT, "%06d", LINK_RANDOM.nextInt(1_000_000));
-        } while (linkCodes.containsKey(code));
-        // 先写过期时间，再写值：清扫任务是「删没有 expiry 的孤儿 code」，
-        // 顺序反过来的话，清扫插在两次 put 之间会把刚发出去的码删掉。
-        linkExpiry.put(code, System.currentTimeMillis() + LINK_TTL_MS);
-        linkCodes.put(code, uuid);
-        // 给这个玩家留一次容错额度，避免刚生成就被自己误输一次卡住
-        return code;
+        return linkCodes.issue(uuid, System.currentTimeMillis());
     }
 
     private void handleLink(HttpExchange exchange) throws IOException {
-        if (!hostAllowed(exchange) || !requirePost(exchange)) {
+        if (!requireHost(exchange) || !requirePost(exchange)) {
+            return;
+        }
+        // 绑定只需提交 code 和六位数字，使用独立的小表单上限。
+        String body = readBody(exchange, 64);
+        if (body == null) {
             return;
         }
         String remote = exchange.getRemoteAddress() == null ? "unknown"
                 : exchange.getRemoteAddress().getAddress().getHostAddress();
-        Map<String, String> query = parseQuery(exchange.getRequestURI().getRawQuery());
-        String code = query.getOrDefault("code", "").trim();
-
-        // 按 IP 限速：5 分钟窗口内最多试 LINK_MAX_TRIES 次
+        String code = parseForm(body).getOrDefault("code", "").trim();
         long now = System.currentTimeMillis();
-        long[] slot = linkAttempts.get(remote);
-        if (slot == null || now - slot[0] > LINK_WINDOW_MS) {
-            slot = new long[]{now, 0};
-            linkAttempts.put(remote, slot);
-        }
-        if (slot[1] >= LINK_MAX_TRIES) {
-            send(exchange, 429, "text/plain; charset=utf-8",
-                    "尝试次数过多，请 5 分钟后再试");
+        LinkCodes.Result result = linkCodes.redeem(remote, code, now);
+        if (result.limited()) {
+            send(exchange, 429, "text/plain; charset=utf-8", "尝试次数过多，请 5 分钟后再试");
             return;
         }
-        slot[1]++;
-
-        UUID uuid = linkCodes.remove(code);
-        Long expiry = linkExpiry.remove(code);
-        if (uuid == null || expiry == null || expiry < now) {
+        UUID uuid = result.player();
+        if (uuid == null) {
             send(exchange, 401, "text/plain; charset=utf-8", "绑定码无效或已过期，回游戏里再打一次 /link");
             return;
         }
-        // 猜中一次就清空这个 IP 的失败计数
-        linkAttempts.remove(remote);
         String token = UUID.randomUUID().toString().replace("-", "");
-        // 同样先写过期时间再写值，避免被清扫当成孤儿令牌删掉
-        playerTokenExpiry.put(token, System.currentTimeMillis() + 12 * 60 * 60 * 1000L);
-        playerTokens.put(token, uuid);
+        playerTokens.put(token, new PlayerSession(uuid, now + TimeUnit.HOURS.toMillis(12)));
         var offline = Bukkit.getOfflinePlayer(uuid);
         send(exchange, 200, "application/json; charset=utf-8",
                 "{\"token\":" + q(token) + ",\"name\":" + q(offline.getName() == null ? "?" : offline.getName()) + "}");
@@ -1049,16 +921,21 @@ public final class WebConfigServer {
         if (token == null || token.isBlank()) {
             return null;
         }
-        Long expiry = playerTokenExpiry.get(token);
-        if (expiry == null || expiry < System.currentTimeMillis()) {
-            playerTokens.remove(token);
-            playerTokenExpiry.remove(token);
+        PlayerSession session = playerTokens.get(token);
+        if (session == null) {
             return null;
         }
-        return playerTokens.get(token);
+        if (System.currentTimeMillis() >= session.expires) {
+            playerTokens.remove(token, session);
+            return null;
+        }
+        return session.player;
     }
 
     private void handleMe(HttpExchange exchange) throws IOException {
+        if (!requireHost(exchange)) {
+            return;
+        }
         UUID uuid = resolvePlayer(exchange);
         if (uuid == null) {
             send(exchange, 401, "text/plain; charset=utf-8", "未绑定，先在游戏里打 /link");
@@ -1068,7 +945,7 @@ public final class WebConfigServer {
     }
 
     private void handleEquip(HttpExchange exchange) throws IOException {
-        if (!hostAllowed(exchange) || !requirePost(exchange)) {
+        if (!requireHost(exchange) || !requirePost(exchange)) {
             return;
         }
         UUID uuid = resolvePlayer(exchange);
@@ -1081,7 +958,7 @@ public final class WebConfigServer {
     }
 
     private void handleUnequip(HttpExchange exchange) throws IOException {
-        if (!hostAllowed(exchange) || !requirePost(exchange)) {
+        if (!requireHost(exchange) || !requirePost(exchange)) {
             return;
         }
         UUID uuid = resolvePlayer(exchange);
@@ -1261,15 +1138,8 @@ public final class WebConfigServer {
             }
             return false;
         }
-        String provided = exchange.getRequestHeaders().getFirst("X-Token");
-        if (provided == null || provided.isBlank()) {
-            // 首页地址会带 ?token=...，前端读出来后转成 X-Token 头；
-            // 这里允许一次性从查询参数读，否则按控制台打印的地址打开会全部 401
-            Map<String, String> query = parseQuery(exchange.getRequestURI().getRawQuery());
-            provided = query.get("token");
-        }
-        // 定长比较，避免按字符提前返回带来的计时差异
-        return constantTimeEquals(token, provided);
+        // 首页兼容旧链接，管理接口只接收请求头，避免凭据进入访问日志。
+        return constantTimeEquals(token, exchange.getRequestHeaders().getFirst("X-Token"));
     }
 
     private static boolean constantTimeEquals(String a, String b) {
@@ -1308,10 +1178,16 @@ public final class WebConfigServer {
                 || h.equals("0.0.0.0") || h.equals(plugin.settings().webBind().toLowerCase(Locale.ROOT));
     }
 
-    /** 所有 /api/* 的统一入口：Host 校验 + 鉴权。 */
-    private boolean guard(HttpExchange exchange) throws IOException {
+    private boolean requireHost(HttpExchange exchange) throws IOException {
         if (!hostAllowed(exchange)) {
             send(exchange, 403, "text/plain; charset=utf-8", "Host 不受信任");
+            return false;
+        }
+        return true;
+    }
+
+    private boolean guard(HttpExchange exchange) throws IOException {
+        if (!requireHost(exchange)) {
             return false;
         }
         if (!authorized(exchange)) {
@@ -1489,7 +1365,7 @@ public final class WebConfigServer {
         return raw.replaceAll("<[^<>]{1,80}>", "");
     }
 
-    private static String q(String value) {
+    static String q(String value) {
         if (value == null) {
             return "null";
         }

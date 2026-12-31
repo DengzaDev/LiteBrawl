@@ -50,6 +50,14 @@ class WebBodyReaderTest {
     }
 
     @Test
+    void boundsLinkFormsEvenWithoutDeclaredLength() throws Exception {
+        byte[] form = "code=012345".getBytes(StandardCharsets.UTF_8);
+        assertArrayEquals(form, WebConfigServer.readBodyBytes(new ByteArrayInputStream(form), -1, 64));
+        assertThrows(WebConfigServer.BodyTooLargeException.class, () ->
+                WebConfigServer.readBodyBytes(new ByteArrayInputStream(new byte[65]), -1, 64));
+    }
+
+    @Test
     @DisplayName("原子保存：写入后目标内容正确且不残留临时文件")
     void writesAtomically(@TempDir Path dir) throws Exception {
         Path target = dir.resolve("config.yml");

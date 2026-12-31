@@ -715,7 +715,7 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
             return;
         }
         String code = plugin.web().issueLinkCode(player);
-        String base = "http://" + plugin.settings().webBind() + ":" + plugin.settings().webPort();
+        String base = plugin.web().baseUrl();
         Msg.info(player, plugin.settings().prefix(),
                 "<gray>网页面板绑定码：</gray><gradient:#7ee8fa:#80ff72><bold>%code%</bold></gradient>",
                 "code", code);
@@ -734,7 +734,7 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
             msg(sender, "<red>网页面板没开启（config.yml 的 web.enabled）</red>");
             return;
         }
-        if (!(sender instanceof Player) && !sender.hasPermission("litebrawl.admin")) {
+        if (!sender.hasPermission("litebrawl.admin")) {
             msg(sender, "<red>只有管理员能替别人发绑定码</red>");
             return;
         }
@@ -759,7 +759,7 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
                     + "如果他其实进过服，让他自己打 /link 更稳妥。</yellow>", "target", name);
         }
         String code = plugin.web().issueLinkCode(target.getUniqueId());
-        String url = "http://" + plugin.settings().webBind() + ":" + plugin.settings().webPort() + "/me";
+        String url = plugin.web().baseUrl() + "/me";
         msg(sender, "<gray>已为 </gray><white>%target%</white> <gray>生成绑定码：</gray>"
                         + "<gradient:#7ee8fa:#80ff72><bold>%code%</bold></gradient> <gray>（5 分钟内有效）</gray>",
                 "target", name, "code", code);

@@ -57,7 +57,7 @@ Single-server design. **No required plugin dependencies.**
 ```
 
 `/map scan` never places blocks — it only reads. On first startup the plugin prints
-the web console URL (`http://127.0.0.1:8787/?token=...`).
+the web console URL (`http://127.0.0.1:8787/#token=...`).
 
 ## Build from source
 
