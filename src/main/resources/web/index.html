@@ -273,6 +273,24 @@
   .mini::before { content: ''; position: absolute; inset: 0 auto 0 0; width: 3px;
     background: linear-gradient(var(--accent), var(--accent-2)); opacity: .85; }
   .mini:hover { transform: translateY(-2px); border-color: rgba(91,140,255,.26); }
+  .battle-list { margin: 20px 0; font-variant-numeric: tabular-nums; }
+  .battle-list h4 { margin: 0 0 5px; font-size: 16px; }
+  .battle-list p { margin: 0 0 12px; font-size: 12px; color: var(--muted); }
+  .battle-list details { margin: 6px 0; border: 1px solid var(--line); border-radius: 12px;
+    background: rgba(8,12,20,.3); overflow-wrap: anywhere; }
+  .battle-list summary { padding: 13px 16px; cursor: pointer; }
+  .battle-list summary b { margin-left: 6px; }
+  .battle-list summary span { color: var(--muted); font-size: 12px; }
+  .battle-list summary strong { color: var(--ok); margin-right: 5px; }
+  .battle-list summary em { float: right; font-style: normal; }
+  .battle-grid { padding: 14px 16px; border-top: 1px solid var(--line);
+    display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 14px; }
+  .battle-grid span { color: var(--muted); font-size: 12px; }
+  .battle-grid b { display: block; margin-top: 4px; font-size: 16px; }
+  @media (max-width: 720px) {
+    .battle-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+    .battle-list summary em { display: block; float: none; margin: 5px 0 0 16px; font-size: 13px; }
+  }
   .mini .k { color: var(--muted); font-size: 12px; }
   .mini .v { margin-top: 5px; font-size: 23px; font-weight: 750; letter-spacing: -.4px; font-variant-numeric: tabular-nums; }
 
@@ -336,6 +354,9 @@
       border-top: 0; padding: 0 14px 18px; }
     .app.player .topbar { border-bottom: 1px solid var(--line-soft); }
     .app.player .content { padding-top: 16px; }
+    .app.player table { min-width: 0; font-size: 12px; }
+    .app.player th, .app.player td { padding: 10px 6px; overflow-wrap: anywhere; }
+    .app.player .mini { padding: 11px 13px; overflow-wrap: anywhere; }
     .card-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .mini .v { font-size: 20px; }
   }
@@ -343,7 +364,9 @@
     .topbar #state { width: 100%; order: 4; text-align: center; }
     .content { padding: 10px; }
     .section { padding: 18px 14px; }
-    .card-grid { grid-template-columns: 1fr; }
+    .app:not(.player) .card-grid { grid-template-columns: 1fr; }
+    .battle-grid { padding: 12px; gap: 12px 8px; }
+    .battle-grid b { font-size: 14px; }
   }
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important;
@@ -1255,7 +1278,31 @@ async function renderModeration() {
 }
 
 /* ---------------- 玩家面板 ---------------- */
+function battlePanel(me) {
+  const reports = [me.currentBattle, ...(me.recentBattles || [])].filter(Boolean);
+  if (!reports.length) return '<div class="desc">暂无公共战场记录。进入游戏使用 /start 参加本局。</div>';
+  const rows = reports.map((r, index) => {
+    const when = r.endedAt
+      ? '<span>' + new Date(r.endedAt).toLocaleString('zh-CN', {month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}) + '</span>'
+      : '<strong>本局</strong>';
+    const accuracy = r.shots ? (100 * r.hits / r.shots).toFixed(1) + '% · ' + r.hits + '/' + r.shots : '未射箭';
+    const seconds = Number(r.longestSeconds);
+    const items = [
+      ['造成伤害', Number(r.dealt).toFixed(1)], ['承受伤害', Number(r.taken).toFixed(1)],
+      ['箭矢命中', accuracy], ['最长存活', Math.floor(seconds / 60) + ' 分 ' + seconds % 60 + ' 秒'],
+      ['最高连击', r.bestCombo], ['最高连杀', r.bestStreak], ['硬币收益', '+' + r.coins], ['经验收益', '+' + r.experience]
+    ];
+    return `<details ${index === 0 ? 'open' : ''}>
+      <summary>${when}<b>${escapeHtml(r.map)}</b>
+        <em>${Number(r.kills)} 击杀 · ${Number(r.deaths)} 死亡 · ${Number(r.assists)} 助攻</em></summary>
+      <div class="battle-grid">${items.map(([label,value]) => `<div><span>${label}</span><b>${escapeHtml(value)}</b></div>`).join('')}</div>
+    </details>`;
+  }).join('');
+  return '<section class="battle-list"><h4>公共战场战报</h4><p>本局及最近五次结算中你参加的对局，重启后清空。</p>' + rows + '</section>';
+}
+
 async function renderPlayerPanel() {
+  content.replaceChildren();
   const box = document.createElement('div');
   box.className = 'section active';
   const h = document.createElement('h3');
@@ -1293,7 +1340,7 @@ async function renderPlayerPanel() {
   }
 
   const head = document.createElement('div');
-  head.style.cssText = 'display:flex;gap:10px;align-items:center;margin-bottom:14px';
+  head.style.cssText = 'display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:14px';
   head.innerHTML = '<b>' + escapeHtml(playerName || '已绑定') + '</b>';
   const out = document.createElement('button');
   out.className = 'ghost small';
@@ -1304,6 +1351,11 @@ async function renderPlayerPanel() {
     localStorage.removeItem('lb_player_name');
     renderPlayerPanel();
   };
+  const refresh = document.createElement('button');
+  refresh.className = 'ghost small';
+  refresh.textContent = '刷新战报';
+  refresh.onclick = renderPlayerPanel;
+  head.appendChild(refresh);
   head.appendChild(out);
   box.appendChild(head);
 
@@ -1313,12 +1365,13 @@ async function renderPlayerPanel() {
 
   try {
     const me = JSON.parse(await playerApi('/api/me'));
+    if (me.error) throw new Error(me.error);
     dataBox.innerHTML = `<div class="card-grid">
       <div class="mini"><div class="k">等级</div><div class="v">${me.level}</div></div>
       <div class="mini"><div class="k">硬币</div><div class="v">${me.coins}</div></div>
       <div class="mini"><div class="k">击杀</div><div class="v">${me.kills}</div></div>
       <div class="mini"><div class="k">死亡</div><div class="v">${me.deaths}</div></div>
-      <div class="mini"><div class="k">助杀</div><div class="v">${me.assists}</div></div>
+      <div class="mini"><div class="k">助攻</div><div class="v">${me.assists}</div></div>
       <div class="mini"><div class="k">K/D</div><div class="v">${(me.kills / Math.max(1, me.deaths)).toFixed(2)}</div></div>
       ${me.season ? `<div class="mini"><div class="k">赛季段位</div><div class="v">${escapeHtml(me.season.rank)}</div></div>
       <div class="mini"><div class="k">ELO</div><div class="v">${me.season.elo}</div></div>
@@ -1326,10 +1379,11 @@ async function renderPlayerPanel() {
       <div class="mini"><div class="k">每日签到</div><div class="v">${me.dailyAvailable ? '可领取' : '已领取'}</div></div>
     </div>`;
 
+    dataBox.insertAdjacentHTML('beforeend', battlePanel(me));
     if (me.quests && me.quests.length) {
       const questRows = me.quests.map(q => `<tr>
         <td>${escapeHtml(q.name)}</td>
-        <td>${escapeHtml(q.scope)}</td>
+        <td>${escapeHtml(q.scope === 'DAILY' ? '每日' : q.scope === 'WEEKLY' ? '每周' : q.scope)}</td>
         <td class="num">${Math.min(q.progress, q.target)} / ${q.target}</td>
         <td class="num">${q.claimed ? '<span style="color:var(--ok)">已领取</span>'
           : (q.progress >= q.target ? '<span style="color:var(--warn)">可领取</span>' : '进行中')}</td>
@@ -1450,7 +1504,9 @@ async function loadState() {
       <div class="stat"><span>当前地图</span><b>${escapeHtml(s.activeMap || '无')}</b></div>
       <div class="stat"><span>轮换</span><b>${escapeHtml(s.rotation.mode)}${s.rotation.remaining > 0 ? ' · ' + s.rotation.remaining + 's' : ''}</b></div>
       <div class="stat"><span>投票数</span><b>${s.rotation.votes}</b></div>
-      <div class="stat"><span>房间 / 约战排队</span><b>${s.rooms ?? 0} / ${s.duelQueue ?? 0}</b></div>
+      <div class="stat"><span>私人房间</span><b>${s.rooms ?? 0}</b></div>
+      <div class="stat"><span>排队 · 排位 / 休闲</span><b>${s.rankedQueue ?? s.duelQueue ?? 0} / ${s.casualQueue ?? 0}</b></div>
+      ${s.maps.filter(m => m.issues).map(m => `<div class="stat"><span>${escapeHtml(m.id)} · 暂不可轮换</span><b class="warn">${escapeHtml(m.issues)}</b></div>`).join('')}
       <div class="stat"><span>热更新</span><b>${escapeHtml(s.hotfixes || '无')}</b></div>
       ${s.boosts.map(b => `<div class="stat"><span>${escapeHtml(b.type)} x${b.multiplier}</span><b class="ok">${b.remaining}s</b></div>`).join('')}`;
   } catch (e) {

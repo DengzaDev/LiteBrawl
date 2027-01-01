@@ -87,6 +87,11 @@ public final class PrivateRoomGui implements Listener {
             Msg.info(player, plugin.settings().prefix(), "<red>你不在私人房间里。</red>");
             return;
         }
+        if (room.duelRoom()) {
+            Msg.info(player, plugin.settings().prefix(),
+                    "<yellow>约战规则固定。</yellow> <gray>使用 /duel info 查看约战信息，/private leave 离开。</gray>");
+            return;
+        }
         openMain(player, room);
     }
 
@@ -322,7 +327,7 @@ public final class PrivateRoomGui implements Listener {
             return;
         }
         PrivateRoomService.Room room = plugin.privateRooms().roomOf(player.getUniqueId());
-        if (room == null || !room.id().equals(holder.roomId) || room.closing()) {
+        if (room == null || room.duelRoom() || !room.id().equals(holder.roomId) || room.closing()) {
             player.closeInventory();
             return;
         }

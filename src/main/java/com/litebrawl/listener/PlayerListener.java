@@ -91,13 +91,14 @@ public final class PlayerListener implements Listener {
         waitingAuth.remove(player.getUniqueId());
         plugin.game().quit(player);
         plugin.teams().quit(player);
+        plugin.votes().remove(player.getUniqueId());
         plugin.sidebar().remove(player);
         plugin.profiles().unload(player);
     }
 
     /** 即死方块改由 LethalBlockService 轮询判定（站桩不移动时事件不会触发）。 */
 
-    @EventHandler(priority = EventPriority.LOW)
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onDeath(PlayerDeathEvent event) {
         plugin.game().handleDeath(event);
     }

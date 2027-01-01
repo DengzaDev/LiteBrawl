@@ -168,7 +168,17 @@ public final class ProfileService {
         if (profile == null || !isAvailable(profile.getUuid())) {
             return;
         }
-        PlatformScheduler.runAsync(plugin, () -> save(profile));
+        PlatformScheduler.runAsync(plugin, () -> saveIfCurrent(profile));
+    }
+
+    /** 下线时由 unload 写入最终档案。跨重连延迟执行的旧任务不得覆盖新会话。 */
+    private void saveIfCurrent(Profile profile) {
+        Storage storage = plugin.storage();
+        synchronized (storage) {
+            if (cache.get(profile.getUuid()) == profile && isAvailable(profile.getUuid())) {
+                storage.save(profile);
+            }
+        }
     }
 
     public void unload(Player player) {
@@ -206,8 +216,8 @@ public final class ProfileService {
         long ticks = plugin.settings().storageSaveInterval() * 20L;
         autoSaveTask = PlatformScheduler.runAsyncTimer(plugin, ticks, ticks, () -> {
             for (Profile profile : cache.values()) {
-                if (profile.isDirty() && isAvailable(profile.getUuid())) {
-                    plugin.storage().save(profile);
+                if (profile.isDirty()) {
+                    saveIfCurrent(profile);
                 }
             }
         });

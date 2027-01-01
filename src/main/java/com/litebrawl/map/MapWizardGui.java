@@ -112,8 +112,6 @@ public final class MapWizardGui implements Listener {
                 plugin.maps().scanActive(new EmeraldScanner.Callback() {
                     @Override
                     public void done(List<int[]> points) {
-                        map.setSpawnPoints(points);
-                        plugin.maps().save();
                         PlatformScheduler.runEntity(plugin, player, () -> Msg.info(player,
                                 plugin.settings().prefix(),
                                 "<green>扫描完成，记录 %count% 个出生点。</green>",
@@ -201,29 +199,7 @@ public final class MapWizardGui implements Listener {
     }
 
     private void validate(Player player, LiteMap map) {
-        List<String> errors = new ArrayList<>();
-        if (map.world() == null) {
-            errors.add("世界未加载: " + map.worldName());
-        }
-        if (!map.hasSpawn()) {
-            errors.add("还没有设置大厅出生点");
-        }
-        if (map.spawnPoints().isEmpty()) {
-            errors.add("还没有扫描随机出生方块");
-        }
-        MapRegion region = map.region();
-        if (region == null) {
-            errors.add("还没有设置完整区域角点");
-        } else if (map.world() != null && (region.minY() < map.world().getMinHeight()
-                || region.maxY() >= map.world().getMaxHeight())) {
-            errors.add("区域高度超出世界范围");
-        }
-        if (region != null && region.volume() > plugin.settings().mapRegionMaxBlocks()) {
-            errors.add("区域超过方块上限 " + plugin.settings().mapRegionMaxBlocks());
-        }
-        if (map.regionResetEnabled() && !plugin.regions().hasSnapshot(map.id())) {
-            errors.add("区域重置已开启，但还没有保存快照");
-        }
+        List<String> errors = plugin.maps().issues(map);
         if (errors.isEmpty()) {
             Msg.info(player, plugin.settings().prefix(), "<green>地图配置验证通过。</green>");
         } else {

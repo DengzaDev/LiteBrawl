@@ -17,7 +17,7 @@ commands:
   maps:
     description: 地图管理
     permission: litebrawl.admin
-    usage: /maps <create|list|select|delete>
+    usage: /maps <create|list|check|select|delete>
   map:
     description: 当前地图设置
     permission: litebrawl.admin
@@ -28,6 +28,9 @@ commands:
   start:
     description: 进入战场
     usage: /start
+  battle:
+    description: 查看本局战报和最近五次换图中自己的记录
+    usage: /battle [last|history|1-5]
   stats:
     description: 查看战绩
     usage: /stats [玩家]
@@ -87,7 +90,7 @@ commands:
   duel:
     description: 发起约战、接受约战或请求重赛
     aliases: [ rematch ]
-    usage: /duel <玩家|accept|deny|cancel|rematch|queue|leavequeue|spectate|info>
+    usage: /duel <玩家|accept|deny|cancel|rematch|queue [ranked|casual]|casual 玩家|leavequeue|spectate|info>
   daily:
     description: 领取每日签到奖励并累计连续天数
     aliases: [ checkin ]

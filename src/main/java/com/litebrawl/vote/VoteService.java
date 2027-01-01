@@ -32,6 +32,13 @@ public final class VoteService {
         if (map == null) {
             return "没有这张地图: " + mapId;
         }
+        if (map.id().equals(plugin.maps().activeId())) {
+            return "请投票给其他地图";
+        }
+        var errors = plugin.maps().issues(map);
+        if (!errors.isEmpty()) {
+            return "这张地图暂不可用：" + String.join("，", errors);
+        }
         votes.put(player.getUniqueId(), map.id());
         return null;
     }
@@ -47,7 +54,7 @@ public final class VoteService {
             counts.put(map.id(), 0);
         }
         for (String id : votes.values()) {
-            counts.merge(id, 1, Integer::sum);
+            counts.computeIfPresent(id, (key, count) -> count + 1);
         }
         List<Map.Entry<String, Integer>> result = new ArrayList<>(counts.entrySet());
         result.sort((a, b) -> b.getValue().compareTo(a.getValue()));
@@ -61,6 +68,10 @@ public final class VoteService {
             return null;
         }
         return tally.get(0).getKey();
+    }
+
+    public void remove(UUID player) {
+        votes.remove(player);
     }
 
     public void reset() {

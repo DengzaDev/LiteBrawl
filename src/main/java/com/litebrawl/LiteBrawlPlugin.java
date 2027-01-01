@@ -214,6 +214,7 @@ public final class LiteBrawlPlugin extends JavaPlugin {
         this.sidebar = new ScoreboardService(this);
 
         maps.load();
+        maps.restoreWorlds();
         // 外观必须先于商店加载：商店里引用了 cosmetics.items 的 id
         cosmetics.load();
         shop.load();
@@ -243,6 +244,7 @@ public final class LiteBrawlPlugin extends JavaPlugin {
         mobCleanup.start();
         bots.start();
         privateRooms.start();
+        duels.start();
         replays.start();
         hotfixes.autoLoad();
         applyWorldRules();
@@ -452,6 +454,9 @@ public final class LiteBrawlPlugin extends JavaPlugin {
         if (bots != null) {
             bots.stop();
         }
+        if (duels != null) {
+            duels.stop();
+        }
         if (privateRooms != null) {
             privateRooms.stop();
         }
@@ -580,7 +585,8 @@ public final class LiteBrawlPlugin extends JavaPlugin {
             long delay = mapSwitchTeleportDelay(i, batchSize);
             lastDelay = Math.max(lastDelay, delay);
             PlatformScheduler.runEntityLater(this, player, Math.max(1L, delay), () -> {
-                if (player.isOnline()) {
+                if (player.isOnline() && java.util.Objects.equals(maps.activeId(), currentMapId)
+                        && !privateRooms.isInRoom(player) && !privateRooms.isWatchingDuel(player)) {
                     game.prepareLobby(player);
                 }
             });
@@ -613,13 +619,18 @@ public final class LiteBrawlPlugin extends JavaPlugin {
         if (map == null || !map.regionResetEnabled() || !regions.hasSnapshot(map.id())) {
             return;
         }
-        PlatformScheduler.runLater(this, Math.max(20L, delayTicks), () ->
-                regions.resetMapAsync(map, result -> {
-                    if (!result.success()) {
-                        getLogger().warning("旧地图 " + map.id()
-                                + " 自动区域重置失败: " + result.message());
-                    }
-                }));
+        PlatformScheduler.runLater(this, Math.max(20L, delayTicks), () -> {
+            if (maps.active().map(active -> active.worldName().equalsIgnoreCase(map.worldName())).orElse(false)
+                    || maps.byId(mapId).orElse(null) != map) {
+                return;
+            }
+            regions.resetMapAsync(map, result -> {
+                if (!result.success()) {
+                    getLogger().warning("旧地图 " + map.id()
+                            + " 自动区域重置失败: " + result.message());
+                }
+            });
+        });
     }
 
     /**

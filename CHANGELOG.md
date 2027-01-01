@@ -4,6 +4,23 @@
 
 ---
 
+## 1.1.9-Release
+
+发布日期：2027-01-01
+
+升级时请替换 `plugins/` 内的旧版 LiteBrawl JAR 并重启服务器。`.hotfix` 附件是示例模板，完整升级请使用 `LiteBrawl-1.1.9-Release.jar`。
+
+- 新增独立的排位、休闲约战队列，每秒重新配对。支持取消、等待超时、保留模式重赛。修复普通玩家结束约战时因切换旁观目标而无法回到大厅的问题。聊天按钮与原邀请绑定，约战不开放私人房间管理操作。
+- 公共战场优先选择远离对手的出生点，并检查实际地形。修复扫描完成时写错地图、无可用地图仍结算、重复选择当前地图触发结算等问题。新增 `/maps check`。
+- 普通击杀与战斗中掉线共用奖励、反刷、助攻、任务和战报统计。防止上一会话的延迟保存覆盖重连后的档案。
+- 新增 `/battle`、历史战报及点击再入场。玩家面板显示个人战报，修复离线赛季与任务显示。管理面板展示分队列人数和轮换异常。
+- 战报保留本局及最近五次非空结算中自己参加的场次，重启后清空。累计战绩继续保存在数据库中。
+- 修复网页配置密码串值、管理令牌传递与并发兑换玩家绑定码的问题。
+- `/api/me` 新增 `currentBattle` 和 `recentBattles`。`/api/state` 新增 `rankedQueue`、`casualQueue` 与地图的 `issues`，原有 `duelQueue` 保留。
+- 旧配置沿用默认值。新增 `spawn.safe-distance`（12）、`duel.queue-timeout-seconds`（180）和 `match-summary.rejoin-prompt`（true）。`spawn.y-offset` 最低为 1。无需数据库迁移，无新增权限。
+
+[桌面战报预览](https://github.com/DengzaDev/LiteBrawl/blob/v1.1.9/assets/battle-desktop.png) · [手机战报预览](https://github.com/DengzaDev/LiteBrawl/blob/v1.1.9/assets/battle-mobile.png) · [回归检查](https://github.com/DengzaDev/LiteBrawl/blob/v1.1.9/docs/verification-1.1.9.md)
+
 ## 1.1.8-Release
 
 发布日期：2026-12-27

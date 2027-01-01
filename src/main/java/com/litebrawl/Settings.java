@@ -52,11 +52,13 @@ public final class Settings {
     private Set<Material> lethalBlocks = EnumSet.of(Material.BAMBOO_MOSAIC,
             Material.BAMBOO_MOSAIC_SLAB, Material.BAMBOO_MOSAIC_STAIRS);
     private int spawnYOffset = 2;
+    private int spawnSafeDistance = 12;
     private int scanRadius = 160;
     private int scanYMin = -64;
     private int scanYMax = 320;
     private int mapRegionMaxBlocks = 200_000;
     private int mapRegionBlocksPerTick = 4_096;
+    private int duelQueueTimeoutSeconds = 180;
     private boolean privateRoomEnabled = true;
     private long privateRoomCost = 999_999L;
     private int privateRoomMaxDurationMinutes = 60;
@@ -182,6 +184,11 @@ public final class Settings {
     private String lobbyServer = "";
 
     private boolean combatNoAttackCooldown = true;
+    public record MatchSummary(boolean enabled, int topN, int minimumPlayers, String title, String line,
+                               boolean privateLine, String privateFormat, boolean rejoinPrompt) {
+    }
+
+    private MatchSummary matchSummary;
     private int combatTagSeconds = 15;
     private boolean combatTagNotify = true;
     private boolean combatDisconnectKillCredit = true;
@@ -327,7 +334,8 @@ public final class Settings {
             lethal.add(Material.BAMBOO_MOSAIC_STAIRS);
         }
         lethalBlocks = lethal;
-        spawnYOffset = c.getInt("spawn.y-offset", 2);
+        spawnYOffset = Math.max(1, c.getInt("spawn.y-offset", 2));
+        spawnSafeDistance = Math.clamp(c.getInt("spawn.safe-distance", 12), 0, 128);
         scanRadius = Math.max(16, c.getInt("spawn.scan-radius", 160));
         scanYMin = c.getInt("spawn.scan-y-min", -64);
         scanYMax = c.getInt("spawn.scan-y-max", 320);
@@ -335,6 +343,7 @@ public final class Settings {
                 Math.min(2_000_000, c.getInt("map-tools.max-region-blocks", 200_000)));
         mapRegionBlocksPerTick = Math.max(64,
                 Math.min(65_536, c.getInt("map-tools.blocks-per-tick", 4_096)));
+        duelQueueTimeoutSeconds = Math.max(0, Math.min(3600, c.getInt("duel.queue-timeout-seconds", 180)));
         privateRoomEnabled = c.getBoolean("private-room.enabled", true);
         privateRoomCost = Math.max(0L, c.getLong("private-room.cost", 999_999L));
         privateRoomMaxDurationMinutes = Math.max(5,
@@ -475,6 +484,16 @@ public final class Settings {
         lobbyServer = c.getString("lobby-items.return.server", "");
 
         combatNoAttackCooldown = c.getBoolean("combat.no-attack-cooldown", true);
+        matchSummary = new MatchSummary(
+                c.getBoolean("match-summary.enabled", true),
+                Math.max(1, c.getInt("match-summary.top-n", 3)),
+                Math.max(1, c.getInt("match-summary.minimum-players", 2)),
+                c.getString("match-summary.title", "<gold><bold>本局结算</bold></gold> <white>%map%</white>"),
+                c.getString("match-summary.line", "<gray>%rank%.</gray> <white>%player%</white> <yellow>%kills% 击杀</yellow>"),
+                c.getBoolean("match-summary.private-line", true),
+                c.getString("match-summary.private-line-format",
+                        "<yellow>%kills% 击杀</yellow> <red>%deaths% 死亡</red> <aqua>%assists% 助攻</aqua>"),
+                c.getBoolean("match-summary.rejoin-prompt", true));
         combatTagSeconds = Math.max(0, Math.min(120, c.getInt("combat.tag-seconds", 15)));
         combatTagNotify = c.getBoolean("combat.tag-notify", true);
         combatDisconnectKillCredit = c.getBoolean("combat.disconnect-kill-credit", true);
@@ -892,6 +911,10 @@ public final class Settings {
         return spawnYOffset;
     }
 
+    public int spawnSafeDistance() {
+        return spawnSafeDistance;
+    }
+
     public int scanRadius() {
         return scanRadius;
     }
@@ -910,6 +933,10 @@ public final class Settings {
 
     public int mapRegionBlocksPerTick() {
         return mapRegionBlocksPerTick;
+    }
+
+    public int duelQueueTimeoutSeconds() {
+        return duelQueueTimeoutSeconds;
     }
 
     public boolean privateRoomEnabled() {
@@ -1350,6 +1377,10 @@ public final class Settings {
 
     public double combatAttackSpeed() {
         return combatAttackSpeed;
+    }
+
+    public MatchSummary matchSummary() {
+        return matchSummary;
     }
 
     public int combatTagSeconds() {

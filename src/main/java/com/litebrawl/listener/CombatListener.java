@@ -9,6 +9,7 @@ import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.Projectile;
 import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.entity.EntityPickupItemEvent;
@@ -89,10 +90,32 @@ public final class CombatListener implements Listener {
                 event.setDamage(event.getDamage() * multiplier);
             }
         }
+    }
+
+    /** 仅在伤害未被其他监听器取消后记账，致死一击最多按剩余生命计入战报。 */
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onEffectiveDamage(EntityDamageByEntityEvent event) {
+        if (!(event.getEntity() instanceof Player victim) || !plugin.game().isPlaying(victim)) {
+            return;
+        }
+        Player attacker = resolveAttacker(event.getDamager());
+        if (attacker == null || attacker.getUniqueId().equals(victim.getUniqueId())
+                || !plugin.game().isPlaying(attacker) || !attacker.getWorld().equals(victim.getWorld())) {
+            return;
+        }
+        double damage = event.getFinalDamage();
+        if (damage <= 0.0D || !Double.isFinite(damage)) {
+            return;
+        }
         if (event.getDamager() instanceof Player) {
             LegacyAttackSoundService.play(plugin, attacker, victim.getLocation());
         }
-        plugin.combat().recordDamage(victim, attacker, event.getFinalDamage());
+        if (!plugin.privateRooms().isInRoom(victim) && !plugin.privateRooms().isInRoom(attacker)) {
+            plugin.matchSummary().damage(attacker.getUniqueId(), victim.getUniqueId(),
+                    Math.min(damage, victim.getHealth()),
+                    event.getDamager() instanceof Arrow arrow ? arrow.getUniqueId() : null);
+        }
+        plugin.combat().recordDamage(victim, attacker, damage);
         plugin.combatTag().tag(victim);
         plugin.combatTag().tag(attacker);
         plugin.cosmetics().playHitEffect(attacker, victim.getLocation());
@@ -133,10 +156,17 @@ public final class CombatListener implements Listener {
         }
         if (!AuthMeCompat.isAuthenticated(player)) {
             event.setCancelled(true);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onArrowLaunched(ProjectileLaunchEvent event) {
+        if (!(event.getEntity() instanceof Arrow arrow) || !(arrow.getShooter() instanceof Player player)
+                || !plugin.game().isPlaying(player)) {
             return;
         }
-        if (!plugin.game().isPlaying(player)) {
-            return;
+        if (!plugin.privateRooms().isInRoom(player)) {
+            plugin.matchSummary().shoot(player.getUniqueId(), arrow.getUniqueId());
         }
         plugin.quivers().onArrowShot(player);
     }

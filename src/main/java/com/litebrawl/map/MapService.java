@@ -10,6 +10,9 @@ import org.bukkit.configuration.file.YamlConfiguration;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
@@ -36,6 +39,46 @@ public final class MapService {
         this.plugin = plugin;
         this.file = new File(plugin.getDataFolder(), "maps.yml");
         this.scanner = new EmeraldScanner(plugin);
+    }
+
+    /** 启动时只恢复已经存在的地图世界。缺失目录留给管理员修复，禁止自动生成替代地图。 */
+    public void restoreWorlds() {
+        if (com.litebrawl.compat.PlatformScheduler.isFolia()) {
+            return;
+        }
+        Path container = Bukkit.getWorldContainer().toPath();
+        for (LiteMap map : maps.values()) {
+            if (map.world() != null) {
+                continue;
+            }
+            if (!existingWorld(container, map.worldName())) {
+                plugin.getLogger().warning("找不到有效的地图世界目录，跳过加载：" + map.worldName());
+                continue;
+            }
+            try {
+                if (Bukkit.createWorld(WorldCreator.name(map.worldName())) == null) {
+                    plugin.getLogger().warning("无法恢复地图世界：" + map.worldName());
+                }
+            } catch (RuntimeException ex) {
+                plugin.getLogger().warning("恢复地图世界 " + map.worldName() + " 失败：" + ex.getMessage());
+            }
+        }
+    }
+
+    static boolean existingWorld(Path container, String name) {
+        if (name == null || !name.matches("[A-Za-z0-9_-]{1,64}")) {
+            return false;
+        }
+        try {
+            Path root = container.toRealPath();
+            Path folder = root.resolve(name);
+            return Files.isDirectory(folder, LinkOption.NOFOLLOW_LINKS)
+                    && folder.toRealPath().equals(folder)
+                    && Files.isRegularFile(folder.resolve("level.dat"), LinkOption.NOFOLLOW_LINKS)
+                    && Files.size(folder.resolve("level.dat")) > 0L;
+        } catch (IOException ex) {
+            return false;
+        }
     }
 
     public void load() {
@@ -227,7 +270,7 @@ public final class MapService {
         File container = Bukkit.getWorldContainer();
         File folder = new File(container, dir);
         try {
-            if (!folder.getCanonicalPath().startsWith(container.getCanonicalPath())) {
+            if (!folder.getCanonicalFile().getParentFile().equals(container.getCanonicalFile())) {
                 return "目录名不合法（不能指向服务器目录之外）: " + dir;
             }
         } catch (java.io.IOException ex) {
@@ -276,8 +319,16 @@ public final class MapService {
     }
 
     public String setActiveChecked(String id) {
-        if (byId(id).isEmpty()) {
+        LiteMap map = byId(id).orElse(null);
+        if (map == null) {
             return "找不到地图: " + id;
+        }
+        World world = map.world();
+        if (world == null) {
+            return "地图世界未加载：" + map.worldName();
+        }
+        if (plugin.regions().isBusy(map, world)) {
+            return "地图区域正在保存或重置，请稍后再试";
         }
         setActive(id);
         return null;
@@ -352,6 +403,60 @@ public final class MapService {
                 point[1] + plugin.settings().spawnYOffset(), point[2] + 0.5D, yaw, 0.0F);
     }
 
+    /** 顺序轮换、投票、向导和管理员检查共用。无区域重置的普通地图无需设置角点。 */
+    public List<String> issues(LiteMap map) {
+        World world = map.world();
+        if (world == null) {
+            return List.of("世界未加载：" + map.worldName());
+        }
+        var errors = checkMap(map, world.getMinHeight(), world.getMaxHeight(),
+                plugin.settings().spawnYOffset(), plugin.settings().mapRegionMaxBlocks(),
+                map.regionResetEnabled() && plugin.regions().hasSnapshot(map.id()));
+        if (plugin.regions().isBusy(map, world)) {
+            errors.add("区域正在保存或重置");
+        }
+        if (errors.isEmpty() && !world.getWorldBorder().isInside(map.spawn())) {
+            errors.add("大厅出生点超出世界边界");
+        }
+        return errors;
+    }
+
+    static List<String> checkMap(LiteMap map, int minY, int maxY, int offset,
+                                 long maxBlocks, boolean hasSnapshot) {
+        List<String> errors = new ArrayList<>();
+        if (!map.hasSpawn()) {
+            errors.add("未设置大厅出生点");
+        } else if (!Double.isFinite(map.spawnX()) || !Double.isFinite(map.spawnY())
+                || !Double.isFinite(map.spawnZ()) || !Float.isFinite(map.spawnYaw())
+                || !Float.isFinite(map.spawnPitch()) || map.spawnY() < minY || map.spawnY() >= maxY) {
+            errors.add("大厅出生点坐标无效");
+        }
+        if (map.spawnPoints().isEmpty()) {
+            errors.add("没有随机出生点，请执行 /map scan");
+        } else if (map.spawnPoints().stream().noneMatch(point ->
+                validHeight(point[1], offset, minY, maxY))) {
+            errors.add("随机出生点高度无效，请检查 spawn.y-offset");
+        }
+        if (map.regionResetEnabled()) {
+            MapRegion region = map.region();
+            if (region == null) {
+                errors.add("未设置完整的重置区域");
+            } else if (region.minY() < minY || region.maxY() >= maxY) {
+                errors.add("区域高度超出世界范围");
+            } else if (region.volume() > maxBlocks) {
+                errors.add("区域超过方块上限 " + maxBlocks);
+            }
+            if (!hasSnapshot) {
+                errors.add("已开启区域重置但缺少快照");
+            }
+        }
+        return errors;
+    }
+
+    static boolean validHeight(int y, int offset, int minY, int maxY) {
+        return y >= minY && offset >= 1 && (long) y + offset + 1L < maxY;
+    }
+
     public String selectedWorldHint() {
         return active().map(LiteMap::worldName).orElse("(无)");
     }
@@ -374,7 +479,24 @@ public final class MapService {
             callback.failed("没有激活的地图");
             return;
         }
-        scanner.scan(map, radiusOverride, callback);
+        // 扫描跨多个 tick，完成时可能已经切图。只把结果写回发起扫描的地图。
+        scanner.scan(map, radiusOverride, new EmeraldScanner.Callback() {
+            @Override
+            public void done(List<int[]> points) {
+                if (maps.get(map.id()) != map) {
+                    callback.failed("扫描期间地图已删除或重载，已丢弃旧结果");
+                    return;
+                }
+                map.setSpawnPoints(points);
+                save();
+                callback.done(points);
+            }
+
+            @Override
+            public void failed(String reason) {
+                callback.failed(reason);
+            }
+        });
     }
 
     public String describeActive() {

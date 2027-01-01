@@ -9,10 +9,8 @@ import com.litebrawl.util.Msg;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 
+import java.util.HashMap;
 import java.util.Map;
-import java.util.ArrayDeque;
-import java.util.Deque;
-import java.util.Iterator;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -20,7 +18,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * 约战、重赛协调器。
  *
  * <p>约战复用私人房间的隔离克隆世界，但不收私人房间解锁费。请求 60 秒过期，
- * 接受时双方各消耗 10 点精力；首杀结束回合，胜者获得赛季 ELO。</p>
+ * 排位每人消耗 10 点精力，首杀结束后结算赛季 ELO；休闲不扣精力、不计分。</p>
  */
 public final class DuelService {
 
@@ -28,28 +26,54 @@ public final class DuelService {
     private static final int QUEUE_BASE_ELO_WINDOW = 180;
     private static final int QUEUE_MAX_ELO_WINDOW = 650;
 
-    private record Request(UUID challenger, boolean rematch, long expiresAt) {
+    private record Request(UUID challenger, boolean casual, long expiresAt, String id) {
         private boolean expired(long now) {
             return now >= expiresAt;
         }
     }
 
-    private record QueueTicket(UUID player, int elo, long joinedAt) {
+    private record Opponent(UUID id, boolean casual) {
     }
 
     private final LiteBrawlPlugin plugin;
     private final Map<UUID, Request> requestsByTarget = new ConcurrentHashMap<>();
-    private final Map<UUID, UUID> lastOpponent = new ConcurrentHashMap<>();
+    private final Map<UUID, Opponent> lastOpponent = new ConcurrentHashMap<>();
     private final java.util.Set<UUID> creating = ConcurrentHashMap.newKeySet();
-    private final Deque<QueueTicket> queue = new ArrayDeque<>();
+    private final DuelQueue queue = new DuelQueue();
+    private PlatformScheduler.Handle queueTask;
 
     public DuelService(LiteBrawlPlugin plugin) {
         this.plugin = plugin;
     }
 
+    public void start() {
+        if (queueTask == null) {
+            queueTask = PlatformScheduler.runTimer(plugin, 20L, 20L, this::tickQueue);
+        }
+    }
+
+    public void stop() {
+        if (queueTask != null) {
+            queueTask.cancel();
+            queueTask = null;
+        }
+        queue.clear();
+        creating.clear();
+        requestsByTarget.clear();
+        lastOpponent.clear();
+    }
+
+    public boolean isPreparing(Player player) {
+        return player != null && creating.contains(player.getUniqueId());
+    }
+
     /** @return null 表示请求已发出，否则为可直接显示的错误 */
     public String request(Player challenger, Player target) {
-        return request(challenger, target, false);
+        return request(challenger, target, false, false);
+    }
+
+    public String requestCasual(Player challenger, Player target) {
+        return request(challenger, target, false, true);
     }
 
     /** @return null 表示重赛邀请已发出，否则为错误 */
@@ -57,27 +81,35 @@ public final class DuelService {
         if (challenger == null) {
             return "该命令只能由玩家执行";
         }
-        UUID opponentId = lastOpponent.get(challenger.getUniqueId());
-        Player opponent = opponentId == null ? null : Bukkit.getPlayer(opponentId);
+        Opponent last = lastOpponent.get(challenger.getUniqueId());
+        Player opponent = last == null ? null : Bukkit.getPlayer(last.id());
         if (opponent == null || !opponent.isOnline()) {
             return "最近对手不在线，无法发起重赛";
         }
-        return request(challenger, opponent, true);
+        return request(challenger, opponent, true, last.casual());
     }
 
-    private String request(Player challenger, Player target, boolean rematch) {
+    private String checkPlayers(Player challenger, Player target, boolean casual) {
         if (challenger == null || target == null) {
             return "找不到约战对手";
         }
         if (challenger.getUniqueId().equals(target.getUniqueId())) {
             return "不能向自己发起约战";
         }
-        if (!target.isOnline()) {
+        if (!challenger.isOnline() || !target.isOnline()) {
             return "对手必须在线";
         }
         if (!AuthMeCompat.isAuthenticated(challenger)
                 || !AuthMeCompat.isAuthenticated(target)) {
             return "双方都必须先完成 AuthMe 登录";
+        }
+        if (!plugin.profiles().isAvailable(challenger.getUniqueId())
+                || !plugin.profiles().isAvailable(target.getUniqueId())) {
+            return "双方玩家数据必须加载完成";
+        }
+        if (plugin.privateRooms().isWatchingDuel(challenger)
+                || plugin.privateRooms().isWatchingDuel(target)) {
+            return "请先结束观战";
         }
         PrivateRoomService.Room challengerRoom =
                 plugin.privateRooms().roomOf(challenger.getUniqueId());
@@ -92,142 +124,165 @@ public final class DuelService {
                 || challengerRoom.roundResetting())) {
             return "当前约战回合尚未结束或区域正在重置";
         }
-        if (plugin.game().isPlaying(challenger) || plugin.game().isPlaying(target)) {
+        if (plugin.game().isPlaying(challenger) || plugin.game().isPlaying(target)
+                || plugin.game().isStarting(challenger) || plugin.game().isStarting(target)) {
             return "双方都必须先回到大厅";
         }
         if (plugin.combatTag().inCombat(challenger)
                 || plugin.combatTag().inCombat(target)) {
             return "战斗状态下不能发起约战";
         }
-        if (plugin.progression().energy(challenger)
+        if (!casual && (plugin.progression().energy(challenger)
                 < ProgressionService.DUEL_ENERGY_COST
                 || plugin.progression().energy(target)
-                < ProgressionService.DUEL_ENERGY_COST) {
+                < ProgressionService.DUEL_ENERGY_COST)) {
             return "双方至少需要 " + ProgressionService.DUEL_ENERGY_COST + " 点精力";
         }
-        pruneExpired();
-        Request previous = requestsByTarget.get(target.getUniqueId());
-        if (previous != null) {
-            return target.getName() + " 当前还有未处理的约战请求";
-        }
-        requestsByTarget.put(target.getUniqueId(), new Request(
-                challenger.getUniqueId(), rematch,
-                System.currentTimeMillis() + REQUEST_TTL_MS));
-        notifyPlayer(challenger, rematch
-                        ? "<green>已向 <white>%target%</white> 发起重赛邀请。</green>"
-                        : "<green>已向 <white>%target%</white> 发起约战。</green>",
-                "target", target.getName());
-        notifyPlayer(target, rematch
-                        ? "<gold><white>%player%</white> 请求重赛！</gold> <gray>输入 </gray><white>/duel accept</white><gray> 接受</gray>"
-                        : "<gold><white>%player%</white> 向你发起约战！</gold> <gray>输入 </gray><white>/duel accept</white><gray> 接受</gray>",
-                "player", challenger.getName());
         return null;
     }
 
-    /** 加入快速匹配；按 ELO 差与等待时间逐步扩大搜索窗口。 */
+    private String request(Player challenger, Player target, boolean rematch, boolean casual) {
+        String error = checkPlayers(challenger, target, casual);
+        if (error != null) {
+            return error;
+        }
+        if (isPreparing(challenger) || isPreparing(target)) {
+            return "其中一方正在准备另一场约战";
+        }
+        pruneExpired();
+        Request request = new Request(challenger.getUniqueId(), casual,
+                System.currentTimeMillis() + REQUEST_TTL_MS, UUID.randomUUID().toString());
+        if (requestsByTarget.putIfAbsent(target.getUniqueId(), request) != null) {
+            return target.getName() + " 当前还有未处理的约战请求";
+        }
+        String mode = (casual ? "休闲" : "排位") + (rematch ? "重赛" : "约战");
+        notifyPlayer(challenger, "<green>已向 <white>%target%</white> 发起%mode%邀请。</green>",
+                "target", target.getName(), "mode", mode);
+        notifyPlayer(target, "<gold><white>%player%</white> 邀请你参加%mode%</gold> <gray>%cost%</gray>"
+                        + "<newline><click:run_command:'/duel accept %request%'><green>[接受]</green></click>  "
+                        + "<click:run_command:'/duel deny %request%'><red>[拒绝]</red></click>",
+                "player", challenger.getName(), "mode", mode, "request", request.id(), "cost", casual
+                        ? "不扣精力，不计 ELO" : "消耗 " + ProgressionService.DUEL_ENERGY_COST + " 精力，计入 ELO");
+        return null;
+    }
+
     public String joinQueue(Player player) {
-        if (player == null) {
-            return "该命令只能由玩家执行";
+        return joinQueue(player, false);
+    }
+
+    public String joinQueue(Player player, boolean casual) {
+        String error = queueError(player, casual);
+        if (error != null) {
+            return error;
         }
-        if (!AuthMeCompat.isAuthenticated(player)) {
-            return "请先完成 AuthMe 登录";
+        if (!queue.add(player.getUniqueId(), System.currentTimeMillis(), casual)) {
+            return "你已在快速匹配队列中，请先用 /duel leavequeue 退出";
         }
-        if (plugin.privateRooms().isInRoom(player) || plugin.game().isPlaying(player)) {
+        plugin.game().cancelNextMap(player);
+        notifyPlayer(player, "<green>已加入%mode%匹配。</green> <gray>%cost%</gray> "
+                        + "<click:run_command:'/duel leavequeue'><yellow>[取消匹配]</yellow></click>",
+                "mode", casual ? "休闲" : "排位", "cost", casual ? "不扣精力，不计 ELO"
+                        : "开局扣 " + ProgressionService.DUEL_ENERGY_COST + " 精力，结算 ELO");
+        return null;
+    }
+
+    private String queueError(Player player, boolean casual) {
+        if (player == null || !player.isOnline() || !AuthMeCompat.isAuthenticated(player)) {
+            return "请先完成登录";
+        }
+        if (!plugin.profiles().isAvailable(player.getUniqueId())) {
+            return "玩家数据尚未加载完成";
+        }
+        if (isPreparing(player) || plugin.game().isStarting(player) || plugin.privateRooms().isInRoom(player)
+                || plugin.privateRooms().isWatchingDuel(player) || plugin.game().isPlaying(player)) {
             return "请先回到公共大厅再加入匹配队列";
         }
         if (plugin.combatTag().inCombat(player)) {
             return "战斗状态下不能匹配约战";
         }
-        if (plugin.progression().energy(player) < ProgressionService.DUEL_ENERGY_COST) {
+        if (!casual && plugin.progression().energy(player) < ProgressionService.DUEL_ENERGY_COST) {
             return "至少需要 " + ProgressionService.DUEL_ENERGY_COST + " 点精力";
         }
-        Player matched = null;
-        QueueTicket matchedTicket = null;
+        return null;
+    }
+
+    /** 每秒重评旧队列。克隆世界一次只能创建一个，每轮至多取一对。 */
+    private void tickQueue() {
+        pruneExpired();
+        if (queue.size() == 0) {
+            return;
+        }
         long now = System.currentTimeMillis();
-        synchronized (queue) {
-            if (queue.stream().anyMatch(ticket -> ticket.player().equals(player.getUniqueId()))) {
-                return "你已经在快速匹配队列中";
-            }
-            Iterator<QueueTicket> iterator = queue.iterator();
-            int bestDifference = Integer.MAX_VALUE;
-            while (iterator.hasNext()) {
-                QueueTicket ticket = iterator.next();
-                Player candidate = Bukkit.getPlayer(ticket.player());
-                if (candidate == null || !candidate.isOnline()
-                        || !AuthMeCompat.isAuthenticated(candidate)
-                        || plugin.game().isPlaying(candidate)
-                        || plugin.privateRooms().isInRoom(candidate)
-                        || plugin.progression().energy(candidate)
-                        < ProgressionService.DUEL_ENERGY_COST) {
-                    iterator.remove();
-                    continue;
+        int timeout = plugin.settings().duelQueueTimeoutSeconds();
+        var waiting = queue.snapshot();
+        Map<UUID, Integer> ratings = new HashMap<>();
+        for (DuelQueue.Ticket ticket : waiting) {
+            Player player = Bukkit.getPlayer(ticket.player());
+            String error = queueError(player, ticket.casual());
+            if (error != null || ticket.expired(now, timeout)) {
+                if (queue.discard(ticket) && player != null && player.isOnline()) {
+                    notifyPlayer(player, "<yellow>已退出匹配：%reason%</yellow>", "reason",
+                            error == null ? "等待超时，可重新排队" : error);
                 }
-                int elo = plugin.progression().elo(candidate);
-                long waitedSeconds = Math.max(0L, (now - ticket.joinedAt()) / 1000L);
-                int window = queueEloWindow(waitedSeconds);
-                int difference = Math.abs(elo - plugin.progression().elo(player));
-                if (difference <= window && difference < bestDifference) {
-                    bestDifference = difference;
-                    matched = candidate;
-                    matchedTicket = ticket;
-                }
+                continue;
             }
-            if (matched != null) {
-                queue.remove(matchedTicket);
-            } else {
-                queue.addLast(new QueueTicket(player.getUniqueId(),
-                        plugin.progression().elo(player), now));
+            ratings.put(ticket.player(), ticket.casual() ? 0 : plugin.progression().elo(player));
+            if (ticket.seconds(now) % 5 == 0) {
+                PlatformScheduler.runEntity(plugin, player, () -> {
+                    if (queue.get(ticket.player()) == ticket) {
+                        player.sendActionBar(Msg.mini(queueStatus(ticket, now)));
+                    }
+                });
             }
         }
-        if (matched == null) {
-            notifyPlayer(player,
-                    "<green>已加入快速匹配</green> <dark_gray>·</dark_gray> <gray>当前队列 <white>%count%</white> 人</gray>",
-                    "count", String.valueOf(queueSize()));
-            return null;
+        if (ratings.size() < 2 || plugin.privateRooms().isCopying()) {
+            return;
         }
-        if (!reserve(player, matched)) {
-            synchronized (queue) {
-                queue.addFirst(new QueueTicket(player.getUniqueId(),
-                        plugin.progression().elo(player), now));
-                queue.addFirst(matchedTicket);
-            }
-            return "匹配对象正在准备另一场约战，你已保留在队列中";
+        DuelQueue.Pair pair = DuelQueue.find(waiting, ratings, now);
+        if (pair == null) {
+            return;
         }
-        notifyPlayers(player, matched,
-                "<gold>快速匹配成功！</gold> <gray>正在创建隔离约战战场…</gray>");
-        return beginReservedDuel(player, matched);
+        Player first = Bukkit.getPlayer(pair.first().player());
+        Player second = Bukkit.getPlayer(pair.second().player());
+        if (first == null || second == null || !reserve(first, second)) {
+            return;
+        }
+        if (!queue.claim(pair)) {
+            release(first, second);
+            return;
+        }
+        String error = beginReservedDuel(first, second, pair.first().casual());
+        if (error != null) {
+            notifyPlayers(first, second, "<red>%error%</red>", "error", error);
+        }
+    }
+
+    private String queueStatus(DuelQueue.Ticket ticket, long now) {
+        long seconds = ticket.seconds(now);
+        return "<green>" + (ticket.casual() ? "休闲" : "排位") + "匹配中</green> <gray>· 已等待 "
+                + seconds + " 秒" + (ticket.casual() ? "" : " · ELO ±" + queueEloWindow(seconds))
+                + " · /duel leavequeue 退出</gray>";
     }
 
     public boolean leaveQueue(Player player) {
-        if (player == null) {
-            return false;
-        }
-        synchronized (queue) {
-            return queue.removeIf(ticket -> ticket.player().equals(player.getUniqueId()));
-        }
+        return player != null && queue.remove(player.getUniqueId());
     }
 
     public boolean isQueued(Player player) {
-        if (player == null) {
-            return false;
-        }
-        synchronized (queue) {
-            return queue.stream().anyMatch(ticket ->
-                    ticket.player().equals(player.getUniqueId()));
-        }
+        return player != null && queue.get(player.getUniqueId()) != null;
+    }
+
+    public record QueueCounts(int ranked, int casual) {
+    }
+
+    public QueueCounts queueCounts() {
+        var waiting = queue.snapshot();
+        int casual = (int) waiting.stream().filter(DuelQueue.Ticket::casual).count();
+        return new QueueCounts(waiting.size() - casual, casual);
     }
 
     public int queueSize() {
-        int count = 0;
-        synchronized (queue) {
-            for (QueueTicket ticket : queue) {
-                Player player = Bukkit.getPlayer(ticket.player());
-                if (player != null && player.isOnline()) {
-                    count++;
-                }
-            }
-        }
-        return count;
+        return queue.size();
     }
 
     /** 取消自己尚未被接受的约战/重赛请求。 */
@@ -236,13 +291,11 @@ public final class DuelService {
             return "该命令只能由玩家执行";
         }
         Player target = null;
-        Iterator<Map.Entry<UUID, Request>> iterator =
-                requestsByTarget.entrySet().iterator();
-        while (iterator.hasNext()) {
-            Map.Entry<UUID, Request> entry = iterator.next();
-            if (challenger.getUniqueId().equals(entry.getValue().challenger())) {
+        pruneExpired();
+        for (var entry : requestsByTarget.entrySet()) {
+            if (challenger.getUniqueId().equals(entry.getValue().challenger())
+                    && requestsByTarget.remove(entry.getKey(), entry.getValue())) {
                 target = Bukkit.getPlayer(entry.getKey());
-                iterator.remove();
                 break;
             }
         }
@@ -256,110 +309,117 @@ public final class DuelService {
         return null;
     }
 
+    /** 手输命令处理当前邀请，聊天按钮只处理生成该按钮的那一条邀请。 */
+    private Request takeRequest(UUID player, String requestId) {
+        Request request = requestsByTarget.get(player);
+        if (request == null || (requestId != null && !request.id().equals(requestId))
+                || !requestsByTarget.remove(player, request) || request.expired(System.currentTimeMillis())) {
+            return null;
+        }
+        return request;
+    }
+
     /** @return null 表示已开始异步创建/开赛，否则为错误 */
     public String accept(Player responder) {
+        return accept(responder, null);
+    }
+
+    public String accept(Player responder, String requestId) {
         if (responder == null) {
             return "该命令只能由玩家执行";
         }
-        pruneExpired();
-        Request request = requestsByTarget.remove(responder.getUniqueId());
+        Request request = takeRequest(responder.getUniqueId(), requestId);
         if (request == null) {
-            return "没有待处理的约战请求";
+            return requestId == null ? "没有待处理的约战请求" : "这条邀请已失效，请查看最新的约战请求";
         }
         Player challenger = Bukkit.getPlayer(request.challenger());
         if (challenger == null || !challenger.isOnline()) {
             return "发起者已经离线";
         }
-        if (plugin.progression().energy(challenger)
-                < ProgressionService.DUEL_ENERGY_COST
-                || plugin.progression().energy(responder)
-                < ProgressionService.DUEL_ENERGY_COST) {
-            return "双方至少需要 " + ProgressionService.DUEL_ENERGY_COST + " 点精力";
+        String error = checkPlayers(challenger, responder, request.casual());
+        if (error != null) {
+            return error;
         }
         if (!reserve(challenger, responder)) {
             return "其中一方正在准备另一场约战或重赛";
         }
-        return beginReservedDuel(challenger, responder);
+        leaveQueue(challenger);
+        leaveQueue(responder);
+        return beginReservedDuel(challenger, responder, request.casual());
     }
 
-    private String beginReservedDuel(Player challenger, Player responder) {
-        PrivateRoomService.Room firstRoom =
-                plugin.privateRooms().roomOf(challenger.getUniqueId());
-        PrivateRoomService.Room secondRoom =
-                plugin.privateRooms().roomOf(responder.getUniqueId());
-        PrivateRoomService.Room shared = firstRoom != null && firstRoom == secondRoom
-                && firstRoom.duelRoom() && !firstRoom.closing()
-                ? firstRoom : null;
-        if (shared != null && shared.roundResetting()) {
-            release(challenger, responder);
-            return "约战区域正在重置，请稍后再试";
-        }
-        if (shared != null && !shared.roundRunning() && !shared.roundStarting()) {
-            consumePair(challenger, responder, () -> {
-                lastOpponent.put(challenger.getUniqueId(), responder.getUniqueId());
-                lastOpponent.put(responder.getUniqueId(), challenger.getUniqueId());
-                PrivateRoomService.Result result =
-                        plugin.privateRooms().startDuelRematch(shared, challenger);
-                release(challenger, responder);
-                if (!result.success()) {
-                    plugin.progression().refundEnergy(challenger,
-                            ProgressionService.DUEL_ENERGY_COST);
-                    plugin.progression().refundEnergy(responder,
-                            ProgressionService.DUEL_ENERGY_COST);
-                    notifyPlayers(challenger, responder,
-                            "<red>无法开始重赛：%error%</red>", "error", result.message());
-                }
-            }, error -> {
-                release(challenger, responder);
-                notifyPlayers(challenger, responder, "<red>%error%</red>",
-                        "error", error);
-            }, () -> {
-                release(challenger, responder);
-                notifyPlayers(challenger, responder,
-                        "<red>精力不足，约战已取消。</red>");
-            });
+    private String beginReservedDuel(Player first, Player second, boolean casual) {
+        plugin.game().cancelNextMap(first);
+        plugin.game().cancelNextMap(second);
+        PrivateRoomService.Room room = plugin.privateRooms().roomOf(first.getUniqueId());
+        if (room != null && room == plugin.privateRooms().roomOf(second.getUniqueId())
+                && room.duelRoom() && !room.closing()) {
+            if (room.roundRunning() || room.roundResetting() || room.roundStarting()) {
+                release(first, second);
+                return "当前回合尚未结束或约战区域正在重置";
+            }
+            launch(first, second, room, casual, false);
             return null;
         }
-
-        notifyPlayers(challenger, responder,
-                "<gray>正在创建隔离约战战场…</gray>");
-        plugin.privateRooms().createDuel(challenger, responder, result -> {
-            if (!result.success()) {
-                release(challenger, responder);
-                notifyPlayers(challenger, responder,
-                        "<red>创建约战房间失败：%error%</red>",
-                        "error", result.message());
+        notifyPlayers(first, second, "<gray>正在创建隔离约战战场…</gray>");
+        plugin.privateRooms().createDuel(first, second, result -> {
+            PrivateRoomService.Room created = plugin.privateRooms().roomOf(first.getUniqueId());
+            if (!result.success() || created == null || !created.id().equals(result.roomId())) {
+                release(first, second);
+                if (result.success()) {
+                    closeFailedDuel(result.roomId());
+                }
+                notifyPlayers(first, second, "<red>创建约战房间失败：%error%</red>",
+                        "error", result.success() ? "房间已关闭" : result.message());
                 return;
             }
-            String duelRoomId = result.roomId();
-            consumePair(challenger, responder, () -> {
-                lastOpponent.put(challenger.getUniqueId(), responder.getUniqueId());
-                lastOpponent.put(responder.getUniqueId(), challenger.getUniqueId());
-                release(challenger, responder);
-                notifyPlayers(challenger, responder,
-                        "<gold>约战开始！</gold> <gray>胜者获得赛季 ELO，首先阵亡的一方落败。</gray>");
-            }, error -> {
-                release(challenger, responder);
-                closeFailedDuel(duelRoomId);
-                notifyPlayers(challenger, responder, "<red>%error%</red>",
-                        "error", error);
-            }, () -> {
-                release(challenger, responder);
-                closeFailedDuel(duelRoomId);
-                notifyPlayers(challenger, responder,
-                        "<red>精力不足，约战已取消。</red>");
-            });
+            launch(first, second, created, casual, true);
         });
         return null;
     }
 
+    private void launch(Player first, Player second, PrivateRoomService.Room room,
+                        boolean casual, boolean newRoom) {
+        java.util.function.Consumer<String> abort = error -> {
+            release(first, second);
+            if (newRoom) {
+                closeFailedDuel(room.id());
+            }
+            notifyPlayers(first, second, "<red>%error%</red>", "error", error);
+        };
+        Runnable start = () -> {
+            PrivateRoomService.Result result = plugin.privateRooms().startDuelRound(room, first, casual);
+            if (!result.success()) {
+                if (!casual) {
+                    plugin.progression().refundEnergy(first, ProgressionService.DUEL_ENERGY_COST);
+                    plugin.progression().refundEnergy(second, ProgressionService.DUEL_ENERGY_COST);
+                }
+                abort.accept(result.message());
+                return;
+            }
+            release(first, second);
+            notifyPlayers(first, second, casual
+                    ? "<green>休闲约战开始！</green> <gray>不扣精力，不计赛季分。</gray>"
+                    : "<gold>排位约战开始！</gold> <gray>首先阵亡的一方落败，结算赛季 ELO。</gray>");
+        };
+        if (casual) {
+            start.run();
+        } else {
+            consumePair(first, second, start, abort, () -> abort.accept("精力不足，约战已取消"));
+        }
+    }
+
     public String deny(Player responder) {
+        return deny(responder, null);
+    }
+
+    public String deny(Player responder, String requestId) {
         if (responder == null) {
             return "该命令只能由玩家执行";
         }
-        Request request = requestsByTarget.remove(responder.getUniqueId());
+        Request request = takeRequest(responder.getUniqueId(), requestId);
         if (request == null) {
-            return "没有待处理的约战请求";
+            return requestId == null ? "没有待处理的约战请求" : "这条邀请已失效，请查看最新的约战请求";
         }
         Player challenger = Bukkit.getPlayer(request.challenger());
         if (challenger != null && challenger.isOnline()) {
@@ -380,6 +440,7 @@ public final class DuelService {
                 .filter(entry -> player.getUniqueId().equals(entry.getValue().challenger()))
                 .map(Map.Entry::getKey).findFirst().orElse(null);
         Player outgoing = outgoingId == null ? null : Bukkit.getPlayer(outgoingId);
+        DuelQueue.Ticket ticket = queue.get(player.getUniqueId());
         return "<gray>精力：<green>" + plugin.progression().energy(player)
                 + "</green>/" + ProgressionService.MAX_ENERGY
                 + " · 赛季：<white>" + season.season() + "</white>"
@@ -392,8 +453,7 @@ public final class DuelService {
                 + (outgoing == null ? "<dark_gray>无</dark_gray>"
                 : "<white>" + outgoing.getName() + "</white>")
                 + "<newline><gray>快速匹配：</gray>"
-                + (isQueued(player)
-                ? "<green>队列中</green> <gray>(" + queueSize() + ")</gray>"
+                + (ticket != null ? queueStatus(ticket, System.currentTimeMillis())
                 : "<dark_gray>未加入</dark_gray>");
     }
 
@@ -407,8 +467,15 @@ public final class DuelService {
                     "<yellow>本场约战无有效胜者，未结算 ELO。</yellow>");
             return;
         }
-        lastOpponent.put(winner.getUniqueId(), loser.getUniqueId());
-        lastOpponent.put(loser.getUniqueId(), winner.getUniqueId());
+        lastOpponent.put(winnerId, new Opponent(loserId, room.casualDuel()));
+        lastOpponent.put(loserId, new Opponent(winnerId, room.casualDuel()));
+        if (room.casualDuel()) {
+            plugin.roomMessages().broadcastRoom(room,
+                    "<green>休闲约战结束</green> <white>%winner%</white> 获胜 <gray>· 不计 ELO</gray> "
+                            + "<click:run_command:'/duel rematch'><aqua>[再战一局]</aqua></click>",
+                    "winner", winner.getName());
+            return;
+        }
         ProgressionService.EloResult result =
                 plugin.progression().recordDuelResult(winner, loser);
         int winnerDelta = result.winnerAfter() - result.winnerBefore();
@@ -431,8 +498,8 @@ public final class DuelService {
                 "delta", signed(loserDelta));
         plugin.roomMessages().broadcastRoom(room,
                 "<gold>约战结束</gold> <dark_gray>·</dark_gray> <white>%winner%</white> "
-                        + "<green>获胜</green> <dark_gray>·</dark_gray> <gray>输入 </gray>"
-                        + "<white>/duel rematch</white><gray> 可请求重赛</gray>",
+                        + "<green>获胜</green> <dark_gray>·</dark_gray> "
+                        + "<click:run_command:'/duel rematch'><aqua>[再战一局]</aqua></click>",
                 "winner", winner.getName());
     }
 
@@ -443,16 +510,15 @@ public final class DuelService {
         UUID id = player.getUniqueId();
         requestsByTarget.remove(id);
         requestsByTarget.entrySet().removeIf(entry -> id.equals(entry.getValue().challenger()));
-        synchronized (queue) {
-            queue.removeIf(ticket -> ticket.player().equals(id));
-        }
+        queue.remove(id);
+        lastOpponent.remove(id);
         creating.remove(id);
     }
 
     private void consumePair(Player first, Player second, Runnable charged,
                              java.util.function.Consumer<String> failed,
                              Runnable insufficientEnergy) {
-        PlatformScheduler.runEntity(plugin, first, () -> {
+        PlatformScheduler.runEntityOrRetired(plugin, first, () -> {
             if (!first.isOnline()) {
                 failed.accept("约战玩家已离线");
                 return;
@@ -462,7 +528,7 @@ public final class DuelService {
                 insufficientEnergy.run();
                 return;
             }
-            PlatformScheduler.runEntity(plugin, second, () -> {
+            PlatformScheduler.runEntityOrRetired(plugin, second, () -> {
                 if (!second.isOnline()) {
                     plugin.progression().refundEnergy(first,
                             ProgressionService.DUEL_ENERGY_COST);
@@ -477,8 +543,11 @@ public final class DuelService {
                     return;
                 }
                 charged.run();
+            }, () -> {
+                plugin.progression().refundEnergy(first, ProgressionService.DUEL_ENERGY_COST);
+                failed.accept("约战玩家已离线");
             });
-        });
+        }, () -> failed.accept("约战玩家已离线"));
     }
 
     private boolean reserve(Player first, Player second) {
@@ -538,7 +607,7 @@ public final class DuelService {
 
     static int queueEloWindow(long waitedSeconds) {
         return (int) Math.min(QUEUE_MAX_ELO_WINDOW,
-                QUEUE_BASE_ELO_WINDOW + Math.max(0L, waitedSeconds) * 15L);
+                QUEUE_BASE_ELO_WINDOW + Math.clamp(waitedSeconds, 0L, 60L) * 15L);
     }
 
     private static String playerName(UUID id) {

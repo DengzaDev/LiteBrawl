@@ -38,6 +38,12 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
             case "shop" -> shop(sender);
             case "start" -> start(sender);
             case "stats" -> stats(sender, args);
+            case "battle" -> {
+                Player player = asPlayer(sender);
+                if (player != null && requireAuthenticated(player)) {
+                    plugin.matchSummary().show(player, args);
+                }
+            }
             case "leaderboard" -> leaderboard(sender, args);
             case "sidebar" -> toggleSidebar(sender);
             case "team" -> team(sender, args);
@@ -98,7 +104,7 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
     private void help(CommandSender sender) {
         msg(sender, "<gray>—— <white>LiteBrawl</white> ——</gray>"
                 + "<newline><white>/maps create <目录名> <显示名></white> <dark_gray>创建地图</dark_gray>"
-                + "<newline><white>/maps list|select|delete</white> <dark_gray>地图列表/切换/删除</dark_gray>"
+                + "<newline><white>/maps list|check|select|delete</white> <dark_gray>地图列表/切换/删除</dark_gray>"
                 + "<newline><white>/map setspawn</white> <dark_gray>把脚下设为出生点</dark_gray>"
                 + "<newline><white>/map scan [半径]</white> <dark_gray>扫描地图里已有的出生方块（默认用配置半径）</dark_gray>"
                 + "<newline><white>/map info</white> <dark_gray>当前地图信息</dark_gray>"
@@ -115,7 +121,7 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
                 + "<newline><white>/progress</white> <dark_gray>日/周任务、成就、赛季与 ELO 榜</dark_gray>"
                 + "<newline><white>/duel <玩家|accept|deny|rematch></white> <dark_gray>约战与重赛</dark_gray>"
                 + "<newline><white>/lb replay start|stop|list|play|stop-play|delete</white> <dark_gray>对局回放</dark_gray>"
-                + "<newline><white>/shop</white> <white>/stats</white> <white>/top</white> <white>/sb</white>");
+                + "<newline><white>/battle</white> <white>/shop</white> <white>/stats</white> <white>/top</white> <white>/sb</white>");
     }
 
     private void economy(CommandSender sender, String[] args, boolean coins) {
@@ -185,7 +191,7 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
 
     private void maps(CommandSender sender, String[] args) {
         if (args.length == 0) {
-            msg(sender, "<gray>/maps create <目录名> <显示名> <dark_gray>|</dark_gray> /maps list <dark_gray>|</dark_gray> /maps select <id> <dark_gray>|</dark_gray> /maps delete <id></gray>");
+            msg(sender, "<gray>/maps create <目录名> <显示名> <dark_gray>|</dark_gray> /maps list|check <dark_gray>|</dark_gray> /maps select <id> <dark_gray>|</dark_gray> /maps delete <id></gray>");
             return;
         }
         switch (args[0].toLowerCase(Locale.ROOT)) {
@@ -205,6 +211,7 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
                                 + "<newline><gray>然后执行 </gray><white>/map scan</white><gray> 扫描绿宝石出生点</gray>",
                         "id", args[1]);
                 plugin.applyWorldRules();
+                plugin.rotation().refreshMapCount();
                 // 顺带说明它不是当前地图时怎么切过去（否则玩家会以为"创建了却没生效"）
                 var createdMap = plugin.maps().byId(args[1]).orElse(null);
                 if (createdMap != null && !createdMap.id().equals(plugin.maps().activeId())) {
@@ -230,17 +237,37 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
                 }
                 msg(sender, builder.toString());
             }
+            case "check" -> {
+                if (plugin.maps().all().isEmpty()) {
+                    msg(sender, "<gray>还没有注册地图。</gray>");
+                    return;
+                }
+                for (LiteMap map : plugin.maps().all()) {
+                    var errors = plugin.maps().issues(map);
+                    msg(sender, errors.isEmpty()
+                            ? "<green>%id% 可轮换</green> <gray>· %count% 个出生点</gray>"
+                            : "<red>%id% 不可轮换</red> <gray>· %errors%</gray>",
+                            "id", map.id(), "count", String.valueOf(map.spawnPoints().size()),
+                            "errors", String.join("，", errors));
+                }
+            }
             case "select" -> {
                 if (args.length < 2) {
                     msg(sender, "<red>用法: /maps select <地图id></red>");
                     return;
                 }
                 String previousMapId = plugin.maps().activeId();
+                if (args[1].equalsIgnoreCase(previousMapId)) {
+                    msg(sender, "<gray>该地图已经是当前地图。</gray>");
+                    return;
+                }
                 String error = plugin.maps().setActiveChecked(args[1]);
                 if (error != null) {
                     msg(sender, "<red>%error%</red>", "error", error);
                     return;
                 }
+                plugin.votes().reset();
+                plugin.rotation().restart();
                 plugin.callApiEvent(new LiteBrawlMapSwitchEvent(
                         plugin, previousMapId, plugin.maps().activeId()));
                 // 切图后把所有人送回新地图大厅，否则玩家会留在旧世界
@@ -262,6 +289,7 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
                     msg(sender, "<red>%error%</red>", "error", error);
                     return;
                 }
+                plugin.rotation().refreshMapCount();
                 msg(sender, "<green>已删除地图 <white>%id%</white> <gray>(世界文件未删除)</gray></green>", "id", args[1]);
             }
             default -> msg(sender, "<red>未知子命令。</red>");
@@ -370,7 +398,10 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
                     msg(sender, "<red>至少要注册 2 张地图才能轮换（/maps create）。</red>");
                     return;
                 }
-                plugin.rotation().rotate();
+                String error = plugin.rotation().tryRotate();
+                if (error != null) {
+                    msg(sender, "<red>%error%</red>", "error", error);
+                }
             }
             case "bar" -> bar(sender, args);
             default -> msg(sender, "<red>未知子命令。</red>");
@@ -421,12 +452,6 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
         plugin.maps().scanActive(radius, new EmeraldScanner.Callback() {
             @Override
             public void done(List<int[]> points) {
-                LiteMap current = plugin.maps().active().orElse(null);
-                if (current == null) {
-                    return;
-                }
-                current.setSpawnPoints(points);
-                plugin.maps().save();
                 msg(sender, "<green>扫描完成：找到 <white>%count%</white> 个出生方块。</green>",
                         "count", String.valueOf(points.size()));
             }
@@ -1624,6 +1649,11 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
                     msg(player, "<gray>你不在私人房间里。</gray>");
                     return;
                 }
+                if (room.duelRoom()) {
+                    msg(player, "<gray>约战模式：<white>%mode%</white> · 来源地图：<white>%map%</white></gray>",
+                            "mode", room.casualDuel() ? "休闲" : "排位", "map", room.sourceMapId());
+                    return;
+                }
                 msg(player, "<gray>房间 <white>%id%</white> · 房主 <white>%owner%</white> · "
                                 + "来源地图 <white>%map%</white> · 邀请码 <gold>%code%</gold> · "
                                 + "人数 <white>%players%</white></gray>",
@@ -1640,6 +1670,10 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
                 var room = plugin.privateRooms().roomOf(player.getUniqueId());
                 if (room == null) {
                     msg(player, "<red>你不在私人房间里。</red>");
+                    return;
+                }
+                if (room.duelRoom()) {
+                    msg(player, "<yellow>约战规则固定，不能通过私人房间设置修改。</yellow>");
                     return;
                 }
                 if (args.length == 1) {
@@ -1823,19 +1857,33 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
                     + "<gray>/duel accept</gray> <dark_gray>·</dark_gray> "
                     + "<gray>/duel deny</gray> <dark_gray>·</dark_gray> "
                     + "<gray>/duel rematch</gray> <dark_gray>·</dark_gray> "
-                    + "<gray>/duel queue|leavequeue|cancel|spectate|info</gray>");
+                    + "<newline><gray>/duel queue [casual] · /duel casual 玩家</gray>"
+                    + "<newline><gray>/duel leavequeue|cancel|spectate|info</gray>");
             return;
         }
         String action = args[0].toLowerCase(Locale.ROOT);
         String error;
         switch (action) {
-            case "accept" -> error = plugin.duels().accept(player);
-            case "deny" -> error = plugin.duels().deny(player);
+            case "accept" -> error = plugin.duels().accept(player, args.length > 1 ? args[1] : null);
+            case "deny" -> error = plugin.duels().deny(player, args.length > 1 ? args[1] : null);
             case "rematch" -> error = plugin.duels().rematch(player);
             case "cancel" -> error = plugin.duels().cancel(player);
-            case "queue" -> error = plugin.duels().joinQueue(player);
-            case "leavequeue", "leave-queue" -> error =
-                    plugin.duels().leaveQueue(player) ? null : "你不在快速匹配队列中";
+            case "queue" -> {
+                if (args.length > 2 || (args.length == 2 && !args[1].equalsIgnoreCase("casual")
+                        && !args[1].equalsIgnoreCase("ranked"))) {
+                    error = "用法：/duel queue [ranked|casual]";
+                } else {
+                    error = plugin.duels().joinQueue(player, args.length == 2 && args[1].equalsIgnoreCase("casual"));
+                }
+            }
+            case "casual" -> error = args.length == 2
+                    ? plugin.duels().requestCasual(player, Bukkit.getPlayerExact(args[1]))
+                    : "用法：/duel casual 玩家名";
+            case "leavequeue", "leave-queue" -> {
+                msg(player, plugin.duels().leaveQueue(player) ? "<green>已退出快速匹配。</green>"
+                        : "<yellow>你不在快速匹配队列中。</yellow>");
+                return;
+            }
             case "spectate" -> {
                 plugin.duelSpectateGui().open(player);
                 return;
@@ -1895,7 +1943,7 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
         String name = command.getName().toLowerCase(Locale.ROOT);
         if (name.equals("maps")) {
             if (args.length == 1) {
-                return filter(List.of("create", "list", "select", "delete"), args[0]);
+                return filter(List.of("create", "list", "check", "select", "delete"), args[0]);
             }
             if (args.length == 2 && !args[0].equalsIgnoreCase("create")) {
                 return filter(mapIds(), args[1]);
@@ -1997,10 +2045,21 @@ public final class RootCommand implements CommandExecutor, TabCompleter {
             return filter(List.of("daily", "weekly", "achievements", "season",
                     "leaderboard", "history"), args[0]);
         }
+        if (name.equals("battle") && args.length == 1) {
+            return filter(List.of("last", "history", "1", "2", "3", "4", "5"), args[0]);
+        }
+        if (name.equals("duel") && args.length == 2) {
+            if (args[0].equalsIgnoreCase("queue")) {
+                return filter(List.of("ranked", "casual"), args[1]);
+            }
+            if (args[0].equalsIgnoreCase("casual")) {
+                return filter(Bukkit.getOnlinePlayers().stream().map(Player::getName).toList(), args[1]);
+            }
+        }
         if (name.equals("duel") && args.length == 1) {
             List<String> options = new ArrayList<>(
                     List.of("accept", "deny", "cancel", "rematch", "queue",
-                            "leavequeue", "spectate", "info"));
+                            "leavequeue", "spectate", "info", "casual"));
             options.addAll(Bukkit.getOnlinePlayers().stream().map(Player::getName).toList());
             return filter(options, args[0]);
         }

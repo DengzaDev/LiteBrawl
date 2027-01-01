@@ -83,6 +83,24 @@ async function checkCredentials() {
   console.log('管理令牌与玩家绑定请求: OK');
 }
 
+function checkBattlePanel() {
+  const start = src.indexOf('function battlePanel(');
+  const end = src.indexOf('async function renderPlayerPanel(', start);
+  const panel = new Function('escapeHtml', src.slice(start, end) + '\nreturn battlePanel;')(escapeHtml);
+  assert.match(panel({}), /暂无公共战场记录/);
+  const report = { map:'<海岛 & 森林>', endedAt:0, shots:0, hits:0, dealt:1.25, taken:0,
+    kills:1, deaths:0, assists:0, bestCombo:1, bestStreak:1, longestSeconds:65, coins:5, experience:1 };
+  const html = panel({ currentBattle:report, recentBattles:[{...report, endedAt:1000, shots:3, hits:2}] });
+  assert.match(html, /&lt;海岛 &amp; 森林&gt;/);
+  assert.doesNotMatch(html, /<海岛|NaN|undefined|Infinity/);
+  assert.match(html, /1 分 5 秒/);
+  assert.match(html, /未射箭/);
+  assert.match(html, /66\.7%/);
+  assert.equal(html.match(/<details open/g).length, 1);
+  console.log('个人战报与空状态: OK');
+}
+
+checkBattlePanel();
 checkCredentials().then(() => {
   console.log(failed === 0 ? '全部通过' : failed + ' 条失败');
   process.exitCode = failed === 0 ? 0 : 1;

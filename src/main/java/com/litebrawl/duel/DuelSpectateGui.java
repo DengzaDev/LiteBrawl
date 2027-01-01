@@ -87,6 +87,7 @@ public final class DuelSpectateGui implements Listener {
                 : String.join(" <dark_gray>vs</dark_gray> ", names);
         return item(Material.IRON_SWORD,
                 "<gold>" + title + "</gold>",
+                "<gray>模式：<white>" + (room.casualDuel() ? "休闲" : "排位") + "</white></gray>",
                 "<gray>进行中：<green>" + room.aliveCount() + "</green> 人存活</gray>",
                 "<gray>来源地图：<white>" + room.sourceMapId() + "</white></gray>",
                 "<yellow>点击进入观战</yellow>");

@@ -164,6 +164,10 @@ public final class RegionSnapshotService {
         restoreAsync(map, world, callback);
     }
 
+    boolean isBusy(LiteMap map, World world) {
+        return busy.contains(busyKey(map, world));
+    }
+
     private String busyKey(LiteMap map, World world) {
         return (map.id() + ":" + world.getName()).toLowerCase(Locale.ROOT);
     }

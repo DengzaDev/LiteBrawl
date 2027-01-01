@@ -70,6 +70,9 @@ spawn:
   lethal-affects-bots: true
   # 传送到出生方块上方多少格
   y-offset: 2
+  # 公共战场优先远离对手、假人和自己 30 秒内的死亡点（格，0 关闭距离偏好，最高 128）。
+  # 会先避开 3 秒内刚分配的点，拥挤时选择相对安全的位置；始终复核出生方块和头顶空间。
+  safe-distance: 12
   # /map scan 的扫描范围（以出生点为中心，单位：方块）
   # 也可以在命令里临时指定：/map scan 320
   scan-radius: 160
@@ -83,6 +86,11 @@ map-tools:
   max-region-blocks: 200000
   # 每 tick 最多读取/修改多少方块，数值越小越平滑、耗时越长
   blocks-per-tick: 4096
+
+# ---------------- 约战 ----------------
+duel:
+  # 快速匹配最长等待时间（秒）。排位和休闲分开匹配，0 为不自动退出，最大 3600。
+  queue-timeout-seconds: 180
 
 # ---------------- 私人房间 ----------------
 private-room:
@@ -197,7 +205,10 @@ match-summary:
   line: "<gray>%rank%.</gray> <white>%player%</white> <dark_gray>击杀</dark_gray> <yellow>%kills%</yellow> <dark_gray>死亡</dark_gray> <red>%deaths%</red>"
   # 给每个玩家私聊自己本局数据；参与人数少于 minimum-players 时不播报
   private-line: true
-  private-line-format: "<gray>本局战绩：</gray><yellow>%kills%</yellow> <dark_gray>击杀 · </dark_gray><red>%deaths%</red> <dark_gray>死亡</dark_gray>"
+  # 另支持 %map% %kd% %dealt% %taken% %shots% %hits% %accuracy% %combo% %streak% %survival% %coins% %exp%
+  private-line-format: "<gray>本局战绩：</gray><yellow>%kills% 击杀</yellow> <red>%deaths% 死亡</red> <aqua>%assists% 助攻</aqua>"
+  # 公共战场重生和换图结算后，显示可点击的战报与再次入场提示。
+  rejoin-prompt: true
   minimum-players: 2
 
 # ---------------- 等级 ----------------

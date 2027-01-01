@@ -78,7 +78,8 @@ public final class PrivateRoomService {
         private volatile boolean freeShop = true;
         private volatile boolean codeJoin = true;
         private volatile double pvpDamageMultiplier = 1.0D;
-        private volatile boolean duelRoom;
+        private final boolean duelRoom;
+        private volatile boolean casualDuel;
         private volatile boolean roundRunning;
         private volatile boolean roundStarting;
         private volatile boolean roundResetting;
@@ -160,6 +161,10 @@ public final class PrivateRoomService {
 
         public boolean duelRoom() {
             return duelRoom;
+        }
+
+        public boolean casualDuel() {
+            return casualDuel;
         }
 
         public boolean roundRunning() {
@@ -337,6 +342,10 @@ public final class PrivateRoomService {
         return List.copyOf(rooms.values());
     }
 
+    public boolean isCopying() {
+        return copying.get();
+    }
+
     public boolean isInRoom(Player player) {
         return roomOf(player == null ? null : player.getUniqueId()) != null;
     }
@@ -359,7 +368,8 @@ public final class PrivateRoomService {
                 || !room.duelRoom() || !room.roundRunning()
                 || roomByPlayer.containsKey(viewer.getUniqueId())
                 || duelWatchers.containsKey(viewer.getUniqueId())
-                || plugin.game().isPlaying(viewer)) {
+                || plugin.game().isPlaying(viewer) || plugin.game().isStarting(viewer)
+                || plugin.duels().isPreparing(viewer)) {
             return false;
         }
         Player target = room.roundAlive.stream()
@@ -376,7 +386,7 @@ public final class PrivateRoomService {
                 return;
             }
             plugin.game().quit(viewer);
-            viewer.setSpectatorTarget(null);
+            clearSpectatorTarget(viewer);
             viewer.setGameMode(org.bukkit.GameMode.SPECTATOR);
             GrimCompat.teleport(plugin, viewer, target.getLocation(), null);
             PlatformScheduler.runEntityLater(plugin, viewer, 2L, () -> {
@@ -410,7 +420,7 @@ public final class PrivateRoomService {
             return false;
         }
         PlatformScheduler.runEntity(plugin, viewer, () -> {
-            viewer.setSpectatorTarget(null);
+            clearSpectatorTarget(viewer);
             plugin.game().prepareLobby(viewer);
         });
         return true;
@@ -573,6 +583,11 @@ public final class PrivateRoomService {
             deliver(leader, callback, Result.failed("请先完成 AuthMe 登录"));
             return;
         }
+        if (plugin.game().isPlaying(leader) || plugin.game().isStarting(leader)
+                || isWatchingDuel(leader) || (!freeDuel && plugin.duels().isPreparing(leader))) {
+            deliver(leader, callback, Result.failed("请先回到公共大厅再创建房间"));
+            return;
+        }
         if (!freeDuel && !plugin.settings().privateRoomEnabled()) {
             deliver(leader, callback, Result.failed("私人房间功能已被服主关闭"));
             return;
@@ -663,11 +678,12 @@ public final class PrivateRoomService {
         File container = Bukkit.getWorldContainer();
         Path source = sourceMap.world().getWorldFolder().toPath();
         Path target = container.toPath().resolve(worldName).normalize();
-        boolean previousAutoSave = sourceMap.world().isAutoSave();
-        sourceMap.world().setAutoSave(false);
-        sourceMap.world().save();
+        World sourceWorld = sourceMap.world();
+        boolean previousAutoSave = sourceWorld.isAutoSave();
         long maxBytes = plugin.settings().privateRoomMaxCopyMegabytes() * 1024L * 1024L;
         try {
+            sourceWorld.setAutoSave(false);
+            sourceWorld.save();
             PlatformScheduler.runAsync(plugin, () -> {
                 try {
                     copyWorld(source, target, maxBytes);
@@ -682,18 +698,20 @@ public final class PrivateRoomService {
                     copying.set(false);
                     deliver(leader, callback, Result.failed("克隆地图失败: " + ex.getMessage()));
                 } finally {
-                    if (sourceMap.world() != null) {
-                        try {
-                            PlatformScheduler.run(plugin,
-                                    () -> sourceMap.world().setAutoSave(previousAutoSave));
-                        } catch (RuntimeException ignored) {
-                        }
+                    try {
+                        PlatformScheduler.run(plugin, () -> {
+                            if (sourceMap.world() == sourceWorld) {
+                                sourceWorld.setAutoSave(previousAutoSave);
+                            }
+                        });
+                    } catch (RuntimeException ignored) {
+                        // 服务器已停止调度。
                     }
                 }
             });
         } catch (RuntimeException ex) {
-            sourceMap.world().setAutoSave(previousAutoSave);
             copying.set(false);
+            sourceWorld.setAutoSave(previousAutoSave);
             deliver(leader, callback, Result.failed("无法启动地图克隆: " + ex.getMessage()));
         }
     }
@@ -714,10 +732,29 @@ public final class PrivateRoomService {
             deliver(leader, callback, Result.failed("房主已离线或地图已卸载"));
             return;
         }
-        World world = Bukkit.createWorld(WorldCreator.name(worldName));
-        if (world == null) {
+        if (duelRoom && participants.stream().anyMatch(id -> {
+            Player member = Bukkit.getPlayer(id);
+            return member == null || !member.isOnline() || roomOf(id) != null
+                    || isWatchingDuel(member) || plugin.game().isPlaying(member)
+                    || !plugin.profiles().isAvailable(id) || !AuthMeCompat.isAuthenticated(member);
+        })) {
             cleanupCopiedWorld(worldName, false);
             copying.set(false);
+            deliver(leader, callback, Result.failed("有玩家已离线或进入其他游戏"));
+            return;
+        }
+        World world;
+        try {
+            world = Bukkit.createWorld(WorldCreator.name(worldName));
+        } catch (RuntimeException ex) {
+            plugin.getLogger().warning("载入克隆世界失败：" + ex.getMessage());
+            world = null;
+        }
+        if (world == null) {
+            copying.set(false);
+            if (Bukkit.getWorld(worldName) == null) {
+                cleanupCopiedWorld(worldName, false);
+            }
             deliver(leader, callback, Result.failed("加载克隆世界失败"));
             return;
         }
@@ -766,24 +803,17 @@ public final class PrivateRoomService {
             if (player == null || !player.isOnline()) {
                 continue;
             }
+            plugin.duels().leaveQueue(player);
+            plugin.game().cancelNextMap(player);
             room.members.add(id);
             roomByPlayer.put(id, roomId);
             PlatformScheduler.runEntity(plugin, player, () -> {
-                if (player.isOnline() && !room.closing) {
+                if (player.isOnline() && !room.closing && roomOf(id) == room) {
                     plugin.game().enterPrivateLobby(player);
-                    if (duelRoom) {
-                        room.toggleReady(id);
-                    }
                 }
             });
         }
-        if (duelRoom) {
-            PlatformScheduler.runLater(plugin, 4L, () -> {
-                if (!room.closing) {
-                    startRoundInternal(room, leader);
-                }
-            });
-        }
+        // 约战由 DuelService 在双方精力处理成功后启动，避免先开局再扣费。
         copying.set(false);
         deliver(leader, callback, Result.ok("私人房间已创建：" + worldName
                 + (newlyUnlocked ? "；已永久解锁，以后创建免费" : ""), roomId));
@@ -862,7 +892,7 @@ public final class PrivateRoomService {
         }
         joinNextAttempt.put(player.getUniqueId(), now + JOIN_ATTEMPT_COOLDOWN_MS);
         Room room = rooms.values().stream()
-                .filter(candidate -> !candidate.closing
+                .filter(candidate -> !candidate.closing && !candidate.duelRoom()
                         && candidate.joinCode.equalsIgnoreCase(code))
                 .findFirst().orElse(null);
         if (room == null) {
@@ -874,12 +904,15 @@ public final class PrivateRoomService {
         if (room.members.size() >= MAX_MEMBERS) {
             return Result.failed("房间已满员（最多 " + MAX_MEMBERS + " 人）");
         }
-        if (plugin.game().isPlaying(player)) {
-            return Result.failed("战斗中不能加入私人房间");
+        if (plugin.game().isPlaying(player) || plugin.game().isStarting(player)
+                || plugin.duels().isPreparing(player) || isWatchingDuel(player)) {
+            return Result.failed("请先回到公共大厅再加入私人房间");
         }
         if (!plugin.profiles().isAvailable(player.getUniqueId())) {
             return Result.failed("玩家数据尚未加载完成");
         }
+        plugin.duels().leaveQueue(player);
+        plugin.game().cancelNextMap(player);
         room.members.add(player.getUniqueId());
         roomByPlayer.put(player.getUniqueId(), room.id());
         PlatformScheduler.runEntity(plugin, player, () -> {
@@ -911,7 +944,7 @@ public final class PrivateRoomService {
             return -1;
         }
         Room room = roomOf(leader == null ? null : leader.getUniqueId());
-        if (room == null || room.closing()
+        if (room == null || room.closing() || room.duelRoom()
                 || !room.owner.equals(leader.getUniqueId())) {
             return -1;
         }
@@ -953,7 +986,7 @@ public final class PrivateRoomService {
 
     /** 房主/管理员把指定成员移出房间。 */
     public boolean kick(Room room, UUID targetId) {
-        if (room == null || room.closing() || targetId == null
+        if (room == null || room.closing() || room.duelRoom() || targetId == null
                 || room.owner.equals(targetId) || !room.members.contains(targetId)) {
             return false;
         }
@@ -1027,7 +1060,7 @@ public final class PrivateRoomService {
             return false;
         }
         Room room = roomOf(player.getUniqueId());
-        if (room == null || room.closing() || room.roundRunning()
+        if (room == null || room.closing() || room.duelRoom() || room.roundRunning()
                 || room.roundResetting()
                 || plugin.combatTag().inCombat(player)) {
             return false;
@@ -1040,7 +1073,7 @@ public final class PrivateRoomService {
         return true;
     }
 
-    /** 房主开始新回合：至少一名成员准备；约战房间固定要求双方准备。 */
+    /** 房主开始普通房间回合，约战必须由双方接受后通过约战服务启动。 */
     public Result startRound(Room room, Player actor) {
         if (room == null || actor == null || room.closing()) {
             return Result.failed("房间不可用");
@@ -1052,10 +1085,11 @@ public final class PrivateRoomService {
         if (room.roundRunning() || room.roundStarting() || room.roundResetting()) {
             return Result.failed("当前回合正在进行中");
         }
-        int readyCount = room.readyMembers().size();
-        if (readyCount == 0 || (room.duelRoom() && readyCount != 2)) {
-            return Result.failed(room.duelRoom()
-                    ? "约战双方必须全部准备" : "至少需要一名已准备玩家");
+        if (room.duelRoom()) {
+            return Result.failed("请使用 /duel rematch 邀请对手重赛");
+        }
+        if (room.readyMembers().isEmpty()) {
+            return Result.failed("至少需要一名已准备玩家");
         }
         if (!startRoundInternal(room, actor)) {
             return Result.failed("回合启动失败，请稍后重试");
@@ -1065,6 +1099,10 @@ public final class PrivateRoomService {
 
     /** 双方接受重赛后，在现有约战房间直接准备并开下一回合。 */
     public Result startDuelRematch(Room room, Player actor) {
+        return startDuelRound(room, actor, room != null && room.casualDuel());
+    }
+
+    public Result startDuelRound(Room room, Player actor, boolean casual) {
         if (room == null || actor == null || room.closing() || !room.duelRoom()) {
             return Result.failed("约战房间已失效");
         }
@@ -1076,6 +1114,14 @@ public final class PrivateRoomService {
             return Result.failed("当前回合尚未结束");
         }
         for (UUID id : room.members()) {
+            Player member = Bukkit.getPlayer(id);
+            if (member == null || !member.isOnline() || !plugin.profiles().isAvailable(id)
+                    || roomOf(id) != room || !AuthMeCompat.isAuthenticated(member)) {
+                return Result.failed("约战玩家已离线或离开房间");
+            }
+        }
+        room.casualDuel = casual;
+        for (UUID id : room.members()) {
             if (!room.isReady(id)) {
                 room.toggleReady(id);
             }
@@ -1084,8 +1130,24 @@ public final class PrivateRoomService {
                 ? Result.ok("重赛已开始", room.id()) : Result.failed("无法开始重赛");
     }
 
+    private static void clearSpectatorTarget(Player player) {
+        if (player.getGameMode() == org.bukkit.GameMode.SPECTATOR) {
+            player.setSpectatorTarget(null);
+        }
+    }
+
     private boolean startRoundInternal(Room room, Player actor) {
         if (room == null || room.closing()) {
+            return false;
+        }
+        World world = Bukkit.getWorld(room.worldName);
+        LiteMap source = plugin.maps().byId(room.sourceMapId).orElse(null);
+        if (world == null || source == null) {
+            return false;
+        }
+        List<Location> positions = com.litebrawl.map.BattleSpawns.roomPositions(source, world,
+                plugin.settings().spawnYOffset());
+        if (positions.isEmpty()) {
             return false;
         }
         Set<UUID> participants;
@@ -1116,10 +1178,10 @@ public final class PrivateRoomService {
             if (member == null || !member.isOnline()) {
                 continue;
             }
-            started++;
+            Location target = positions.get(started++ % positions.size()).clone();
             PlatformScheduler.runEntity(plugin, member, () -> {
-                Location target = arenaSpawn(member);
-                if (target != null && !room.closing()) {
+                if (!room.closing() && room.roundRunning() && roomOf(memberId) == room
+                        && room.roundAlive.contains(memberId) && member.isOnline()) {
                     plugin.game().startPrivateRoom(member, target);
                 }
             });
@@ -1153,7 +1215,7 @@ public final class PrivateRoomService {
             return;
         }
         plugin.game().quit(player);
-        player.setSpectatorTarget(null);
+        clearSpectatorTarget(player);
         player.setGameMode(org.bukkit.GameMode.SPECTATOR);
         Location target = arenaSpawn(player);
         if (target != null) {
@@ -1270,8 +1332,11 @@ public final class PrivateRoomService {
                 Player member = Bukkit.getPlayer(memberId);
                 if (member != null && member.isOnline()) {
                     PlatformScheduler.runEntity(plugin, member, () -> {
-                        member.setSpectatorTarget(null);
-                        plugin.game().enterPrivateLobby(member);
+                        if (member.isOnline() && !member.isDead() && roomOf(memberId) == room
+                                && !room.closing() && !room.roundRunning() && !room.roundStarting()) {
+                            clearSpectatorTarget(member);
+                            plugin.game().enterPrivateLobby(member);
+                        }
                     });
                 }
             }
@@ -1369,6 +1434,10 @@ public final class PrivateRoomService {
         long maxAge = plugin.settings().privateRoomMaxDurationMinutes() * 60_000L;
         long emptyTimeout = plugin.settings().privateRoomEmptyCloseSeconds() * 1000L;
         for (Room room : new ArrayList<>(rooms.values())) {
+            // 刚创建时跨世界传送可能尚未完成，避免误判房主已离开。
+            if (now - room.createdAt() < 5000L) {
+                continue;
+            }
             if (PlatformScheduler.isFolia()) {
                 AtomicInteger online = new AtomicInteger();
                 AtomicInteger pending = new AtomicInteger(room.members.size());
@@ -1478,7 +1547,7 @@ public final class PrivateRoomService {
             Player viewer = Bukkit.getPlayer(id);
             if (viewer != null && viewer.isOnline()) {
                 PlatformScheduler.runEntity(plugin, viewer, () -> {
-                    viewer.setSpectatorTarget(null);
+                    clearSpectatorTarget(viewer);
                     plugin.game().prepareLobby(viewer);
                     Msg.info(viewer, plugin.settings().prefix(),
                             "<gray>约战已结束，已返回大厅。</gray>");
@@ -1532,7 +1601,8 @@ public final class PrivateRoomService {
             return;
         }
         if (player != null && player.isOnline()) {
-            PlatformScheduler.runEntity(plugin, player, () -> callback.accept(result));
+            PlatformScheduler.runEntityOrRetired(plugin, player, () -> callback.accept(result),
+                    () -> PlatformScheduler.run(plugin, () -> callback.accept(result)));
         } else {
             PlatformScheduler.run(plugin, () -> callback.accept(result));
         }

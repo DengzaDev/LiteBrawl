@@ -13,7 +13,6 @@ import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.Registry;
 import org.bukkit.World;
-import org.bukkit.WorldCreator;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Mob;
@@ -313,13 +312,6 @@ public final class BotService implements Listener {
             return 0;
         }
         World world = map.world();
-        if (world == null) {
-            try {
-                world = Bukkit.createWorld(WorldCreator.name(map.worldName()));
-            } catch (RuntimeException ex) {
-                plugin.getLogger().warning("切换地图时加载假人世界失败: " + ex.getMessage());
-            }
-        }
         if (world == null) {
             return 0;
         }

@@ -201,6 +201,11 @@ public final class ProgressionService {
                     rankInfo(START_ELO));
         }
         ensureSeasonRollover(player, profile, true);
+        return seasonView(profile);
+    }
+
+    /** 只读快照，供 Web 查看离线资料时使用，不触发赛季发奖。 */
+    public SeasonView seasonView(Profile profile) {
         SeasonState state = readSeason(profile);
         return new SeasonView(state.season(), state.elo(), state.wins(),
                 state.losses(), state.games(), rankInfo(state.elo()));
@@ -224,6 +229,10 @@ public final class ProgressionService {
 
     public boolean dailyAvailable(Player player) {
         Profile profile = player == null ? null : plugin.profiles().getIfLoaded(player.getUniqueId());
+        return dailyAvailableFor(profile);
+    }
+
+    public boolean dailyAvailableFor(Profile profile) {
         return profile != null
                 && !currentDate().equals(profile.setting("progress.daily.date", ""));
     }
@@ -373,6 +382,10 @@ public final class ProgressionService {
 
     public List<QuestView> quests(Player player, Scope scope) {
         Profile profile = player == null ? null : plugin.profiles().getIfLoaded(player.getUniqueId());
+        return questViews(profile, scope);
+    }
+
+    public List<QuestView> questViews(Profile profile, Scope scope) {
         List<QuestView> result = new ArrayList<>();
         for (QuestDef def : QUESTS) {
             if (def.scope() != scope) {

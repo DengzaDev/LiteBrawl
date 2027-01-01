@@ -8,6 +8,7 @@ import com.litebrawl.compat.PlatformScheduler;
 import com.litebrawl.compat.AuthMeCompat;
 import com.litebrawl.compat.GrimCompat;
 import com.litebrawl.data.Profile;
+import com.litebrawl.map.BattleSpawns;
 import com.litebrawl.map.LiteMap;
 import com.litebrawl.util.AttributeCompat;
 import com.litebrawl.util.Msg;
@@ -33,17 +34,25 @@ public final class GameService {
     private final LiteBrawlPlugin plugin;
     private final Set<UUID> playing = ConcurrentHashMap.newKeySet();
     private final Set<UUID> queuedNextMap = ConcurrentHashMap.newKeySet();
-    private boolean startingQueued;
+    private final Set<UUID> pendingReport = ConcurrentHashMap.newKeySet();
+    private final BattleSpawns spawns;
+    private final Map<UUID, Object> starting = new ConcurrentHashMap<>();
 
     public GameService(LiteBrawlPlugin plugin) {
         this.plugin = plugin;
+        this.spawns = new BattleSpawns(plugin);
     }
 
     public boolean isPlaying(Player player) {
         return playing.contains(player.getUniqueId());
     }
 
+    public boolean isStarting(Player player) {
+        return starting.containsKey(player.getUniqueId());
+    }
+
     public void markPlaying(Player player) {
+        starting.remove(player.getUniqueId());
         playing.add(player.getUniqueId());
         queuedNextMap.remove(player.getUniqueId());
     }
@@ -56,6 +65,12 @@ public final class GameService {
     /** 回到当前私人房间自己的大厅，不移除房间成员身份。 */
     public void enterPrivateLobby(Player player) {
         prepareLobby(player, false);
+        var room = plugin.privateRooms().roomOf(player.getUniqueId());
+        if (room != null && room.duelRoom()) {
+            Msg.info(player, plugin.settings().prefix(),
+                    "<green>已进入约战大厅。</green> <gray>使用 /duel info 查看段位，/private leave 离开。</gray>");
+            return;
+        }
         boolean freeShop = plugin.privateRooms() != null
                 && plugin.privateRooms().freeShopFor(player);
         Msg.info(player, plugin.settings().prefix(),
@@ -69,10 +84,14 @@ public final class GameService {
     }
 
     private void prepareLobby(Player player, boolean leavePrivateRoom) {
+        starting.remove(player.getUniqueId());
         if (leavePrivateRoom && plugin.privateRooms() != null) {
             plugin.privateRooms().onPlayerLeft(player);
         }
         playing.remove(player.getUniqueId());
+        plugin.matchSummary().leave(player.getUniqueId());
+        plugin.combat().clear(player.getUniqueId());
+        plugin.combatTag().clear(player.getUniqueId());
         NoCheatPlusCompat.setCombat(player, false);
         plugin.quivers().clear(player.getUniqueId());
         plugin.arrows().clearFor(player.getUniqueId());
@@ -101,8 +120,23 @@ public final class GameService {
         plugin.protection().clear(player.getUniqueId());
     }
 
+    public void cancelNextMap(Player player) {
+        queuedNextMap.remove(player.getUniqueId());
+    }
+
     /** 右键「开始」或 /start。 */
     public void start(Player player) {
+        start(player, false);
+    }
+
+    private void start(Player player, boolean fromReservation) {
+        if (!player.isOnline() || player.isDead()) {
+            return;
+        }
+        if (isStarting(player)) {
+            Msg.info(player, plugin.settings().prefix(), "<yellow>正在检查出生点，请稍候。</yellow>");
+            return;
+        }
         if (isPlaying(player)) {
             Msg.info(player, plugin.settings().prefix(),
                     "<yellow>你已经在战场中，不能重复开局。</yellow>");
@@ -113,9 +147,16 @@ public final class GameService {
                     "<red>请先完成 AuthMe 登录，再进行游戏操作。</red>");
             return;
         }
+        if (plugin.duels().isPreparing(player) || plugin.privateRooms().isWatchingDuel(player)) {
+            Msg.info(player, plugin.settings().prefix(), "<yellow>请先结束观战或等待约战准备完成。</yellow>");
+            return;
+        }
         if (plugin.privateRooms() != null && plugin.privateRooms().isInRoom(player)) {
             var room = plugin.privateRooms().roomOf(player.getUniqueId());
-            if (room != null && room.roundRunning()) {
+            if (room != null && room.duelRoom() && !room.roundRunning()) {
+                Msg.info(player, plugin.settings().prefix(),
+                        "<click:run_command:'/duel rematch'><aqua>[邀请对手重赛]</aqua></click>");
+            } else if (room != null && room.roundRunning()) {
                 Msg.info(player, plugin.settings().prefix(),
                         "<yellow>当前回合正在进行，请观战或等待回合结束。</yellow>");
             } else if (!plugin.privateRooms().toggleReady(player)) {
@@ -124,7 +165,8 @@ public final class GameService {
             }
             return;
         }
-        if (!startingQueued && plugin.rotation().joinLocked()) {
+        if (!fromReservation && plugin.rotation().joinLocked()) {
+            plugin.duels().leaveQueue(player);
             boolean added = queuedNextMap.add(player.getUniqueId());
             Msg.info(player, plugin.settings().prefix(), added
                     ? "<yellow>即将换图，已为你预约下一张地图。</yellow> <gray>切换后会自动进入战场。</gray>"
@@ -154,17 +196,77 @@ public final class GameService {
             return;
         }
 
-        Location target = plugin.maps().randomSpawn();
+        Object attempt = new Object();
+        UUID id = player.getUniqueId();
+        if (starting.putIfAbsent(id, attempt) != null) {
+            return;
+        }
+        plugin.duels().leaveQueue(player);
+        PlatformScheduler.runEntityLater(plugin, player, 200L, () -> {
+            if (starting.remove(id, attempt)) {
+                Msg.info(player, plugin.settings().prefix(), "<yellow>入场等待超时，请重试。</yellow>");
+            }
+        });
+        spawns.find(player, map, target -> {
+            Runnable ready = () -> teleportToBattle(player, map, attempt, target);
+            if (PlatformScheduler.isOwnedByCurrentRegion(player)) {
+                ready.run();
+            } else {
+                PlatformScheduler.runEntityOrRetired(plugin, player, ready, () -> starting.remove(id, attempt));
+            }
+        });
+    }
+
+    private boolean canEnter(Player player, LiteMap map, Object attempt) {
+        UUID id = player.getUniqueId();
+        if (starting.get(id) != attempt) {
+            return false;
+        }
+        if (!player.isOnline() || player.isDead() || !AuthMeCompat.isAuthenticated(player)
+                || isPlaying(player) || !plugin.profiles().isAvailable(id)
+                || plugin.maps().active().orElse(null) != map
+                || plugin.privateRooms().isInRoom(player) || plugin.privateRooms().isWatchingDuel(player)
+                || plugin.duels().isPreparing(player)) {
+            starting.remove(id, attempt);
+            return false;
+        }
+        return true;
+    }
+
+    private void teleportToBattle(Player player, LiteMap map, Object attempt, Location target) {
+        if (!canEnter(player, map, attempt)) {
+            return;
+        }
         if (target == null) {
-            Msg.info(player, plugin.settings().prefix(), "<red>出生点无效，世界可能未加载。</red>");
+            starting.remove(player.getUniqueId(), attempt);
+            Msg.info(player, plugin.settings().prefix(),
+                    "<red>未找到安全出生点，请检查地图并重新执行 /map scan。</red>");
             return;
         }
         LiteBrawlJoinEvent joinEvent = new LiteBrawlJoinEvent(plugin, player, map);
         plugin.callApiEvent(joinEvent);
         if (joinEvent.isCancelled()) {
+            starting.remove(player.getUniqueId(), attempt);
             Msg.info(player, plugin.settings().prefix(), "<red>本次入场被其他插件取消。</red>");
             return;
         }
+        if (!canEnter(player, map, attempt)) {
+            return;
+        }
+        GrimCompat.teleport(plugin, player, target, success -> {
+            if (!canEnter(player, map, attempt)) {
+                return;
+            }
+            starting.remove(player.getUniqueId(), attempt);
+            if (!success || player.getWorld() != target.getWorld()) {
+                Msg.info(player, plugin.settings().prefix(), "<red>入场传送未成功，请重试。</red>");
+                return;
+            }
+            enterBattle(player, map, target);
+        });
+    }
+
+    private void enterBattle(Player player, LiteMap map, Location target) {
         markPlaying(player);
         enterAdventureMode(player);
         plugin.combat().clear(player.getUniqueId());
@@ -180,16 +282,9 @@ public final class GameService {
         player.resetCooldown();
         NoCheatPlusCompat.setCombat(player, plugin.settings().compatibilityNoCheatPlus());
         givePendingPurchases(player);
-        GrimCompat.teleport(plugin, player, target, null);
         plugin.cosmetics().playSpawnEffect(player, target);
         plugin.protection().protect(player);
-        if (plugin.matchSummary() != null) {
-            // 本局第一个进场的人开启统计（换图时会由 afterMapSwitch 结算并清空）
-            if (!plugin.matchSummary().isActive()) {
-                plugin.matchSummary().start(plugin.maps().active()
-                        .map(com.litebrawl.map.LiteMap::displayName).orElse(""));
-            }
-        }
+        plugin.matchSummary().enter(player.getUniqueId(), player.getName(), map.displayName());
 
         Msg.info(player, plugin.settings().prefix(),
                 "<green>已投入战场</green> <dark_gray>·</dark_gray> <gray>祝你活久一点。</gray>");
@@ -303,6 +398,7 @@ public final class GameService {
     /** 死亡结算：奖励、死亡数、死亡信息。 */
     public void handleDeath(PlayerDeathEvent event) {
         Player victim = event.getEntity();
+        starting.remove(victim.getUniqueId());
         plugin.arrows().clearFor(victim.getUniqueId());
         Player killer = victim.getKiller();
         if (killer != null && killer.getUniqueId().equals(victim.getUniqueId())) {
@@ -318,6 +414,16 @@ public final class GameService {
             return;
         }
 
+        if (!isPlaying(victim)) {
+            event.deathMessage(null);
+            scheduleImmediateRespawn(victim);
+            return;
+        }
+        if (killer != null && (!killer.getWorld().equals(victim.getWorld())
+                || plugin.privateRooms().isInRoom(killer))) {
+            killer = null;
+        }
+        spawns.died(victim);
         String distance = "-";
         if (killer != null && victim.getWorld().equals(killer.getWorld())) {
             distance = String.valueOf(Math.round(killer.getLocation().distance(victim.getLocation())));
@@ -348,19 +454,68 @@ public final class GameService {
         plugin.roomMessages().sendToChannel(victim, deathNotice);
         plugin.cosmetics().playDeathEffect(victim, victim.getLocation());
 
-        Profile victimProfile = plugin.profiles().get(victim);
-        if (plugin.matchSummary() != null) {
-            plugin.matchSummary().recordDeath(victim.getUniqueId());
+        pendingReport.add(victim.getUniqueId());
+        settlePublicDeath(victim, killer, false);
+        scheduleImmediateRespawn(victim);
+    }
+
+    /**
+     * 战斗中掉线：把击杀、收益、赏金和连杀记给最近造成伤害的玩家。
+     */
+    public void handleDisconnectKill(Player victim) {
+        if (plugin.privateRooms() != null && plugin.privateRooms().isInRoom(victim)) {
+            plugin.privateRooms().handleDisconnect(victim);
+            playing.remove(victim.getUniqueId());
+            plugin.quivers().clear(victim.getUniqueId());
+            plugin.quivers().resetBonus(victim.getUniqueId());
+            plugin.combatTag().clear(victim.getUniqueId());
+            return;
         }
-        // 假人属于陪练，不参与 PvP 战绩：被假人击杀不增加死亡数，避免拉低 KD。
-        if (!plugin.bots().isBotDamage(victim.getLastDamageCause())) {
+        if (!plugin.settings().combatDisconnectKillCredit()
+                || !isPlaying(victim)
+                || !plugin.maps().isManagedWorld(victim.getWorld())) {
+            return;
+        }
+        UUID attackerId = plugin.combat().lastAttacker(victim.getUniqueId());
+        Player killer = attackerId == null ? null : Bukkit.getPlayer(attackerId);
+        if (killer == null || !killer.isOnline()
+                || killer.getUniqueId().equals(victim.getUniqueId())
+                || !isPlaying(killer) || !killer.getWorld().equals(victim.getWorld())
+                || plugin.privateRooms().isInRoom(killer)) {
+            plugin.combat().clear(victim.getUniqueId());
+            return;
+        }
+
+        String template = plugin.cosmetics().killMessage(killer);
+        if (template == null) {
+            template = plugin.messages().killMessage();
+        }
+        broadcastFor(victim, Msg.replace(template,
+                "killer", killer.getName(),
+                "victim", victim.getName(),
+                "distance", "-",
+                "weapon", "掉线"));
+
+        settlePublicDeath(victim, killer, true);
+    }
+
+    /** 普通死亡与战斗掉线共用唯一的奖励、助攻、赏金和战报结算入口。 */
+    private void settlePublicDeath(Player victim, Player killer, boolean disconnected) {
+        if (!playing.remove(victim.getUniqueId())) {
+            return;
+        }
+        plugin.combatTag().clear(victim.getUniqueId());
+        // 陪练不影响 PvP 死亡数，但仍结束本条生命。
+        boolean counted = disconnected || !plugin.bots().isBotDamage(victim.getLastDamageCause());
+        plugin.matchSummary().recordDeath(victim.getUniqueId(), counted);
+        if (counted) {
+            Profile victimProfile = plugin.profiles().get(victim);
             victimProfile.addDeaths(1);
             plugin.profiles().saveAsync(victimProfile);
             plugin.profiles().recordDeath(victimProfile);
         }
 
         List<UUID> assists = plugin.combat().consumeAssists(victim, killer);
-        playing.remove(victim.getUniqueId());
         plugin.quivers().clear(victim.getUniqueId());
         plugin.quivers().resetBonus(victim.getUniqueId());
         long stolenBounty = plugin.bounty().claim(victim);
@@ -386,9 +541,6 @@ public final class GameService {
             eventExp = killExp;
 
             killerProfile.addKills(1);
-            if (plugin.matchSummary() != null) {
-                plugin.matchSummary().recordKill(killer.getUniqueId());
-            }
             plugin.progression().recordKill(killer, false);
             plugin.profiles().recordKill(killerProfile);
             killerProfile.addCoins(killCoins);
@@ -396,19 +548,27 @@ public final class GameService {
             plugin.profiles().saveAsync(killerProfile);
             plugin.antiFarm().record(killer, victim);
 
-            if (plugin.settings().killGoldenApples() > 0) {
-                giveOrDrop(killer, new ItemStack(Material.GOLDEN_APPLE, plugin.settings().killGoldenApples()));
-            }
-            Msg.info(killer, plugin.settings().prefix(),
-                    "<green>+%coins% 硬币</green> <dark_gray>·</dark_gray> <aqua>+%exp% 经验</aqua>",
-                    "coins", String.valueOf(killCoins),
-                    "exp", String.valueOf(killExp));
-            if (farmFactor < 0.999D) {
+            int after = plugin.profiles().levelOf(killerProfile.getExperience());
+            int goldenApples = plugin.settings().killGoldenApples();
+            PlatformScheduler.runEntity(plugin, killer, () -> {
+                if (!killer.isOnline()) {
+                    return;
+                }
+                if (goldenApples > 0 && isPlaying(killer) && !plugin.privateRooms().isInRoom(killer)) {
+                    giveOrDrop(killer, new ItemStack(Material.GOLDEN_APPLE, goldenApples));
+                }
                 Msg.info(killer, plugin.settings().prefix(),
-                        "<gray>重复击杀同一玩家，本次收益按</gray> <yellow>%percent%%</yellow> <gray>结算</gray>",
-                        "percent", String.valueOf(Math.round(farmFactor * 100)));
-            }
-            announceLevelUp(killer, before, plugin.profiles().levelOf(killerProfile.getExperience()));
+                        "<green>+%coins% 硬币</green> <dark_gray>·</dark_gray> <aqua>+%exp% 经验</aqua>"
+                                + (disconnected ? " <gray>（掉线击杀）</gray>" : ""),
+                        "coins", String.valueOf(killCoins),
+                        "exp", String.valueOf(killExp));
+                if (farmFactor < 0.999D) {
+                    Msg.info(killer, plugin.settings().prefix(),
+                            "<gray>重复击杀同一玩家，本次收益按</gray> <yellow>%percent%%</yellow> <gray>结算</gray>",
+                            "percent", String.valueOf(Math.round(farmFactor * 100)));
+                }
+                announceLevelUp(killer, before, after);
+            });
 
             if (stolenBounty > 0L) {
                 // 赏金同样要受反刷分约束：否则 A 杀 B 挂赏金 → B 杀 A 全额领走 → 循环，
@@ -436,6 +596,8 @@ public final class GameService {
                 }
             }
 
+            plugin.matchSummary().recordKill(killer.getUniqueId(), farmFactor >= 0.999D,
+                    killCoins + eventBounty, killExp);
             int streak = plugin.bounty().streak(killer.getUniqueId());
             plugin.boost().onKillStreak(killer, streak);
             if (plugin.messages().streakEnabled()
@@ -465,163 +627,15 @@ public final class GameService {
             profile.addExperience(assistExp);
             plugin.profiles().saveAsync(profile);
 
-            Msg.info(assistant, plugin.settings().prefix(),
-                    "<gray>助杀</gray> <green>+%coins% 硬币</green> <dark_gray>·</dark_gray> <aqua>+%exp% 经验</aqua>",
-                    "coins", String.valueOf(assistCoins),
-                    "exp", String.valueOf(assistExp));
-            announceLevelUp(assistant, before, plugin.profiles().levelOf(profile.getExperience()));
-        }
-        plugin.callApiEvent(new LiteBrawlKillEvent(
-                plugin, killer, victim, eventCoins, eventExp, eventBounty, assists));
-        scheduleImmediateRespawn(victim);
-    }
-
-    /**
-     * 战斗中掉线：把击杀、收益、赏金和连杀记给最近造成伤害的玩家。
-     */
-    public void handleDisconnectKill(Player victim) {
-        if (plugin.privateRooms() != null && plugin.privateRooms().isInRoom(victim)) {
-            plugin.privateRooms().handleDisconnect(victim);
-            playing.remove(victim.getUniqueId());
-            plugin.quivers().clear(victim.getUniqueId());
-            plugin.quivers().resetBonus(victim.getUniqueId());
-            plugin.combatTag().clear(victim.getUniqueId());
-            return;
-        }
-        if (!plugin.settings().combatDisconnectKillCredit()
-                || !isPlaying(victim)
-                || !plugin.maps().isManagedWorld(victim.getWorld())) {
-            return;
-        }
-        UUID attackerId = plugin.combat().lastAttacker(victim.getUniqueId());
-        Player killer = attackerId == null ? null : Bukkit.getPlayer(attackerId);
-        if (killer == null || !killer.isOnline()
-                || killer.getUniqueId().equals(victim.getUniqueId())
-                || !isPlaying(killer)) {
-            plugin.combat().clear(victim.getUniqueId());
-            return;
-        }
-
-        String template = plugin.cosmetics().killMessage(killer);
-        if (template == null) {
-            template = plugin.messages().killMessage();
-        }
-        broadcastFor(victim, Msg.replace(template,
-                "killer", killer.getName(),
-                "victim", victim.getName(),
-                "distance", "-",
-                "weapon", "掉线"));
-
-        Profile victimProfile = plugin.profiles().get(victim);
-        victimProfile.addDeaths(1);
-        plugin.profiles().saveAsync(victimProfile);
-        plugin.profiles().recordDeath(victimProfile);
-
-        List<UUID> assists = plugin.combat().consumeAssists(victim, killer);
-        playing.remove(victim.getUniqueId());
-        plugin.quivers().clear(victim.getUniqueId());
-        plugin.quivers().resetBonus(victim.getUniqueId());
-        plugin.combatTag().clear(victim.getUniqueId());
-        long stolenBounty = plugin.bounty().claim(victim);
-
-        long eventCoins = 0L;
-        long eventExp = 0L;
-        long eventBounty = 0L;
-        Profile killerProfile = plugin.profiles().get(killer);
-        int before = plugin.profiles().levelOf(killerProfile.getExperience());
-        double farmFactor = plugin.antiFarm().factor(killer, victim);
-        long killCoins = Math.round(
-                plugin.boost().applyCoins(killer, plugin.settings().killCoins()) * farmFactor);
-        long killExp = Math.round(
-                plugin.boost().applyExp(killer, plugin.settings().killExp()) * farmFactor);
-        eventCoins = killCoins;
-        eventExp = killExp;
-
-        killerProfile.addKills(1);
-        plugin.progression().recordKill(killer, false);
-        plugin.profiles().recordKill(killerProfile);
-        killerProfile.addCoins(killCoins);
-        killerProfile.addExperience(killExp);
-        plugin.profiles().saveAsync(killerProfile);
-        plugin.antiFarm().record(killer, victim);
-
-        int after = plugin.profiles().levelOf(killerProfile.getExperience());
-        int goldenApples = plugin.settings().killGoldenApples();
-        PlatformScheduler.runEntity(plugin, killer, () -> {
-            if (!killer.isOnline()) {
-                return;
-            }
-            if (goldenApples > 0) {
-                giveOrDrop(killer, new ItemStack(Material.GOLDEN_APPLE, goldenApples));
-            }
-            Msg.info(killer, plugin.settings().prefix(),
-                    "<green>+%coins% 硬币</green> <dark_gray>·</dark_gray> <aqua>+%exp% 经验</aqua> <gray>（掉线击杀）</gray>",
-                    "coins", String.valueOf(killCoins),
-                    "exp", String.valueOf(killExp));
-            if (farmFactor < 0.999D) {
-                Msg.info(killer, plugin.settings().prefix(),
-                        "<gray>重复击杀同一玩家，本次收益按</gray> <yellow>%percent%%</yellow> <gray>结算</gray>",
-                        "percent", String.valueOf(Math.round(farmFactor * 100)));
-            }
-            announceLevelUp(killer, before, after);
-        });
-
-        if (stolenBounty > 0L) {
-            long paidBounty = Math.round(
-                    plugin.boost().applyCoins(killer, stolenBounty) * farmFactor);
-            eventBounty = paidBounty;
-            killerProfile.addCoins(paidBounty);
-            plugin.profiles().saveAsync(killerProfile);
-            broadcastFor(victim, plugin.settings().bountyAnnounceClaim(),
-                    "killer", killer.getName(),
-                    "victim", victim.getName(),
-                    "amount", String.valueOf(paidBounty));
-        }
-        if (farmFactor >= 0.999D) {
-            long added = plugin.bounty().onKill(killer);
-            if (added > 0L) {
-                broadcastFor(victim, plugin.settings().bountyAnnounceNew(),
-                        "player", killer.getName(),
-                        "streak", String.valueOf(plugin.bounty().streak(killer.getUniqueId())),
-                        "bounty", String.valueOf(plugin.bounty().bounty(killer.getUniqueId())));
-            }
-        }
-        int streak = plugin.bounty().streak(killer.getUniqueId());
-        plugin.boost().onKillStreak(killer, streak);
-        if (plugin.messages().streakEnabled()
-                && streak > 1
-                && streak % plugin.messages().streakEvery() == 0) {
-            broadcastFor(victim, plugin.messages().streakMessage(),
-                    "player", killer.getName(),
-                    "streak", String.valueOf(streak));
-        }
-
-        for (UUID id : assists) {
-            Player assistant = Bukkit.getPlayer(id);
-            if (assistant == null || !assistant.isOnline()) {
-                continue;
-            }
-            Profile profile = plugin.profiles().get(assistant);
-            int assistantBefore = plugin.profiles().levelOf(profile.getExperience());
-            double assistFactor = plugin.antiFarm().factor(assistant, victim);
-            long assistCoins = Math.round(
-                    plugin.boost().applyCoins(assistant, plugin.settings().assistCoins()) * assistFactor);
-            long assistExp = Math.round(
-                    plugin.boost().applyExp(assistant, plugin.settings().assistExp()) * assistFactor);
-            profile.addAssists(1);
-            profile.addCoins(assistCoins);
-            profile.addExperience(assistExp);
-            plugin.profiles().saveAsync(profile);
-            int assistantAfter = plugin.profiles().levelOf(profile.getExperience());
+            plugin.matchSummary().recordAssist(id, assistCoins, assistExp);
+            int after = plugin.profiles().levelOf(profile.getExperience());
             PlatformScheduler.runEntity(plugin, assistant, () -> {
-                if (!assistant.isOnline()) {
-                    return;
+                if (assistant.isOnline()) {
+                    Msg.info(assistant, plugin.settings().prefix(),
+                            "<gray>助杀</gray> <green>+%coins% 硬币</green> <dark_gray>·</dark_gray> <aqua>+%exp% 经验</aqua>",
+                            "coins", String.valueOf(assistCoins), "exp", String.valueOf(assistExp));
+                    announceLevelUp(assistant, before, after);
                 }
-                Msg.info(assistant, plugin.settings().prefix(),
-                        "<gray>助杀</gray> <green>+%coins% 硬币</green> <dark_gray>·</dark_gray> <aqua>+%exp% 经验</aqua>",
-                        "coins", String.valueOf(assistCoins),
-                        "exp", String.valueOf(assistExp));
-                announceLevelUp(assistant, assistantBefore, assistantAfter);
             });
         }
         plugin.callApiEvent(new LiteBrawlKillEvent(
@@ -651,6 +665,7 @@ public final class GameService {
     /** 重生：回到地图出生点，然后回大厅状态。 */
     public void onRespawn(Player player) {
         plugin.callApiEvent(new com.litebrawl.api.event.LiteBrawlRespawnEvent(plugin, player));
+        boolean report = pendingReport.remove(player.getUniqueId());
         // 重生点已由 PlayerRespawnEvent 设定，这里只补一次落地后的状态整理。
         PlatformScheduler.runEntity(plugin, player, () -> {
             if (plugin.privateRooms() != null
@@ -665,6 +680,9 @@ public final class GameService {
                 return;
             }
             prepareLobby(player);
+            if (report) {
+                plugin.matchSummary().prompt(player, false);
+            }
         });
     }
 
@@ -707,6 +725,11 @@ public final class GameService {
     }
 
     public void quit(Player player) {
+        spawns.forget(player.getUniqueId());
+        pendingReport.remove(player.getUniqueId());
+        plugin.matchSummary().leave(player.getUniqueId());
+        plugin.combatTag().clear(player.getUniqueId());
+        starting.remove(player.getUniqueId());
         if (plugin.duels() != null) {
             plugin.duels().onQuit(player);
         }
@@ -720,21 +743,20 @@ public final class GameService {
 
     /** 地图切换完成后，把预约玩家送入新战场。 */
     public void startQueued() {
-        startingQueued = true;
-        try {
-            for (UUID id : List.copyOf(queuedNextMap)) {
-                queuedNextMap.remove(id);
-                Player player = Bukkit.getPlayer(id);
-                if (player != null && player.isOnline() && !isPlaying(player)) {
-                    if (PlatformScheduler.isFolia()) {
-                        PlatformScheduler.runEntity(plugin, player, () -> start(player));
-                    } else {
-                        start(player);
-                    }
-                }
+        for (UUID id : List.copyOf(queuedNextMap)) {
+            if (!queuedNextMap.remove(id)) {
+                continue;
             }
-        } finally {
-            startingQueued = false;
+            Player player = Bukkit.getPlayer(id);
+            if (player != null && player.isOnline()) {
+                PlatformScheduler.runEntity(plugin, player, () -> {
+                    if (!isPlaying(player) && !plugin.privateRooms().isInRoom(player)
+                            && !plugin.privateRooms().isWatchingDuel(player)
+                            && !plugin.duels().isQueued(player) && !plugin.duels().isPreparing(player)) {
+                        start(player, true);
+                    }
+                });
+            }
         }
     }
 

@@ -3,10 +3,10 @@ package com.litebrawl.map;
 import com.litebrawl.LiteBrawlPlugin;
 import com.litebrawl.compat.PlatformScheduler;
 import com.litebrawl.api.event.LiteBrawlMapSwitchEvent;
-import org.bukkit.scheduler.BukkitTask;
 
-import java.util.ArrayList;
 import java.util.List;
+import java.util.LinkedHashSet;
+import java.util.Map;
 
 /**
  * 多地图轮换。
@@ -29,7 +29,7 @@ public final class RotationService {
             return;
         }
         if (plugin.maps().all().size() < 2) {
-            plugin.getLogger().info("注册地图少于 2 张，自动轮换不启用（加了第二张图重启即可生效）。");
+            plugin.getLogger().info("注册地图少于 2 张，暂不启用自动轮换。");
             return;
         }
         remainingSeconds = plugin.settings().rotationSeconds();
@@ -47,6 +47,16 @@ public final class RotationService {
     public void restart() {
         stop();
         start();
+    }
+
+    public void refreshMapCount() {
+        boolean needed = plugin.settings().rotationEnabled() && plugin.maps().all().size() >= 2;
+        if (needed && task == null) {
+            start();
+        } else if (!needed && task != null) {
+            stop();
+            plugin.game().startQueued();
+        }
     }
 
     /** 距离下一次轮换还剩多少秒（未启用时返回 -1）。 */
@@ -73,50 +83,70 @@ public final class RotationService {
             broadcast(message);
         }
         if (remainingSeconds <= 0) {
-            rotate();
-            remainingSeconds = plugin.settings().rotationSeconds();
+            String error = tryRotate();
+            if (error != null) {
+                remainingSeconds = plugin.settings().rotationSeconds();
+                plugin.getLogger().warning(error);
+                broadcast("<yellow>暂无可用的下一张地图，继续当前战场。</yellow>");
+                plugin.game().startQueued();
+            }
         }
     }
 
     /** 立刻切到下一张地图。 */
     public void rotate() {
-        List<LiteMap> all = new ArrayList<>(plugin.maps().all());
-        if (all.size() < 2) {
-            return;
+        String error = tryRotate();
+        if (error != null) {
+            plugin.getLogger().warning(error);
         }
-        LiteMap current = plugin.maps().active().orElse(null);
-        int index = current == null ? -1 : indexOf(all, current.id());
-        LiteMap next = all.get((index + 1) % all.size());
-        // VOTE 模式下优先切到票数最高的地图
-        if (plugin.settings().rotationVoteMode()) {
-            String winner = plugin.votes().winner();
-            if (winner != null) {
-                LiteMap voted = plugin.maps().byId(winner).orElse(null);
-                if (voted != null) {
-                    next = voted;
-                }
-            }
-        }
-
-        String previousId = plugin.maps().activeId();
-        plugin.maps().setActive(next.id());
-        plugin.votes().reset();
-        plugin.callApiEvent(new LiteBrawlMapSwitchEvent(plugin, previousId, next.id()));
-        broadcast(plugin.settings().rotationSwitched()
-                .replace("%map%", next.displayName())
-                .replace("%world%", next.worldName()));
-
-        // 应用世界规则 + 把所有人送回新地图大厅（与 /maps select 走同一条收尾逻辑）
-        plugin.afterMapSwitch(previousId, next.id());
     }
 
-    private int indexOf(List<LiteMap> maps, String id) {
-        for (int i = 0; i < maps.size(); i++) {
-            if (maps.get(i).id().equalsIgnoreCase(id)) {
-                return i;
+    /** 只在选出有效目标后才改活动地图、清票和触发结算。 */
+    public String tryRotate() {
+        String previousId = plugin.maps().activeId();
+        var all = plugin.maps().all().stream().map(LiteMap::id).toList();
+        var order = candidates(all, previousId, plugin.settings().rotationVoteMode()
+                ? plugin.votes().tally() : List.of());
+        for (String id : order) {
+            LiteMap next = plugin.maps().byId(id).orElse(null);
+            if (next == null) {
+                continue;
+            }
+            List<String> issues = plugin.maps().issues(next);
+            if (!issues.isEmpty()) {
+                plugin.getLogger().warning("跳过地图 " + id + "：" + String.join("，", issues));
+                continue;
+            }
+            if (!plugin.maps().setActive(id)) {
+                continue;
+            }
+            remainingSeconds = plugin.settings().rotationSeconds();
+            plugin.votes().reset();
+            plugin.callApiEvent(new LiteBrawlMapSwitchEvent(plugin, previousId, id));
+            broadcast(plugin.settings().rotationSwitched()
+                    .replace("%map%", next.displayName())
+                    .replace("%world%", next.worldName()));
+            plugin.afterMapSwitch(previousId, id);
+            return null;
+        }
+        return "没有可轮换的地图，已保留当前地图和票数，请用 /maps check 检查。";
+    }
+
+    /** 先取有票的候选（按票数），无票的按当前地图之后的注册顺序补齐。 */
+    static List<String> candidates(List<String> all, String active,
+                                   List<Map.Entry<String, Integer>> tally) {
+        var result = new LinkedHashSet<String>();
+        for (var entry : tally) {
+            if (entry.getValue() > 0 && all.contains(entry.getKey())) {
+                result.add(entry.getKey());
             }
         }
-        return -1;
+        int start = active == null ? 0 : all.indexOf(active) + 1;
+        for (int i = 0; i < all.size(); i++) {
+            result.add(all.get((start + i) % all.size()));
+        }
+        result.remove(active);
+        return List.copyOf(result);
     }
 
     private void broadcast(String miniText) {

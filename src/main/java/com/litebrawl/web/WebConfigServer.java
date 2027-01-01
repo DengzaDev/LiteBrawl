@@ -1,6 +1,7 @@
 package com.litebrawl.web;
 
 import com.litebrawl.LiteBrawlPlugin;
+import com.litebrawl.game.BattleReport;
 import com.litebrawl.compat.PlatformScheduler;
 import com.litebrawl.board.BoardType;
 import com.litebrawl.data.Period;
@@ -288,6 +289,7 @@ public final class WebConfigServer {
                     .append("\"world\":").append(q(map.worldName())).append(',')
                     .append("\"hasSpawn\":").append(map.hasSpawn()).append(',')
                     .append("\"points\":").append(map.spawnPoints().size()).append(',')
+                    .append("\"issues\":").append(q(String.join("；", plugin.maps().issues(map)))).append(',')
                     .append("\"active\":").append(map.id().equals(plugin.maps().activeId()))
                     .append('}');
         }
@@ -310,7 +312,10 @@ public final class WebConfigServer {
 
         sb.append(",\"hotfixes\":").append(q(String.join(",", plugin.hotfixes().loadedIds())));
         sb.append(",\"rooms\":").append(plugin.privateRooms().rooms().size());
-        sb.append(",\"duelQueue\":").append(plugin.duels().queueSize());
+        var queues = plugin.duels().queueCounts();
+        sb.append(",\"duelQueue\":").append(queues.ranked() + queues.casual());
+        sb.append(",\"rankedQueue\":").append(queues.ranked());
+        sb.append(",\"casualQueue\":").append(queues.casual());
         sb.append(",\"players\":[");
         first = true;
         for (Player player : Bukkit.getOnlinePlayers()) {
@@ -689,8 +694,8 @@ public final class WebConfigServer {
                 yield extensions.isEmpty() ? "还没有已加载扩展" : String.join(" | ", extensions);
             }
             case "map_next" -> {
-                plugin.rotation().rotate();
-                yield "已切到下一张地图";
+                String error = plugin.rotation().tryRotate();
+                yield error == null ? "已切到下一张地图" : error;
             }
             case "boost_stop" -> {
                 plugin.boost().stop(java.util.EnumSet.allOf(com.litebrawl.boost.BoostService.BoostType.class));
@@ -700,11 +705,6 @@ public final class WebConfigServer {
                 plugin.maps().scanActive(new com.litebrawl.map.EmeraldScanner.Callback() {
                     @Override
                     public void done(List<int[]> points) {
-                        LiteMap map = plugin.maps().active().orElse(null);
-                        if (map != null) {
-                            map.setSpawnPoints(points);
-                            plugin.maps().save();
-                        }
                         plugin.getLogger().info("网页触发扫描完成: " + points.size() + " 个出生点");
                     }
 
@@ -809,6 +809,7 @@ public final class WebConfigServer {
                 plugin.reload();
                 if (name.equals("maps.yml")) {
                     plugin.maps().load();
+                    plugin.rotation().refreshMapCount();
                 } else if (name.equals("boards.yml")) {
                     plugin.boards().reload();
                 } else if (name.equals("npcs.yml")) {
@@ -1009,6 +1010,26 @@ public final class WebConfigServer {
         return "已卸下 " + type.label();
     }
 
+    static String battleJson(BattleReport report) {
+        if (report == null) {
+            return "null";
+        }
+        return "{\"map\":" + q(plain(report.map()))
+                + ",\"endedAt\":" + report.endedAt()
+                + ",\"kills\":" + report.kills()
+                + ",\"deaths\":" + report.deaths()
+                + ",\"assists\":" + report.assists()
+                + ",\"dealt\":" + report.dealt()
+                + ",\"taken\":" + report.taken()
+                + ",\"shots\":" + report.shots()
+                + ",\"hits\":" + report.hits()
+                + ",\"bestCombo\":" + report.bestCombo()
+                + ",\"bestStreak\":" + report.bestStreak()
+                + ",\"longestSeconds\":" + report.longestSeconds()
+                + ",\"coins\":" + report.coins()
+                + ",\"experience\":" + report.experience() + "}";
+    }
+
     private String buildPlayerJson(UUID uuid) {
         com.litebrawl.data.Profile profile = profileOf(uuid);
         if (profile == null) {
@@ -1028,7 +1049,11 @@ public final class WebConfigServer {
                 .append(",\"deaths\":").append(profile.getDeaths())
                 .append(",\"assists\":").append(profile.getAssists());
         // 成长数据：赛季 ELO / 段位 / 每日签到 / 任务进度
-        var season = plugin.progression().season(online);
+        var reports = plugin.matchSummary().reports(uuid);
+        sb.append(",\"currentBattle\":").append(battleJson(reports.current()));
+        sb.append(",\"recentBattles\":[").append(String.join(",",
+                reports.recent().stream().map(WebConfigServer::battleJson).toList())).append(']');
+        var season = plugin.progression().seasonView(profile);
         sb.append(",\"season\":{")
                 .append("\"id\":").append(q(season.season())).append(',')
                 .append("\"elo\":").append(season.elo()).append(',')
@@ -1036,11 +1061,11 @@ public final class WebConfigServer {
                 .append("\"losses\":").append(season.losses()).append(',')
                 .append("\"rank\":").append(q(plain(season.rank().name())))
                 .append("}");
-        sb.append(",\"dailyAvailable\":").append(plugin.progression().dailyAvailable(online));
+        sb.append(",\"dailyAvailable\":").append(plugin.progression().dailyAvailableFor(profile));
         sb.append(",\"quests\":[");
         boolean qFirst = true;
         for (var scope : com.litebrawl.progress.ProgressionService.Scope.values()) {
-            for (var view : plugin.progression().quests(online, scope)) {
+            for (var view : plugin.progression().questViews(profile, scope)) {
                 if (!qFirst) {
                     sb.append(',');
                 }
